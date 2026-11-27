@@ -1,0 +1,19 @@
+# Course material: never commit (CLAUDE.md, SPEC §8)
+docs/assignment/
+
+# Secrets
+.env
+
+# Runtime state and large outputs
+data/
+evals/traces/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
