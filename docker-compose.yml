@@ -1,0 +1,26 @@
+# Host services. Gitea, executor and approval are added in M2/M4.
+# Postgres holds LangGraph checkpoints so agent state survives deleting and
+# recreating the OpenShell sandbox. Data lives in a named Docker volume (Linux
+# filesystem inside Docker's VM), never on /mnt/d.
+name: cifixer
+
+services:
+  checkpoints-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: checkpoints
+      POSTGRES_USER: cifixer_agent
+      POSTGRES_PASSWORD: ${CHECKPOINT_DB_PASSWORD:?set CHECKPOINT_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - checkpoints-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cifixer_agent -d checkpoints"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  checkpoints-data:

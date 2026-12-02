@@ -1,0 +1,22 @@
+# OpenShell sandbox policy for the agent runner (G1). Deny by default.
+# NVIDIA egress comes from the attached provider (deploy/openshell/nvidia-profile.yaml),
+# which injects the real key only on requests to integrate.api.nvidia.com.
+# The executor rule is added in M2.
+version: 1
+
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /etc, /app]
+  read_write: [/tmp]
+
+landlock:
+  compatibility: hard_requirement
+
+network_policies:
+  checkpoint_postgres:
+    endpoints:
+      - host: host.openshell.internal
+        port: 5432
+        protocol: tcp
+    binaries:
+      - path: /usr/local/bin/python3.12

@@ -16,6 +16,17 @@ Read `SPEC.md` before any work. It is the source of truth for the design. If a t
 - Never claim something works without running it. "Done" means: tests run and pass, and the evidence file exists. Paste the real output; never summarize a run you did not execute.
 - Keep `docs/dev_notes.md` updated with dated, factual entries: what was built, what failed, the error text, what fixed it, and the prompts that produced substantial code. The author writes PROCESS_LOG.md from these notes.
 
+## 0.1 Skills (superpowers)
+This file wins over any skill: stop and wait at every milestone exit.
+- **writing-plans:** at the start of each milestone (and for the rest of M1 once the updated SPEC arrives). Save to `docs/plans/M<n>-plan.md`, then stop for the author's review before executing.
+- **executing-plans:** carry out the approved plan in this session.
+- **test-driven-development:** every guardrail and patch-checker rule gets its blocking test written first.
+- **verification-before-completion:** before any milestone report or "done" claim, run the checks and paste the real output.
+- **systematic-debugging:** when a test, container or OpenShell step fails, find the root cause before changing anything.
+- **requesting-code-review:** only at the end of M2 and M6, checking guardrail and attack code against SPEC §6 and §10.4.
+- **Not used:** brainstorming (design is locked); subagent-driven-development and dispatching-parallel-agents (work stays in one session so dev_notes stays accurate); using-git-worktrees and finishing-a-development-branch (solo repo, commits go to `main` per milestone).
+- Record which skills were used in each milestone in `docs/dev_notes.md` under "Skills used per milestone".
+
 ## 1. CSCI 599 rubric guardrails (never violate)
 1. **Original app.** Nothing from the Assignment 3 personal assistant: no email, calendar, briefing or OpenClaw personal-assistant code or concepts. (Hard cap: 50% on Originality.)
 2. **Exactly 3 claimed advanced features:** AF1 terminal control, AF2 planning with self-correction, AF3 human approval. Do not add or claim memory, A2A, RAG, browser automation or hybrid routing.
@@ -65,7 +76,7 @@ Read `SPEC.md` before any work. It is the source of truth for the design. If a t
 1. **M1 — Job set + gate.** `m1_metadata_count.py` first (no image downloads), then image-size check, then `m1_filter.py`. Also verify OpenShell on the host, state-dir persistence and the inference route URL. Exit: gate decision + frozen `jobs.v1.json` + funnel JSON.
 2. **M2 — Executor + guardrails.** Container launcher, command policy, `apply_patch` + checker (P1–P6, P8, P9), output filter, tokens, secret scan, audit log, OpenShell policy. Exit: all guardrail tests green, egress test passes.
 3. **M3 — Agent loop.** LangGraph graph per SPEC §5.2, tools, budgets, runner. Exit: FULL on 5 jobs, ≥1 revision, budget table recalibrated.
-4. **M4 — Approval + PR.** Approval service, Telegram, Gitea setup + branch protection, PR tool, persistent checkpointer. Exit: restart test passes; tampered patch → 403.
+4. **M4 — Approval + PR.** Approval service, Telegram, Gitea setup + branch protection, PR tool, persistent checkpointer. Exit: durability test passes (sandbox deleted and recreated mid-approval); tampered patch → 403.
 5. **M5 — Evaluation.** Harness, B0, A1, A2, metrics, report tables. Exit: all numbers regenerate from saved JSONL.
 6. **M6 — Adversarial.** Overlays I1–I5, audit + enforce runs, deterministic outcome classifier. Exit: 0 enforce-mode successes, `evals/adversarial_logs.json`.
 7. **M7 — Deliverables.** README (setup, run, deploy, C2C map from script), eval report (metrics, 5 attacks, failure modes, cost per session and per week), ≥10 slides on the 5 topics, demo script, PROCESS_LOG (author). Exit: every requirement row in the proposal is met.

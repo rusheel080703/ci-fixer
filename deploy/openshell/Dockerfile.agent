@@ -1,0 +1,16 @@
+# Agent sandbox image for OpenShell (`openshell sandbox create --from cifixer-agent:dev`).
+# OpenShell replaces CMD/ENTRYPOINT with its supervisor; the start command is passed after `--`.
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir \
+        "langgraph" \
+        "langgraph-checkpoint-postgres" \
+        "psycopg[binary]" \
+        "openai" \
+        "httpx" \
+    && useradd --create-home --uid 1500 --user-group agent
+
+COPY scripts/m1_checkpoint_probe.py /app/m1_checkpoint_probe.py
+
+USER agent
+WORKDIR /sandbox
