@@ -1,0 +1,17 @@
+# Reference copy of ~/.config/openshell/gateway.toml (WSL2 Ubuntu, user rusheel).
+# Docker Desktop on WSL2: host-mode supervisors run in Docker Desktop's VM network
+# namespace and cannot reach the gateway on Ubuntu's 127.0.0.1:17670
+# ("Startup configuration fetch failed ... failed to connect to OpenShell server").
+# Bridge mode reaches it via host.docker.internal (verified 2026-12-02).
+# Install: cp deploy/openshell/gateway.toml ~/.config/openshell/gateway.toml
+#          openshell-gateway config preflight --path ~/.config/openshell/gateway.toml
+#          systemctl --user restart openshell-gateway
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "docker"
+
+[openshell.drivers.docker]
+socket_path = "/var/run/docker.sock"
+supervisor_network_mode = "bridge"

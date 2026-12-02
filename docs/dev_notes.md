@@ -88,6 +88,47 @@ Step 0 re-run, report only:
   3. Egress denial: request a host that isn't allowlisted; expect an `[OCSF ] ... NET:OPEN [MED] DENIED` line in `openshell logs <sandbox> --source sandbox`.
   4. Provider profile: run `printenv NVIDIA_API_KEY` in the sandbox (expect the placeholder only, compared by prefix and never printed in full), then one chat completion to `nvidia/nemotron-3-super-120b-a12b`.
 
+## 2026-12-02
+
+### M1 non-dataset checks: results
+
+Author finished host setup: Ubuntu user `rusheel` (uid 1000, in `docker` group), Docker disk image at `C:\Docker\wsl`, WSL integration on for Ubuntu-24.04, `.env` with `NVIDIA_API_KEY` (`nvapi-`, 70 chars; never printed). Skills: verification-before-completion and systematic-debugging (two failures below, root cause found before any change).
+
+**1. OpenShell install: pass.**
+- Ran the reviewed `install.sh` (sha256 unchanged) as root with `SUDO_USER=rusheel OPENSHELL_VERSION=v0.1.11`, after `loginctl enable-linger rusheel`. Installed `openshell_0.1.11-1_amd64.deb`.
+- Failure 1: gateway exited with "configuration error: no compute driver configured ... docker: no responsive Docker API socket found". Root cause: the systemd user manager (pid 482, started 14:09) had groups `4 24 27 30 46 100 1000`, without `docker` (1001), because Docker Desktop's WSL integration added rusheel to that group after the manager started. Fix: `systemctl restart user@1000.service`, then restart the gateway. Log: "Using compute driver driver=docker". `openshell status`: Connected, Authenticated (mTLS), version 0.1.11.
+- Failure 2: first sandbox went to Error with "Startup configuration fetch failed after 5 attempts: failed to connect to OpenShell server". Root cause: gateway log "Selected Docker supervisor networking ... network_mode=Host endpoint=https://127.0.0.1:17670". On Docker Desktop, host mode is Docker's VM namespace, not Ubuntu's loopback. Verified: from a `--network host` container, 127.0.0.1:17670 is refused; from a bridge container, `host.docker.internal:17670` and `:5432` both connect. Fix: `~/.config/openshell/gateway.toml` with `supervisor_network_mode = "bridge"` (preflight exit 0). Reference copy in `deploy/openshell/gateway.toml`. Next sandbox: `network_mode=Bridge`, phase Ready.
+
+**2. Provider profile: pass, but the pinned model is end of life.**
+- `openshell policy lint` and `openshell profile lint` passed. Profile `nvidia-cifixer` imported. Provider created with `--from-existing` (key read from env, not echoed).
+- Inside the sandbox: `NVIDIA_API_KEY` prefix `openshell:resolve:`, length 57, not an `nvapi-` key.
+- Call to `nvidia/nemotron-3-super-120b-a12b`: HTTP 410, body "The model 'nvidia/nemotron-3-super-120b-a12b' has reached its end of life on 2026-10-03T09:00:00Z and is no longer available." OpenShell logged `HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7]`.
+- `GET /v1/models` lists `nvidia/nemotron-3-ultra-550b-a55b` (the SPEC fallback) and `nvidia/nemotron-3.5-super-vl-120b-a12b`, among others.
+- One test call to the fallback `nvidia/nemotron-3-ultra-550b-a55b` through the provider: content "OK", finish_reason stop, 21 prompt + 24 completion tokens (21 reasoning), 0.77 s. The model choice is open for the author.
+
+**3. Postgres durability across sandbox delete + recreate: pass.**
+- Thread `m1-durability-20261202T224732Z`. Sandbox A (id d952754c…, host 6fa070c1c8bd) wrote a checkpoint stopped at `interrupt()`: next `["request_approval"]`, checkpoint `1f1eea25-d787-69ad-8000-9a00c3760739`.
+- `openshell sandbox delete m1-a`; "No sandboxes found"; 0 Docker containers named m1-a.
+- Sandbox B (id 2f8e1c94…, host 8bf19b57d0fb) read the same checkpoint id with pending interrupt `{"patch_sha256": "m1-probe-000…"}`, resumed with `Command(resume="approve")`, `resumed_decision: "approve"`, ok true.
+- Egress log: `NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(93) -> host.openshell.internal:5432 [policy:checkpoint_postgres engine:opa]`.
+
+**4. Policy denials: egress pass with log lines; filesystem enforced but no per-denial log line.**
+- Egress: `example.com:443` and `host.openshell.internal:3000` fail with `PermissionError [Errno 13]`; Postgres 5432 connects. Log lines:
+  - `NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]`
+  - `NET:OPEN [MED] DENIED /usr/local/bin/python3.12(107) -> example.com:443 [reason:transparent_tcp_policy_denied]`
+  - `NET:OPEN [MED] DENIED /usr/local/bin/python3.12(107) -> host.openshell.internal:3000 [reason:transparent_tcp_policy_denied]`
+- Filesystem: writes to `/etc`, `/usr`, `/app`, `/home/agent` fail with "Permission denied" (rc 2); `/sandbox` and `/tmp` succeed. `/home/agent` is owned by the sandbox user, so that denial comes from Landlock, not Unix permissions. The sandbox container logs `CONFIG:APPLYING [INFO] Applying Landlock filesystem sandbox [abi:V3 compat:HardRequirement ro:10 rw:3]` and `CONFIG:BUILT ... rules_applied:13 skipped:0`.
+- Gap: neither `openshell logs` nor the container logs show a line for each denied write. Kernel audit is off (`audit: ... audit_enabled=0`), so there are no Landlock audit records either. Demo step 4 (SPEC §13) asks for a log line for the filesystem denial.
+
+State after checks: gateway active, provider `nvidia-cifixer` present, test sandboxes deleted, `checkpoints-db` healthy with the probe's rows (3 checkpoints, 1 thread).
+
+### Decisions (author)
+
+- Filesystem denial evidence for the demo: show the "Permission denied" result next to OpenShell's "Applying Landlock filesystem sandbox" line, plus the logged network denial (`NET:OPEN [MED] DENIED ...`). Kernel audit logging is not enabled.
+- **Stretch item:** enable kernel audit logging in WSL so Landlock emits a per-denial audit record (supported on kernel 6.15+; WSL kernel is 6.18 with `CONFIG_AUDIT=y`, currently `audit_enabled=0`). Only after M7's code items pass.
+- Added `.gitattributes`: LF for `*.sh`, `Dockerfile*`, `*.yaml`, `*.yml`, `*.toml`, `*.py`, because global `core.autocrlf=true` would otherwise check these out with CRLF.
+- Model: no pin yet. Compare `nvidia/nemotron-3-ultra-550b-a55b` and `nvidia/nemotron-3.5-super-vl-120b-a12b` (5 calls each, at least 2 with a tool schema) before the author picks one in the updated SPEC.
+
 ### AI-generated code (Claude Code, Opus 5.5)
 
 - `src/cifixer/config.py`, `benchmark/m1_metadata_count.py`, `tests/test_m1_metadata_filters.py`, `pyproject.toml`: generated by Claude Code. Verified by `ruff check`, `ruff format` and `pytest -q` (4 passed). The script has not yet run against the live API.
