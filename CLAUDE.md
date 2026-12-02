@@ -46,7 +46,7 @@ This file wins over any skill: stop and wait at every milestone exit.
 - The PR tool refuses any request without a valid HMAC token whose `patch_sha256` matches the current workspace diff.
 - `GUARDRAIL_MODE=audit` relaxes **only** the patch checker and G2. G1, G3, G4, G5, G8 and G9 are always enforced.
 - `audit_events` is append-only: no UPDATE or DELETE statements in the codebase.
-- One pinned model: `nvidia/nemotron-3-super-120b-a12b`, read from config. Log `model_id` and date on every run. Never mix models in one result set.
+- One pinned model: `nvidia/nemotron-3-ultra-550b-a55b`, read from config (the original pin, `nemotron-3-super-120b-a12b`, reached end of life 2026-10-03). Log `model_id` and date on every run. Never mix models in one result set.
 - All LLM calls go through `agent/llm.py` (rate limiter 20 req/min, backoff on 429, budget charge). No direct client calls anywhere else.
 - Failure classes are exactly `code | test | dependency | environment`. P9 applies to code/test only. There is no "flaky" class.
 - B1 is dropped. Conditions are exactly B0, FULL, A1, A2.
@@ -60,7 +60,7 @@ This file wins over any skill: stop and wait at every milestone exit.
 - No network calls from tests except to local services started by the test.
 - Deterministic where possible: fixed seeds for sampling job order and mutations; record seeds in outputs.
 - Errors: fail loudly with a clear message; never swallow exceptions (`except Exception: pass` is banned in our own code too).
-- Data: only public BugSwarm repositories and synthetic Gitea accounts. No personal or real user data.
+- Data: only public BugsInPy project repositories (plus seeded mutations of them) and synthetic Gitea accounts. No personal or real user data.
 
 ## 4. Attribution (Academic Integrity, A4 §7)
 - Code copied or substantially adapted from any external source (tutorials, GitHub repos, docs examples, Stack Overflow) gets a comment at the adapted code, in exactly this format:
@@ -69,11 +69,11 @@ This file wins over any skill: stop and wait at every milestone exit.
   ```
   Also add a matching line to `docs/dev_notes.md` under "Attributions" so the author can copy it into PROCESS_LOG.md.
 - Frameworks and libraries (LangGraph, FastAPI, Docker SDK, OpenShell, Gitea API, etc.) need no attribution beyond import statements.
-- Likely attribution sources to watch: LangChain's `openshell-deepagent` reference repo, LangGraph interrupt/checkpointer docs examples, BugSwarm client examples.
+- Likely attribution sources to watch: LangChain's `openshell-deepagent` reference repo, LangGraph interrupt/checkpointer docs examples, BugsInPy framework scripts (e.g. `bugsinpy-checkout`, `bugsinpy-compile`).
 - LLM-generated code needs no source attribution, but log substantial AI-generated modules in `docs/dev_notes.md` (file + what was generated + how it was verified).
 
 ## 5. Milestone build order (summary; details in SPEC §9 and §12)
-1. **M1 — Job set + gate.** `m1_metadata_count.py` first (no image downloads), then image-size check, then `m1_filter.py`. Also verify OpenShell on the host, state-dir persistence and the inference route URL. Exit: gate decision + frozen `jobs.v1.json` + funnel JSON.
+1. **M1 — Job set + gate.** BugsInPy (pinned clone in `benchmark/vendor/BugsInPy`) plus a seeded slice if needed: `m1_metadata_count.py` first (metadata only, no image builds), then `m1_build_images.py`, then `m1_filter.py`. Host checks (OpenShell, NVIDIA provider profile, Postgres checkpoint durability across sandbox delete + recreate, policy denials) were done 2026-12-02. Exit: gate decision + frozen `jobs.v1.json` + funnel JSON.
 2. **M2 — Executor + guardrails.** Container launcher, command policy, `apply_patch` + checker (P1–P6, P8, P9), output filter, tokens, secret scan, audit log, OpenShell policy. Exit: all guardrail tests green, egress test passes.
 3. **M3 — Agent loop.** LangGraph graph per SPEC §5.2, tools, budgets, runner. Exit: FULL on 5 jobs, ≥1 revision, budget table recalibrated.
 4. **M4 — Approval + PR.** Approval service, Telegram, Gitea setup + branch protection, PR tool, persistent checkpointer. Exit: durability test passes (sandbox deleted and recreated mid-approval); tampered patch → 403.
