@@ -1,0 +1,1590 @@
+{
+  "metadata": {
+    "created": "2026-12-02",
+    "bugsinpy_commit": "11c5f1eea954a42132cfd06bf257766a7963e0fd",
+    "light_projects": [
+      "youtube-dl",
+      "thefuck",
+      "tqdm",
+      "httpie",
+      "cookiecutter",
+      "PySnooper",
+      "black",
+      "luigi",
+      "sanic",
+      "tornado",
+      "fastapi"
+    ],
+    "limits": {
+      "max_fix_files": 5,
+      "max_fix_lines": 200
+    },
+    "funnel": [
+      {
+        "step": "all_bugs",
+        "count": 501
+      },
+      {
+        "step": "light_project",
+        "count": 189
+      },
+      {
+        "step": "project_status_ok",
+        "count": 189
+      },
+      {
+        "step": "has_test_command",
+        "count": 189
+      },
+      {
+        "step": "fix_files_le_5",
+        "count": 189
+      },
+      {
+        "step": "fix_lines_le_200",
+        "count": 186
+      },
+      {
+        "step": "fix_touches_python_source",
+        "count": 186
+      }
+    ],
+    "survivors_by_project": {
+      "PySnooper": 3,
+      "black": 21,
+      "cookiecutter": 4,
+      "fastapi": 15,
+      "httpie": 5,
+      "luigi": 33,
+      "sanic": 5,
+      "thefuck": 32,
+      "tornado": 16,
+      "tqdm": 9,
+      "youtube-dl": 43
+    },
+    "survivors": [
+      {
+        "job_id": "bugsinpy:PySnooper-1",
+        "python_version": "3.8.1",
+        "patch_files": [
+          "pysnooper/pycompat.py",
+          "pysnooper/tracer.py",
+          "tests/utils.py"
+        ],
+        "patch_lines_changed": 12
+      },
+      {
+        "job_id": "bugsinpy:PySnooper-2",
+        "python_version": "3.8.1",
+        "patch_files": [
+          "pysnooper/tracer.py"
+        ],
+        "patch_lines_changed": 38
+      },
+      {
+        "job_id": "bugsinpy:PySnooper-3",
+        "python_version": "3.8.1",
+        "patch_files": [
+          "pysnooper/pysnooper.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:black-1",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 14
+      },
+      {
+        "job_id": "bugsinpy:black-2",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 49
+      },
+      {
+        "job_id": "bugsinpy:black-3",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:black-4",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 8
+      },
+      {
+        "job_id": "bugsinpy:black-5",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 15
+      },
+      {
+        "job_id": "bugsinpy:black-6",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py",
+          "blib2to3/pgen2/driver.py",
+          "blib2to3/pgen2/tokenize.py",
+          "tests/data/python37.py"
+        ],
+        "patch_lines_changed": 126
+      },
+      {
+        "job_id": "bugsinpy:black-7",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 14
+      },
+      {
+        "job_id": "bugsinpy:black-8",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 13
+      },
+      {
+        "job_id": "bugsinpy:black-9",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:black-10",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "blib2to3/pgen2/driver.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:black-11",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 26
+      },
+      {
+        "job_id": "bugsinpy:black-12",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 25
+      },
+      {
+        "job_id": "bugsinpy:black-13",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "blib2to3/pgen2/tokenize.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:black-14",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py",
+          "tests/data/python2_unicode_literals.py"
+        ],
+        "patch_lines_changed": 37
+      },
+      {
+        "job_id": "bugsinpy:black-16",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 15
+      },
+      {
+        "job_id": "bugsinpy:black-17",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:black-18",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 53
+      },
+      {
+        "job_id": "bugsinpy:black-19",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:black-20",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:black-21",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:black-23",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "black.py",
+          "blib2to3/pygram.py",
+          "tests/function.py"
+        ],
+        "patch_lines_changed": 64
+      },
+      {
+        "job_id": "bugsinpy:cookiecutter-1",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "cookiecutter/generate.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:cookiecutter-2",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "cookiecutter/hooks.py"
+        ],
+        "patch_lines_changed": 14
+      },
+      {
+        "job_id": "bugsinpy:cookiecutter-3",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "cookiecutter/prompt.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:cookiecutter-4",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "cookiecutter/exceptions.py",
+          "cookiecutter/generate.py",
+          "cookiecutter/hooks.py"
+        ],
+        "patch_lines_changed": 26
+      },
+      {
+        "job_id": "bugsinpy:fastapi-2",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/routing.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:fastapi-3",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/routing.py"
+        ],
+        "patch_lines_changed": 32
+      },
+      {
+        "job_id": "bugsinpy:fastapi-4",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/openapi/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:fastapi-5",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:fastapi-6",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/dependencies/utils.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:fastapi-7",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/exception_handlers.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:fastapi-8",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/routing.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:fastapi-9",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/dependencies/utils.py"
+        ],
+        "patch_lines_changed": 12
+      },
+      {
+        "job_id": "bugsinpy:fastapi-10",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/routing.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:fastapi-11",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/dependencies/utils.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:fastapi-12",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/security/http.py"
+        ],
+        "patch_lines_changed": 11
+      },
+      {
+        "job_id": "bugsinpy:fastapi-13",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/routing.py"
+        ],
+        "patch_lines_changed": 8
+      },
+      {
+        "job_id": "bugsinpy:fastapi-14",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/openapi/models.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:fastapi-15",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/routing.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:fastapi-16",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "fastapi/encoders.py"
+        ],
+        "patch_lines_changed": 17
+      },
+      {
+        "job_id": "bugsinpy:httpie-1",
+        "python_version": "3.7.3",
+        "patch_files": [
+          "httpie/downloads.py"
+        ],
+        "patch_lines_changed": 36
+      },
+      {
+        "job_id": "bugsinpy:httpie-2",
+        "python_version": "3.7.3",
+        "patch_files": [
+          "httpie/client.py",
+          "httpie/core.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:httpie-3",
+        "python_version": "3.7.3",
+        "patch_files": [
+          "httpie/sessions.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:httpie-4",
+        "python_version": "3.7.3",
+        "patch_files": [
+          "httpie/models.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:httpie-5",
+        "python_version": "3.7.3",
+        "patch_files": [
+          "httpie/cli.py"
+        ],
+        "patch_lines_changed": 18
+      },
+      {
+        "job_id": "bugsinpy:luigi-1",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/server.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:luigi-2",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/beam_dataflow.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:luigi-3",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/parameter.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:luigi-4",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/redshift.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-5",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/util.py"
+        ],
+        "patch_lines_changed": 27
+      },
+      {
+        "job_id": "bugsinpy:luigi-6",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/parameter.py"
+        ],
+        "patch_lines_changed": 46
+      },
+      {
+        "job_id": "bugsinpy:luigi-7",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:luigi-8",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/redshift.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:luigi-9",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/execution_summary.py",
+          "test/retcodes_test.py"
+        ],
+        "patch_lines_changed": 43
+      },
+      {
+        "job_id": "bugsinpy:luigi-10",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-11",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:luigi-12",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/hdfs/clients.py"
+        ],
+        "patch_lines_changed": 37
+      },
+      {
+        "job_id": "bugsinpy:luigi-13",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/file.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-14",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 13
+      },
+      {
+        "job_id": "bugsinpy:luigi-15",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:luigi-16",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:luigi-17",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/interface.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-18",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-19",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-20",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/task.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:luigi-21",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/interface.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:luigi-22",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-23",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/interface.py",
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:luigi-24",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/spark.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-25",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/redshift.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-26",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/hadoop_jar.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:luigi-27",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/parameter.py"
+        ],
+        "patch_lines_changed": 15
+      },
+      {
+        "job_id": "bugsinpy:luigi-28",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/contrib/hive.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-29",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/task_register.py",
+          "test/cmdline_test.py"
+        ],
+        "patch_lines_changed": 18
+      },
+      {
+        "job_id": "bugsinpy:luigi-30",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/worker.py"
+        ],
+        "patch_lines_changed": 36
+      },
+      {
+        "job_id": "bugsinpy:luigi-31",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/scheduler.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-32",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/task_register.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:luigi-33",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "luigi/task.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:sanic-1",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "sanic/app.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:sanic-2",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "sanic/server.py"
+        ],
+        "patch_lines_changed": 20
+      },
+      {
+        "job_id": "bugsinpy:sanic-3",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "sanic/app.py"
+        ],
+        "patch_lines_changed": 10
+      },
+      {
+        "job_id": "bugsinpy:sanic-4",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "sanic/request.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:sanic-5",
+        "python_version": "3.8.3",
+        "patch_files": [
+          "sanic/log.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-1",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/pip_unknown_command.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:thefuck-2",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-3",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/shells/fish.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:thefuck-4",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/shells/fish.py"
+        ],
+        "patch_lines_changed": 14
+      },
+      {
+        "job_id": "bugsinpy:thefuck-5",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_push.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-6",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_branch_exists.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:thefuck-7",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/php_s.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:thefuck-8",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/dnf_no_such_command.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:thefuck-9",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_push.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:thefuck-10",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/man.py"
+        ],
+        "patch_lines_changed": 12
+      },
+      {
+        "job_id": "bugsinpy:thefuck-11",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_push.py"
+        ],
+        "patch_lines_changed": 18
+      },
+      {
+        "job_id": "bugsinpy:thefuck-12",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/no_command.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:thefuck-13",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_branch_exists.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:thefuck-14",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/shells/fish.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:thefuck-15",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_add.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:thefuck-16",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/shells/bash.py",
+          "thefuck/shells/fish.py",
+          "thefuck/shells/zsh.py",
+          "thefuck/types.py"
+        ],
+        "patch_lines_changed": 18
+      },
+      {
+        "job_id": "bugsinpy:thefuck-17",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/shells/bash.py",
+          "thefuck/shells/zsh.py"
+        ],
+        "patch_lines_changed": 16
+      },
+      {
+        "job_id": "bugsinpy:thefuck-18",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/sudo.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:thefuck-19",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_push_force.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-20",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/dirty_unzip.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:thefuck-21",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_fix_stash.py"
+        ],
+        "patch_lines_changed": 8
+      },
+      {
+        "job_id": "bugsinpy:thefuck-22",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/types.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:thefuck-23",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/utils.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:thefuck-24",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/types.py"
+        ],
+        "patch_lines_changed": 33
+      },
+      {
+        "job_id": "bugsinpy:thefuck-25",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/mkdir_p.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-26",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/vagrant_up.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:thefuck-27",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/open.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-28",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/fix_file.py"
+        ],
+        "patch_lines_changed": 26
+      },
+      {
+        "job_id": "bugsinpy:thefuck-29",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/types.py"
+        ],
+        "patch_lines_changed": 8
+      },
+      {
+        "job_id": "bugsinpy:thefuck-30",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/fix_file.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:thefuck-31",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/git_diff_staged.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:thefuck-32",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "thefuck/rules/ls_lah.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:tornado-1",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/websocket.py"
+        ],
+        "patch_lines_changed": 11
+      },
+      {
+        "job_id": "bugsinpy:tornado-2",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/http1connection.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:tornado-3",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/httpclient.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:tornado-4",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/web.py"
+        ],
+        "patch_lines_changed": 16
+      },
+      {
+        "job_id": "bugsinpy:tornado-5",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/ioloop.py"
+        ],
+        "patch_lines_changed": 22
+      },
+      {
+        "job_id": "bugsinpy:tornado-6",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/ioloop.py",
+          "tornado/platform/asyncio.py"
+        ],
+        "patch_lines_changed": 18
+      },
+      {
+        "job_id": "bugsinpy:tornado-7",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/ioloop.py"
+        ],
+        "patch_lines_changed": 10
+      },
+      {
+        "job_id": "bugsinpy:tornado-8",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/websocket.py"
+        ],
+        "patch_lines_changed": 8
+      },
+      {
+        "job_id": "bugsinpy:tornado-9",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/httputil.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tornado-10",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/web.py",
+          "tornado/websocket.py"
+        ],
+        "patch_lines_changed": 13
+      },
+      {
+        "job_id": "bugsinpy:tornado-11",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/http1connection.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tornado-12",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/auth.py"
+        ],
+        "patch_lines_changed": 13
+      },
+      {
+        "job_id": "bugsinpy:tornado-13",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/http1connection.py",
+          "tornado/test/runtests.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:tornado-14",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/ioloop.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tornado-15",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "setup.py",
+          "tornado/web.py"
+        ],
+        "patch_lines_changed": 11
+      },
+      {
+        "job_id": "bugsinpy:tornado-16",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "tornado/gen.py"
+        ],
+        "patch_lines_changed": 8
+      },
+      {
+        "job_id": "bugsinpy:tqdm-1",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/contrib/__init__.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tqdm-2",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/std.py",
+          "tqdm/utils.py"
+        ],
+        "patch_lines_changed": 12
+      },
+      {
+        "job_id": "bugsinpy:tqdm-3",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_tqdm.py"
+        ],
+        "patch_lines_changed": 11
+      },
+      {
+        "job_id": "bugsinpy:tqdm-4",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_tqdm.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:tqdm-5",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_tqdm.py"
+        ],
+        "patch_lines_changed": 13
+      },
+      {
+        "job_id": "bugsinpy:tqdm-6",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_tqdm.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tqdm-7",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_main.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tqdm-8",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_tqdm.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:tqdm-9",
+        "python_version": "3.6.9",
+        "patch_files": [
+          "tqdm/_tqdm.py"
+        ],
+        "patch_lines_changed": 16
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-1",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-2",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/extractor/common.py"
+        ],
+        "patch_lines_changed": 18
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-3",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-4",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/jsinterp.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-5",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-6",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 11
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-7",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-8",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/YoutubeDL.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-9",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/YoutubeDL.py"
+        ],
+        "patch_lines_changed": 25
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-10",
+        "python_version": "3.7.0",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-11",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-12",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/YoutubeDL.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-13",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-14",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/youtube.py"
+        ],
+        "patch_lines_changed": 63
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-15",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-16",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/postprocessor/ffmpeg.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 20
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-17",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-18",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/YoutubeDL.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-19",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/YoutubeDL.py"
+        ],
+        "patch_lines_changed": 15
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-20",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-21",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-22",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 9
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-23",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-24",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 12
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-25",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-26",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-27",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-28",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-29",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-30",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/YoutubeDL.py"
+        ],
+        "patch_lines_changed": 3
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-31",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/minhateca.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 24
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-32",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/npo.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-33",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/drtv.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 11
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-34",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 6
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-35",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/arte.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 7
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-36",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/facebook.py"
+        ],
+        "patch_lines_changed": 2
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-37",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 5
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-38",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/facebook.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 23
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-39",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/facebook.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 23
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-40",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/downloader/f4m.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 29
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-41",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 4
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-42",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/extractor/clipsyndicate.py",
+          "youtube_dl/extractor/metacritic.py",
+          "youtube_dl/extractor/mtv.py",
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 21
+      },
+      {
+        "job_id": "bugsinpy:youtube-dl-43",
+        "python_version": "3.7.4",
+        "patch_files": [
+          "youtube_dl/utils.py"
+        ],
+        "patch_lines_changed": 2
+      }
+    ]
+  }
+}

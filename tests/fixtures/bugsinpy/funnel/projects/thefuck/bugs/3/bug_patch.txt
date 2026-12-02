@@ -1,0 +1,42 @@
+diff --git a/thefuck/m0.py b/thefuck/m0.py
+index 1111111..2222222 100644
+--- a/thefuck/m0.py
++++ b/thefuck/m0.py
+@@ -1,1 +1,1 @@
+-old_0 = 0
++new_0 = 0
+diff --git a/thefuck/m1.py b/thefuck/m1.py
+index 1111111..2222222 100644
+--- a/thefuck/m1.py
++++ b/thefuck/m1.py
+@@ -1,1 +1,1 @@
+-old_0 = 0
++new_0 = 0
+diff --git a/thefuck/m2.py b/thefuck/m2.py
+index 1111111..2222222 100644
+--- a/thefuck/m2.py
++++ b/thefuck/m2.py
+@@ -1,1 +1,1 @@
+-old_0 = 0
++new_0 = 0
+diff --git a/thefuck/m3.py b/thefuck/m3.py
+index 1111111..2222222 100644
+--- a/thefuck/m3.py
++++ b/thefuck/m3.py
+@@ -1,1 +1,1 @@
+-old_0 = 0
++new_0 = 0
+diff --git a/thefuck/m4.py b/thefuck/m4.py
+index 1111111..2222222 100644
+--- a/thefuck/m4.py
++++ b/thefuck/m4.py
+@@ -1,1 +1,1 @@
+-old_0 = 0
++new_0 = 0
+diff --git a/thefuck/m5.py b/thefuck/m5.py
+index 1111111..2222222 100644
+--- a/thefuck/m5.py
++++ b/thefuck/m5.py
+@@ -1,1 +1,1 @@
+-old_0 = 0
++new_0 = 0

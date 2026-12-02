@@ -8,6 +8,9 @@ docs/assignment/
 data/
 evals/traces/
 
+# BugsInPy clone and project mirrors (M1)
+benchmark/vendor/
+
 # Python
 __pycache__/
 *.py[cod]

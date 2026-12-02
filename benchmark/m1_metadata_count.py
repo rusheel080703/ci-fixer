@@ -1,179 +1,192 @@
-"""M1 step 1: count usable BugSwarm jobs from REST API metadata only (SPEC §9).
+"""M1 step 1: count usable BugsInPy bugs from metadata only (SPEC §9). No image builds.
 
-No Docker images are pulled. The server-side query fetches Python artifacts; every
-other filter runs locally so the funnel records the count after each step.
+Reads the pinned clone in benchmark/vendor/BugsInPy:
+  projects/<project>/project.info          github_url, status
+  projects/<project>/bugs/<n>/bug.info     python_version, buggy_commit_id, fixed_commit_id, test_file
+  projects/<project>/bugs/<n>/run_test.sh  one test command per non-blank line
+  projects/<project>/bugs/<n>/bug_patch.txt  the human fix (non-test files)
 
 Usage:
-    python -m benchmark.m1_metadata_count [--out benchmark/m1_funnel.json]
-
-Config (.env): BUGSWARM_API_BASE (e.g. http://www.api.bugswarm.org/v1),
-BUGSWARM_API_TOKEN (optional; without it the API rate-limits reads).
+    python -m benchmark.m1_metadata_count [--root benchmark/vendor/BugsInPy] [--out benchmark/m1_funnel.json]
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import time
+import re
+import shlex
+import subprocess
 from collections import Counter
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
-import httpx
+from unidiff import PatchSet
 
-from cifixer.config import REPO_ROOT, load_settings
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ROOT = REPO_ROOT / "benchmark" / "vendor" / "BugsInPy"
+DEFAULT_OUT = REPO_ROOT / "benchmark" / "m1_funnel.json"
 
+LIGHT_PROJECTS: tuple[str, ...] = (
+    "youtube-dl",
+    "thefuck",
+    "tqdm",
+    "httpie",
+    "cookiecutter",
+    "PySnooper",
+    "black",
+    "luigi",
+    "sanic",
+    "tornado",
+    "fastapi",
+)
 MAX_FIX_FILES = 5
 MAX_FIX_LINES = 200
-# Docs say 20 req/min unauthenticated; the client README says 6. Use the lower figure.
-UNAUTH_RPM = 6
-AUTH_RPM = 30
-TOUCHES_VALUES = {"Yes", "Partial"}
 
-Artifact = dict[str, Any]
+_INFO_LINE = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"(.*)"\s*$')
 
 
-# ---- filters (pure functions over one artifact; field names per BugSwarm docs) ----
+def parse_info(text: str) -> dict[str, str]:
+    """Parse BugsInPy `key="value"` files; tolerant of CRLF, spaces and a missing final newline."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _INFO_LINE.match(line)
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
 
 
-def is_active(a: Artifact) -> bool:
-    return a.get("status") == "active"
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
 
 
-def is_reproduced(a: Artifact) -> bool:
-    return a.get("reproduced") is True
+@dataclass(frozen=True)
+class BugMeta:
+    project: str
+    bug_id: int
+    github_url: str
+    project_status: str
+    python_version: str
+    buggy_commit: str
+    fixed_commit: str
+    test_files: tuple[str, ...]
+    test_commands: tuple[tuple[str, ...], ...]
+    patch_files: tuple[str, ...]
+    patch_lines_changed: int
+    has_setup_sh: bool
+
+    @property
+    def job_id(self) -> str:
+        return f"bugsinpy:{self.project}-{self.bug_id}"
 
 
-def is_reproducible(a: Artifact) -> bool:
-    return (a.get("reproducibility_status") or {}).get("status") == "Reproducible"
+def load_bug(root: Path, project: str, bug_id: int) -> BugMeta:
+    proj_dir = root / "projects" / project
+    bug_dir = proj_dir / "bugs" / str(bug_id)
+    proj_info = parse_info(_read(proj_dir / "project.info"))
+    info = parse_info(_read(bug_dir / "bug.info"))
+    commands = tuple(
+        tuple(shlex.split(line))
+        for line in _read(bug_dir / "run_test.sh").splitlines()
+        if line.strip()
+    )
+    patch = PatchSet(_read(bug_dir / "bug_patch.txt"))
+    return BugMeta(
+        project=project,
+        bug_id=bug_id,
+        github_url=proj_info.get("github_url", ""),
+        project_status=proj_info.get("status", ""),
+        python_version=info["python_version"],
+        buggy_commit=info["buggy_commit_id"],
+        fixed_commit=info["fixed_commit_id"],
+        test_files=tuple(f.strip() for f in info.get("test_file", "").split(";") if f.strip()),
+        test_commands=commands,
+        patch_files=tuple(pf.path for pf in patch),
+        patch_lines_changed=sum(pf.added + pf.removed for pf in patch),
+        has_setup_sh=(bug_dir / "setup.sh").is_file(),
+    )
 
 
-def is_stable(a: Artifact) -> bool:
-    attempts, successes = a.get("reproduce_attempts"), a.get("reproduce_successes")
-    return isinstance(attempts, int) and attempts > 0 and successes == attempts
+def iter_bugs(root: Path) -> Iterator[BugMeta]:
+    for proj_dir in sorted((root / "projects").iterdir(), key=lambda p: p.name):
+        bugs_dir = proj_dir / "bugs"
+        if not bugs_dir.is_dir():
+            continue
+        ids = sorted(int(p.name) for p in bugs_dir.iterdir() if p.is_dir() and p.name.isdigit())
+        for bug_id in ids:
+            yield load_bug(root, proj_dir.name, bug_id)
 
 
-def fix_files_ok(a: Artifact) -> bool:
-    n = (a.get("metrics") or {}).get("num_of_changed_files")
-    return isinstance(n, int) and 0 < n <= MAX_FIX_FILES
+def _touches_python_source(bug: BugMeta) -> bool:
+    return any(f.endswith(".py") and not f.startswith("docs/") for f in bug.patch_files)
 
 
-def fix_lines_ok(a: Artifact) -> bool:
-    n = (a.get("metrics") or {}).get("changes")
-    return isinstance(n, int) and 0 < n <= MAX_FIX_LINES
-
-
-def touches_source_or_tests(a: Artifact) -> bool:
-    c = a.get("classification") or {}
-    return c.get("code") in TOUCHES_VALUES or c.get("test") in TOUCHES_VALUES
-
-
-FILTERS: list[tuple[str, Callable[[Artifact], bool]]] = [
-    ("status_active", is_active),
-    ("reproduced", is_reproduced),
-    ("reproducibility_status_reproducible", is_reproducible),
-    ("stable_all_attempts", is_stable),
-    (f"fix_files_le_{MAX_FIX_FILES}", fix_files_ok),
-    (f"fix_lines_le_{MAX_FIX_LINES}", fix_lines_ok),
-    ("fix_touches_source_or_tests", touches_source_or_tests),
+FILTERS: list[tuple[str, Callable[[BugMeta], bool]]] = [
+    ("light_project", lambda b: b.project in LIGHT_PROJECTS),
+    ("project_status_ok", lambda b: b.project_status == "OK"),
+    ("has_test_command", lambda b: len(b.test_commands) > 0),
+    (f"fix_files_le_{MAX_FIX_FILES}", lambda b: 0 < len(b.patch_files) <= MAX_FIX_FILES),
+    (f"fix_lines_le_{MAX_FIX_LINES}", lambda b: 0 < b.patch_lines_changed <= MAX_FIX_LINES),
+    ("fix_touches_python_source", _touches_python_source),
 ]
 
 
-def run_funnel(artifacts: list[Artifact]) -> tuple[list[dict[str, Any]], list[Artifact]]:
-    steps: list[dict[str, Any]] = [{"step": "lang_python", "count": len(artifacts)}]
-    remaining = artifacts
+def run_funnel(bugs: list[BugMeta]) -> tuple[list[dict[str, int | str]], list[BugMeta]]:
+    steps: list[dict[str, int | str]] = [{"step": "all_bugs", "count": len(bugs)}]
+    remaining = bugs
     for name, keep in FILTERS:
-        remaining = [a for a in remaining if keep(a)]
+        remaining = [b for b in remaining if keep(b)]
         steps.append({"step": name, "count": len(remaining)})
     return steps, remaining
 
 
-# ---- API access ----
-
-
-class BugSwarmClient:
-    def __init__(self, base_url: str, token: str, timeout_s: float = 60.0) -> None:
-        if not base_url:
-            raise SystemExit("BUGSWARM_API_BASE is not set in .env")
-        self.base_url = base_url.rstrip("/") + "/"
-        auth = httpx.BasicAuth(token, "") if token else None
-        self.min_interval_s = 60.0 / (AUTH_RPM if token else UNAUTH_RPM)
-        self._last = 0.0
-        self.requests_made = 0
-        self.http = httpx.Client(auth=auth, timeout=timeout_s, follow_redirects=False)
-
-    def _get(self, url: str, params: dict[str, str] | None = None) -> dict[str, Any]:
-        for attempt in range(5):
-            wait = self.min_interval_s - (time.monotonic() - self._last)
-            if wait > 0:
-                time.sleep(wait)
-            self._last = time.monotonic()
-            self.requests_made += 1
-            resp = self.http.get(url, params=params)
-            if resp.status_code == 429:
-                time.sleep(min(60.0, 10.0 * 2**attempt))
-                continue
-            resp.raise_for_status()
-            return resp.json()
-        raise RuntimeError(f"rate limited 5 times in a row on {url}")
-
-    # Adapted from https://github.com/BugSwarm/bugswarm/blob/master/bugswarm/common/rest_api/database_api.py — Eve `where` filter and HAL `_links.next` pagination
-    def iter_artifacts(self, where: dict[str, Any]) -> Iterator[Artifact]:
-        url = urljoin(self.base_url, "artifacts")
-        params: dict[str, str] | None = {"where": json.dumps(where), "max_results": "250"}
-        while True:
-            page = self._get(url, params)
-            items = page.get("_items") or []
-            yield from items
-            nxt = (page.get("_links") or {}).get("next", {}).get("href")
-            if not items or not nxt:
-                return
-            url, params = urljoin(self.base_url, nxt), None
+def update_funnel_section(out: Path, section: str, data: dict[str, Any]) -> None:
+    """Write one section of m1_funnel.json, keeping the other sections."""
+    doc: dict[str, Any] = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+    doc[section] = data
+    out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=REPO_ROOT / "benchmark" / "m1_funnel.json")
+    parser = argparse.ArgumentParser(description="BugsInPy metadata funnel (no image builds)")
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
 
-    settings = load_settings()
-    client = BugSwarmClient(settings.bugswarm_api_base, settings.bugswarm_api_token)
-    where = {"lang": "Python"}
-    artifacts = list(client.iter_artifacts(where))
-    steps, survivors = run_funnel(artifacts)
-
-    result = {
-        "created": date.today().isoformat(),
-        "api_base": settings.bugswarm_api_base,
-        "authenticated": bool(settings.bugswarm_api_token),
-        "server_filter": where,
-        "requests_made": client.requests_made,
-        "limits": {"max_fix_files": MAX_FIX_FILES, "max_fix_lines": MAX_FIX_LINES},
-        "funnel": steps,
-        "survivors_by_ci_service": dict(Counter(a.get("ci_service") for a in survivors)),
-        "survivors_cached": sum(1 for a in survivors if a.get("cached") is True),
-        "survivors": sorted(
-            (
+    commit = subprocess.run(
+        ["git", "-C", str(args.root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    steps, survivors = run_funnel(list(iter_bugs(args.root)))
+    update_funnel_section(
+        args.out,
+        "metadata",
+        {
+            "created": date.today().isoformat(),
+            "bugsinpy_commit": commit,
+            "light_projects": list(LIGHT_PROJECTS),
+            "limits": {"max_fix_files": MAX_FIX_FILES, "max_fix_lines": MAX_FIX_LINES},
+            "funnel": steps,
+            "survivors_by_project": dict(sorted(Counter(b.project for b in survivors).items())),
+            "survivors": [
                 {
-                    "image_tag": a.get("image_tag"),
-                    "repo": a.get("repo"),
-                    "ci_service": a.get("ci_service"),
-                    "stability": a.get("stability"),
-                    "metrics": a.get("metrics"),
-                    "classification": a.get("classification"),
+                    "job_id": b.job_id,
+                    "python_version": b.python_version,
+                    "patch_files": list(b.patch_files),
+                    "patch_lines_changed": b.patch_lines_changed,
                 }
-                for a in survivors
-            ),
-            key=lambda s: str(s["image_tag"]),
-        ),
-    }
-    args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+                for b in survivors
+            ],
+        },
+    )
     for s in steps:
-        print(f"{s['step']:<40} {s['count']:>6}")
-    print(f"wrote {args.out}")
+        print(f"{s['step']:<28} {s['count']:>5}")
+    print(f"bugsinpy_commit {commit}\nwrote {args.out}")
 
 
 if __name__ == "__main__":

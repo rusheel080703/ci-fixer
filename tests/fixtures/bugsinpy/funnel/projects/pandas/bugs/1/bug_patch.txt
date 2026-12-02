@@ -1,0 +1,9 @@
+diff --git a/pandas/core/x.py b/pandas/core/x.py
+index 1111111..2222222 100644
+--- a/pandas/core/x.py
++++ b/pandas/core/x.py
+@@ -1,2 +1,2 @@
+-old_0 = 0
+-old_1 = 1
++new_0 = 0
++new_1 = 1

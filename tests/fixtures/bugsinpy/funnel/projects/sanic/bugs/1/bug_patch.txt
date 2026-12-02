@@ -1,0 +1,9 @@
+diff --git a/sanic/app.py b/sanic/app.py
+index 1111111..2222222 100644
+--- a/sanic/app.py
++++ b/sanic/app.py
+@@ -1,2 +1,2 @@
+-old_0 = 0
+-old_1 = 1
++new_0 = 0
++new_1 = 1

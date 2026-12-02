@@ -16,10 +16,8 @@ class Settings:
     model_id: str
     inference_base_url: str
     nvidia_api_key: str = field(repr=False)
-    bugswarm_api_base: str
-    bugswarm_api_token: str = field(repr=False)
+    checkpoint_db_url: str = field(repr=False)
     guardrail_mode: str
-    state_dir: Path
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -28,11 +26,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
     if mode not in ("enforce", "audit"):
         raise ValueError(f"GUARDRAIL_MODE must be 'enforce' or 'audit', got {mode!r}")
     return Settings(
-        model_id=os.getenv("MODEL_ID", "nvidia/nemotron-3-super-120b-a12b"),
+        model_id=os.getenv("MODEL_ID", "nvidia/nemotron-3-ultra-550b-a55b"),
         inference_base_url=os.getenv("INFERENCE_BASE_URL", "https://integrate.api.nvidia.com/v1"),
         nvidia_api_key=os.getenv("NVIDIA_API_KEY", ""),
-        bugswarm_api_base=os.getenv("BUGSWARM_API_BASE", ""),
-        bugswarm_api_token=os.getenv("BUGSWARM_API_TOKEN", ""),
+        checkpoint_db_url=os.getenv("CHECKPOINT_DB_URL", ""),
         guardrail_mode=mode,
-        state_dir=Path(os.getenv("STATE_DIR", str(REPO_ROOT / "data" / "state"))),
     )

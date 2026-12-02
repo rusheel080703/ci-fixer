@@ -1,0 +1,4 @@
+python_version="3.8.3"
+buggy_commit_id="b000000000000000000000000000000000000010"
+fixed_commit_id="f000000000000000000000000000000000000010"
+test_file="tests/test_a.py"
