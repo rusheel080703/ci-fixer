@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cifixer"
+version = "0.1.0"
+description = "Sandboxed agent that reproduces, fixes and verifies failing CI jobs, with human approval before any PR."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "langgraph",
+    "langgraph-checkpoint-sqlite",
+    "openai",
+    "fastapi",
+    "uvicorn",
+    "docker",
+    "httpx",
+    "pydantic>=2",
+    "python-dotenv",
+    "unidiff",
+    "statsmodels",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "ruff",
+    "pypdf",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cifixer"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "."]
+# Never reformat code blocks inside SPEC.md, CLAUDE.md or other docs.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# Line length is handled by `ruff format`; attribution comments must stay on one line.
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

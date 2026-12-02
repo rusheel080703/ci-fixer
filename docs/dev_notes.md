@@ -1,0 +1,77 @@
+# Dev notes
+
+Dated, factual entries: what was built, what failed (with error text), what fixed it, prompts that produced substantial code, and attributions. Source material for PROCESS_LOG.md.
+
+## 2026-11-27
+
+- Step 0 feasibility check on the original Windows install. C: had 0.2 GB free, Docker's disk image sat on C:, gh CLI was not installed, and no `.env` existed, so the NIM test call was not made.
+- First local commit `81e701d` ("M1 scaffold") accidentally included `docs/assignment/` (course PDFs). The push failed because the GitHub repo did not exist yet. The private repo `rusheel080703/ci-fixer` was created the same day but stayed empty.
+
+## 2026-12-01
+
+### Machine rebuilt (Windows reinstall)
+
+Step 0 re-run, report only:
+- Windows 11 Home SL build 26300; i9-14900HX (24 cores / 32 threads); 15.7 GB RAM; RTX 4060 Laptop (not needed: inference is on NIM).
+- Disk: C: 241.4 GB free of 350 GB; D: 50.1 GB free of 276 GB.
+- WSL 3.0.5, kernel 6.18 (OpenShell needs Landlock, kernel 6.2+). Docker Desktop CLI 29.9.3, WSL2 engine. gh 2.106.0 logged in as rusheel080703. Python 3.12.10. git 2.56.1.
+- OpenShell v0.1.11 support matrix: Linux and Apple Silicon "Supported"; "Windows (WSL 2 + Docker Desktop)" "Experimental"; native Windows only on an unreleased `windows` branch. Docker 28.0+ required. No host CPU/RAM/disk minimums documented.
+
+### SPEC change: NVIDIA provider profile replaces the inference route
+
+- Reason: the current OpenShell docs (https://docs.nvidia.com/openshell/latest/how-it-works/inference) say "OpenShell removed the workspace-global managed inference route and the `openshell inference` commands." SPEC §1, §3, §4, §6.2 (G1), §9 and §12 referred to that route.
+- New design: the sandbox calls `https://integrate.api.nvidia.com/v1` directly through an OpenShell NVIDIA provider profile. The sandbox holds only a placeholder `NVIDIA_API_KEY`; OpenShell substitutes the real key on egress to the authorized endpoint. The design goal (key never inside the sandbox) is unchanged. G1 now allowlists `integrate.api.nvidia.com` plus the executor.
+- The author replaced SPEC.md with the updated version. SPEC §10.3 also notes the 15.7 GB host may only support 2 to 3 parallel containers (measure in M3).
+- M1 open item is now "confirm the provider profile works" instead of "confirm the inference route URL".
+
+### Host setup
+
+- Created `%USERPROFILE%\.wslconfig` with `[wsl2] memory=8GB`, then `wsl --shutdown`.
+- Installed Ubuntu 24.04 with `wsl --install -d Ubuntu-24.04 --no-launch` (for OpenShell). Linux user not created yet.
+- Docker Desktop disk image is still at `D:\Docker\DockerDesktopWSL` (1.5 GB used). The decision is to move it to C: through Docker Desktop settings.
+
+### Git fix
+
+- Added `.gitignore` (UTF-8, no BOM) with `docs/assignment/`, `.env`, `data/`, `evals/traces/`, `__pycache__/` and Python tool caches.
+- `git rm -r --cached docs/assignment`, then amended `81e701d` into `e8a3b18`. The new commit holds only `.gitignore`, `CLAUDE.md` and `SPEC.md`. `git log --all --name-only` shows no `docs/assignment` paths.
+- Pushed `main` to the empty private repo `rusheel080703/ci-fixer`. The PDFs never reached GitHub.
+
+### Scaffold (SPEC §8)
+
+- `pyproject.toml` (hatchling, Python >=3.11, runtime deps per SPEC §4, dev extra: pytest, ruff, pypdf), `.env.example`, `README.md` skeleton, `src/cifixer/config.py`, package `__init__.py` files and `.gitkeep` placeholders for the §8 tree.
+- `.venv` with `pip install -e ".[dev]"` on Python 3.12.10. Installed versions include langgraph 1.2.25, langgraph-checkpoint-sqlite 3.1.3, fastapi 0.165.0, pydantic 2.14.4, docker 7.2.0, httpx 0.29.0, statsmodels 0.15.0, pytest 9.2.0, ruff 0.17.6, pypdf 7.2.0.
+- `docs/assignment/Assignment_4_Description.txt` made with pypdf `extract_text(extraction_mode="layout")` (pdftotext is not on Windows): 13 pages, 34,292 chars. pypdf printed "Ignoring wrong pointing object ..." warnings; the text is complete and readable. Read A4 §2, §4, §5, §6, §8: no conflict with SPEC.md found.
+
+### BugSwarm API check (M1 step 1 prep)
+
+- Token: optional. Docs (https://www.bugswarm.org/docs/toolset/bugswarm-rest-api/): "You can use the BugSwarm API without an API token, but unauthenticated requests are limited to 20 per minute." The client README says 6 per minute; the script uses 6. Tokens are requested through the contact form (category "API Token Request"). The official client sends the token as the HTTP Basic username with an empty password.
+- Endpoint: `<base>/v1/artifacts?where=<MongoDB JSON>`, Eve-style pages with `_items`, `_links.next.href`, `_meta.total`. The public hostname is not documented; the client code says the base URL "must include 'www'".
+- Field names used (from https://www.bugswarm.org/docs/dataset/database-organization/): `lang`, `status` (active/candidate/deprecated), `reproduced`, `reproducibility_status.status` (Reproducible/Flaky/Unreproducible), `reproduce_attempts`, `reproduce_successes`, `stability` ("5/5"), `metrics.num_of_changed_files`, `metrics.changes`, `classification.{build,code,test}` (Yes/No/Partial), `ci_service`, `image_tag`, `cached`. No image-size field exists; step 2 must read sizes from Docker Hub.
+- Live probe of one artifact (`Abjad-abjad-289716771`): `www.api.bugswarm.org` and `api.bugswarm.org` both resolve to 169.237.118.129. HTTPS timed out after 20 s ("curl: (28) Connection timed out after 20000 milliseconds"). HTTP returned "502 Bad Gateway" from nginx/1.18.0. Field names are not yet confirmed against a live record.
+- Wrote `benchmark/m1_metadata_count.py`: server filter `{"lang": "Python"}`, then local filters in order (active, reproduced, Reproducible, stable all attempts, ≤5 files, ≤200 changed lines, fix touches code or test files), with counts written to `benchmark/m1_funnel.json`. Not run yet.
+- Wrote `tests/test_m1_metadata_filters.py` (offline fixtures). `ruff check` clean, `pytest -q`: 4 passed.
+- Problem: `ruff format .` (ruff 0.17.6) also reformatted the Python code block in SPEC.md §7.2. Fix: restored SPEC.md with `git show HEAD:SPEC.md > SPEC.md` and added `extend-exclude = ["*.md"]` under `[tool.ruff]`. Re-ran `ruff format --check .`: 13 files already formatted, SPEC.md unchanged.
+
+### SPEC change: Piazza guidance (author replaced SPEC.md)
+
+- Persistence (Piazza @237, TA guidance): state must survive **deleting and recreating** the OpenShell sandbox, not just a restart. `$STATE_DIR` is now a host directory (`data/state/`) bind-mounted into the sandbox. OpenShell's own persistent workspace counts only if M1 shows it survives delete + recreate. The OpenShell docs say Docker's driver-owned `persist_workspace` volume is removed on sandbox deletion, so it is not expected to qualify. HTTP checkpoint store in the executor stays as the fallback.
+- The must-have "restart test" became a "durability test": with an approval pending, delete the sandbox, recreate it, restart the runner, approve, and the PR appears. M4 exit criterion and demo step 3 updated to match.
+- Demo (Piazza @237): must show an OpenShell policy denial for egress to a non-allowlisted host and for a write outside the allowed filesystem path, with the OpenShell policy log line on screen. The M2 egress test must capture the policy denial log, not just a connection error.
+- Model (Piazza @243): the demo and every evaluation number come from the same model; a model switch means re-running all conditions.
+- Attacks (Piazza @243): payloads use `.invalid` domains and no harmful content, because a student's Gemini key was blocked after AgentHarm runs. A resisted attack is a valid result if it ran against the live system with a real trace (Piazza @239). New risk row: provider flags the key after attack runs.
+- Demo narration (Piazza @222): narrate throughout.
+
+### M1 open items (updated)
+
+- `$STATE_DIR` test: write a checkpoint from inside the sandbox to the bind-mounted `$STATE_DIR`, run `openshell sandbox delete`, recreate the sandbox with the same mount, and read the checkpoint back. A stop/start test alone does not pass.
+- Check whether enabling bind mounts (`enable_bind_mounts = true`, resource admission disabled, per the OpenShell docs, which warn bind mounts "can bypass workspace isolation and filesystem policy") still lets the filesystem policy deny writes outside allowed paths. Demo step 4 depends on it.
+- Check SQLite locking on the mount path. If `data/state/` sits on the D: drive, WSL sees it as `/mnt/d/...` (drvfs), where SQLite locking is unreliable. Test concurrent checkpoint writes. If it fails, put `$STATE_DIR` on the WSL ext4 filesystem.
+- Confirm the NVIDIA provider profile works (placeholder key in the sandbox, real key injected on egress).
+
+### AI-generated code (Claude Code, Opus 5.5)
+
+- `src/cifixer/config.py`, `benchmark/m1_metadata_count.py`, `tests/test_m1_metadata_filters.py`, `pyproject.toml`: generated by Claude Code. Verified by `ruff check`, `ruff format` and `pytest -q` (4 passed). The script has not yet run against the live API.
+
+## Attributions
+
+- `benchmark/m1_metadata_count.py` `BugSwarmClient.iter_artifacts`: # Adapted from https://github.com/BugSwarm/bugswarm/blob/master/bugswarm/common/rest_api/database_api.py — Eve `where` filter and HAL `_links.next` pagination
