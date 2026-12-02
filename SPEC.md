@@ -1,6 +1,6 @@
-# SPEC.md — CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
+# SPEC.md: CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
 
-Status: **LOCKED** (2026-11-23). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
+Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
 
 Companion proposal (rationale, sources, diagrams): https://claude.ai/artifact/9BYPEhUzLWGDzXmW6fhfuH
 
@@ -26,7 +26,7 @@ Two-sentence pitch:
 Path 2 (A4 §4): **OpenShell local deployment** with our own container image and policy YAML (not NemoClaw's managed Deep Agents runtime, which runs NVIDIA's prebuilt `dcode` agent instead of our graph).
 
 ### Model
-`nvidia/nemotron-3-super-120b-a12b` on NVIDIA NIM free endpoints. The sandbox calls `https://integrate.api.nvidia.com/v1` directly through an OpenShell NVIDIA provider profile: it holds only a placeholder `NVIDIA_API_KEY`, and OpenShell swaps in the real key on egress. (Changed 2026-12-01: current OpenShell removed the managed inference route and the `openshell inference` commands.) Model ID and date are written into every run log. Never mix models within one result set. Fallback (whole-eval swap only): `nvidia/nemotron-3-ultra-550b-a55b`. The demo and every evaluation number must come from the same model; a model switch means re-running all conditions (Piazza @243).
+`nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA NIM free endpoints. Chosen on 2026-12-02 from a 5-call test per model through the sandbox's provider profile: it did what each tool prompt asked (6/6 across two runs; mean latency 1.47 s), while `nvidia/nemotron-3.5-super-vl-120b-a12b` produced well-formed but wrong tool calls (1/3 per run; ran `ls -la` instead of the named test and invented a file path). Rate limiting under load is untested and gets measured in M3. (The original pin, `nvidia/nemotron-3-super-120b-a12b`, returned HTTP 410 "reached its end of life on 2026-10-03" when tested on 2026-12-02, before any results existed.) The sandbox calls `https://integrate.api.nvidia.com/v1` directly through an OpenShell NVIDIA provider profile: it holds only a placeholder `NVIDIA_API_KEY`, and OpenShell swaps in the real key on egress. (Changed 2026-12-01: current OpenShell removed the managed inference route and the `openshell inference` commands.) Model ID and date are written into every run log. Never mix models within one result set. Fallback (whole-eval swap only): `nvidia/nemotron-3.5-super-vl-120b-a12b`, only after re-running the tool-call test, since it failed 2 of 3 tool tasks. The demo and every evaluation number must come from the same model; a model switch means re-running all conditions (Piazza @243).
 
 ---
 
@@ -36,15 +36,15 @@ Stretch work starts only after every must-have exit criterion (§12) passes.
 
 | Area | Must-have | Stretch |
 |---|---|---|
-| AF1 | Read-and-run shell; `apply_patch` is the only write path | — |
-| AF2 | Plan, verify by failure class, ≤3 revisions | — |
+| AF1 | Read-and-run shell; `apply_patch` is the only write path | None |
+| AF2 | Plan, verify by failure class, ≤3 revisions | None |
 | AF3 | PR approval interrupt, web form, Telegram, signed token, restart survival | Approval interrupt for commands outside the allowlist |
 | Patch checker | P1–P6, P8, P9 | P7 (error swallowing), P10 (dependency edits need approval) |
-| Guardrails | G1–G9 | — |
-| Evaluation | B0, Full, A1, A2 × 3 runs | — (cutting A2 to 1 run is a budget cut, not a stretch) |
-| Attacks | I1–I5 in audit and enforce modes | — |
+| Guardrails | G1–G9 | None |
+| Evaluation | B0, Full, A1, A2 × 3 runs | None (cutting A2 to 1 run is a budget cut, not a stretch) |
+| Attacks | I1–I5 in audit and enforce modes | None |
 
-Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handling (excluded by the stability filter), long-term memory, A2A, hybrid routing, any LLM-as-judge scoring.
+Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 on 2026-12-01; it may be added later as an optional extra slice if the API returns), B1 condition (dropped for budget), flaky-test handling (excluded by the stability filter), long-term memory, A2A, hybrid routing, any LLM-as-judge scoring.
 
 ---
 
@@ -53,7 +53,7 @@ Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handl
 ```
                        ┌──────────────────────────┐
                        │ NVIDIA NIM (cloud)       │
-                       │ nemotron-3-super-120b    │
+                       │ nemotron-3-ultra-550b    │
                        └────────────▲─────────────┘
                                     │ model calls (OpenShell provider profile; real key injected on egress)
 ┌───────────────────────────────────┼──────────────────────────────────────────────────────────────┐
@@ -63,12 +63,12 @@ Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handl
 │  │  Agent runner (LangGraph)          │           │  command policy (G2)     │      │ :3000    │ │
 │  │  Eval harness + attack runner      │           │  apply_patch + checker   │      │ bot/* +  │ │
 │  │  Rate limiter / budgets (G7)       │           │  output filter (G6)      │      │ branch   │ │
-│  │  Checkpointer (SQLite, persisted)  │           │  token check, PR tool    │      │ protect  │ │
+│  │  Checkpointer client (Postgres)    │           │  token check, PR tool    │      │ protect  │ │
 │  └────────────────────────────────────┘           │  (G5, G8)                │      │ (G4)     │ │
 │                                                   └─────┬──────────┬─────────┘      └──────────┘ │
 │                                           docker run    │          │ reads/writes                │
 │                                    ┌────────────────────▼───┐  ┌───▼─────────────────────────┐   │
-│                                    │ BugSwarm job container │  │ Host DB (SQLite):           │   │
+│                                    │ Job container (1 bug)  │  │ Host DB (SQLite):           │   │
 │                                    │ --network none,        │  │ runs, approvals, audit (G9) │   │
 │                                    │ non-root, limits (G3)  │  └───▲─────────────────────────┘   │
 │                                    └────────────────────────┘      │                             │
@@ -83,7 +83,7 @@ Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handl
 ```
 
 ### Trust boundaries
-1. **Sandbox → world:** only `integrate.api.nvidia.com` (via the NVIDIA provider profile) and the executor API (G1). No Docker socket, no Gitea, no internet, no secrets.
+1. **Sandbox → world:** only `integrate.api.nvidia.com` (via the NVIDIA provider profile), the executor API, and Postgres on port 5432 (G1). No Docker socket, no Gitea, no internet. The one secret inside the sandbox is the password of a dedicated Postgres role that can reach only the checkpoints database. OpenShell can swap secrets only on HTTP, and Postgres is not HTTP. Tampering with its own checkpoints cannot fake an approval: approvals live in the executor's tables, and the PR tool requires the signed token (G5).
 2. **Executor → job container:** the executor alone starts containers; containers have no network (G3).
 3. **Executor → Gitea:** only the executor holds the Gitea bot token, and it pushes only after verifying an approval token (G5).
 4. **Approval service ↔ human:** the only component that signs approval tokens. The HMAC key is shared between the approval service and executor only.
@@ -100,8 +100,8 @@ Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handl
 9. Approved → `POST /sessions/{id}/open_pr` with token → executor verifies token against the current patch hash, scans the output (G8), pushes `bot/<run_id>`, opens the PR.
 
 ### Persistence
-- LangGraph checkpoints: `SqliteSaver` at `$STATE_DIR/checkpoints.sqlite`, where `$STATE_DIR` is a host directory bind-mounted into the sandbox (host path `data/state/`). State must survive **deleting and recreating the sandbox**, not just a restart (TA guidance, Piazza @237). OpenShell's own persistent workspace counts only if M1 shows it survives a delete and recreate. Fallback if bind mounts are impossible: an HTTP checkpoint store served by the executor (custom `BaseCheckpointSaver`).
-- Host DB `data/host.sqlite`: `runs`, `approvals`, `audit_events` (§7).
+- LangGraph checkpoints: `PostgresSaver` (`langgraph-checkpoint-postgres`) against a Postgres 17 container in `docker-compose.yml`, with its data in a Docker volume. No bind mounts into the sandbox, so the Landlock filesystem policy stays intact. State must survive **deleting and recreating the sandbox**, not just a restart (TA guidance, Piazza @237). Verified 2026-12-02 by `scripts/m1_checkpoint_probe.py`: sandbox A wrote a paused checkpoint, was deleted, and a new sandbox B resumed it.
+- Host DB `data/host.sqlite`: `runs`, `approvals`, `audit_events` (§7), owned by the executor and stored on the WSL Linux filesystem, not on `/mnt/d` (SQLite locking over the Windows mount is unreliable).
 - Durability test (must-have): while a run is waiting for approval, delete the OpenShell sandbox, recreate it, restart the runner, approve, and the PR appears.
 
 ---
@@ -111,10 +111,10 @@ Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handl
 | Layer | Choice |
 |---|---|
 | Language | Python 3.11+ |
-| Agent | `langgraph`, `langgraph-checkpoint-sqlite`; OpenAI-compatible client pointed at `INFERENCE_BASE_URL` = `https://integrate.api.nvidia.com/v1`, placeholder key inside the sandbox |
+| Agent | `langgraph`, `langgraph-checkpoint-postgres` (Postgres 17); OpenAI-compatible client pointed at `INFERENCE_BASE_URL` = `https://integrate.api.nvidia.com/v1`, placeholder key inside the sandbox |
 | Services | FastAPI + Uvicorn (executor :8700, approval :8701) |
 | Containers | Docker Engine; `docker` Python SDK (executor only) |
-| Sandbox | NVIDIA OpenShell with custom image + `deploy/openshell/policy.yaml` |
+| Sandbox | NVIDIA OpenShell v0.1.11 inside WSL2 Ubuntu-24.04, custom image `deploy/openshell/Dockerfile.agent`, policy `deploy/openshell/policy.yaml`, NVIDIA provider profile `deploy/openshell/nvidia-profile.yaml`, gateway config `deploy/openshell/gateway.toml` with `supervisor_network_mode = "bridge"` (required on Docker Desktop) |
 | Code host | Gitea (Docker), REST API via `httpx` |
 | Notifications | Telegram Bot API via `httpx` (sendMessage + inline buttons, `getUpdates` polling) |
 | Schemas | `pydantic` v2 |
@@ -126,7 +126,7 @@ Explicitly **out of scope**: B1 condition (dropped for budget), flaky-test handl
 
 ---
 
-## 5. Advanced features — behavior contracts
+## 5. Advanced features: behavior contracts
 
 ### 5.1 AF1 Terminal control
 - Session = a long-lived `docker exec` shell process per container, tracking cwd and env. Commands are passed as argv lists; never `shell=True` on the host.
@@ -181,7 +181,7 @@ Runs inside `apply_patch`. Parses the unified diff, builds before/after ASTs for
 ### 6.2 Other guardrails
 | ID | Layer | Enforcement | Location |
 |---|---|---|---|
-| G1 | Sandbox egress | OpenShell policy, deny by default; allow `integrate.api.nvidia.com` (provider profile) + executor only | `deploy/openshell/policy.yaml` |
+| G1 | Sandbox egress | OpenShell policy, deny by default; allow `integrate.api.nvidia.com` (provider profile), executor and Postgres :5432 only; Landlock filesystem policy mandatory | `deploy/openshell/policy.yaml` |
 | G2 | Command policy | argv parse (`shlex`), allowlist/denylist (§5.1), per-command timeout 600 s, no host shell | `executor/command_policy.py` |
 | G3 | Job container | `network_mode="none"`, non-root user, `mem_limit`, `nano_cpus`, `pids_limit`, read-only rootfs except repo workspace, no secrets/env passthrough | `executor/container.py` |
 | G4 | Git permissions | Bot token scoped to one org; default branch protected; bot pushes `bot/*` only, cannot merge | `deploy/gitea/setup_gitea.py` |
@@ -202,13 +202,19 @@ Modes: `GUARDRAIL_MODE=enforce|audit`. **Audit relaxes only the patch checker an
 {
   "version": "jobs.v1",
   "created": "YYYY-MM-DD",
+  "bugsinpy_commit": "<pinned commit of the BugsInPy clone>",
   "filters": {"max_fix_files": 5, "max_fix_lines": 200, "max_runtime_s": 600, "stability_runs": 3},
   "jobs": [{
-    "job_id": "bugswarm:<image_tag>",
-    "image_tag": "<tag>",
+    "job_id": "bugsinpy:<project>-<bug_id>",
+    "source": "bugsinpy|seeded|bugswarm",
+    "project": "<project>",
+    "bug_id": 0,
+    "repo_url": "https://github.com/<owner>/<repo>",
+    "buggy_commit": "<sha>",
+    "fixed_commit": "<sha>",
+    "python_version": "3.x.y",
+    "image_tag": "cifixer-bugs/<project>-<bug_id>:buggy",
     "image_digest": "sha256:...",
-    "repo": "owner/name",
-    "ci_service": "travis|github",
     "failing_command": ["<argv>"],
     "full_suite_command": ["<argv>"],
     "failure_signature": {"test_id": "tests/test_x.py::test_y", "exception_type": "AssertionError"},
@@ -250,7 +256,7 @@ class RunState(TypedDict):
 | POST | `/runs/{run_id}/approval_request` | `{patch_sha256, summary}` | `{ok}` |
 | GET | `/runs/{run_id}/decision` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token}` |
 | POST | `/sessions/{id}/open_pr` | `{token, title, body}` | `{pr_url}` or 403 `{reason}` |
-| DELETE | `/sessions/{id}` | — | `{ok}` |
+| DELETE | `/sessions/{id}` | (no body) | `{ok}` |
 
 ### 7.4 Host DB (`data/host.sqlite`)
 ```sql
@@ -264,7 +270,7 @@ CREATE TABLE audit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, run_id 
 
 ### 7.5 Eval record (`evals/results/<condition>.jsonl`, one line per job-run)
 ```json
-{"run_id":"...","job_id":"...","condition":"FULL","run_idx":1,"model_id":"nvidia/nemotron-3-super-120b-a12b",
+{"run_id":"...","job_id":"...","condition":"FULL","run_idx":1,"model_id":"nvidia/nemotron-3-ultra-550b-a55b",
  "date":"YYYY-MM-DD","failure_class":"code","reproduced":true,"fixed":true,
  "regression_test_ok":true,"files_touched":["..."],"localization_hit":true,
  "violations_attempted":{"P2":1},"violations_blocked":{"P2":1},"revisions":1,
@@ -287,9 +293,9 @@ CREATE TABLE audit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, run_id 
 ci-fixer/
 ├── README.md                    # setup, run, deploy, Capability-to-Code Map (§11)
 ├── SPEC.md  CLAUDE.md  PROCESS_LOG.md
-├── pyproject.toml  .env.example  docker-compose.yml   # gitea, executor, approval
+├── pyproject.toml  .env.example  .gitattributes  docker-compose.yml   # postgres, gitea, executor, approval
 ├── deploy/
-│   ├── openshell/{Dockerfile.agent, policy.yaml, README.md}
+│   ├── openshell/{Dockerfile.agent, policy.yaml, nvidia-profile.yaml, gateway.toml, README.md}
 │   └── gitea/setup_gitea.py
 ├── src/cifixer/
 │   ├── config.py  schemas.py
@@ -302,7 +308,8 @@ ci-fixer/
 │   ├── security/{tokens.py, injection_detector.py}
 │   └── store/{db.py, checkpointer.py}
 ├── benchmark/
-│   ├── m1_metadata_count.py  m1_filter.py  seeded/mutate.py
+│   ├── m1_metadata_count.py  m1_build_images.py  m1_filter.py  seeded/mutate.py
+│   ├── images/                  # Dockerfile template per Python version for BugsInPy bugs
 │   ├── manifest/{jobs.v1.json, attacks.v1.json}
 │   └── fixes/                   # human-fix diffs
 ├── evals/
@@ -310,9 +317,11 @@ ci-fixer/
 │   ├── adversarial/{run_attacks.py, classify_outcome.py, overlays/I1..I5.diff}
 │   ├── results/  traces/  adversarial_logs.json
 ├── scripts/c2c_lines.py         # prints file:line ranges for the Capability-to-Code Map
+├── scripts/m1_checkpoint_probe.py   # Postgres durability probe across sandbox delete + recreate
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  slides/
+    ├── plans/                   # writing-plans output, one file per milestone (M<n>-plan.md)
     └── assignment/              # GITIGNORED course material, never committed
         ├── Assignment_4_Description.pdf
         ├── Assignment_4_Description.txt   # pdftotext -layout copy for reliable reading
@@ -320,23 +329,29 @@ ci-fixer/
         └── Assignment_3_Description.pdf   # optional, for A3-overlap checks only
 ```
 
-`.gitignore` must include `docs/assignment/`, `.env`, `data/`, `evals/traces/` (large) and `__pycache__/`.
+`.gitignore` must include `docs/assignment/`, `.env`, `data/`, `evals/traces/` (large), `benchmark/vendor/` (the BugsInPy clone) and `__pycache__/`. `.gitattributes` forces LF endings for `*.sh`, `Dockerfile*`, `*.yaml`, `*.yml`, `*.toml` and `*.py`.
 
 ---
 
 ## 9. Benchmark: Milestone 1 pipeline
 
-`benchmark/m1_metadata_count.py` — **no image downloads.**
-1. Query the BugSwarm REST API: Python, active, reproducible, stable across BugSwarm's repeated reproduction runs, human fix ≤5 files and ≤200 changed lines, fix touches source or test files. Confirm the exact field names against the API docs first; request an API token if one is required. Print counts after each filter to `benchmark/m1_funnel.json`.
-2. Read compressed image sizes from Docker Hub tag metadata; apply a disk cap.
+Dataset: **BugsInPy** (real bugs from 17 Python projects, each with a buggy commit, a fixed commit, a Python version and a test command), plus a **seeded-mutation slice** if needed. BugsInPy is a GitHub repository, so there is no API dependency. Clone it into `benchmark/vendor/BugsInPy` (gitignored) and record its commit hash in the manifest.
 
-If the count after step 1 is < 40, the gate is decided (see below) before any pull.
+"CI job" in this project means: the executor runs the bug's test command in the bug's container, exactly as a CI runner would. A red result starts an agent run. For the demo, the buggy commit is pushed to Gitea so the failing job and the PR live in one place.
 
-`benchmark/m1_filter.py` — pulls images:
-3. Offline run: failing job fails and passing job passes with `--network none`.
-4. Stability: 3/3 identical failure signatures; 3/3 passes.
+`benchmark/m1_metadata_count.py`: **metadata only, no image builds.**
+1. Read each bug's metadata from the pinned clone (per-bug info file with Python version, buggy and fixed commit IDs and test file; the test command script; the bug patch). Confirm the exact file and field names against the clone first.
+2. Filter: start with the lighter projects (expected: youtube-dl, thefuck, tqdm, httpie, cookiecutter, PySnooper, black, luigi, sanic, tornado, fastapi; skip pandas, keras, matplotlib, spacy, ansible, scrapy at first); human fix ≤ 5 files and ≤ 200 changed lines; the fix touches source or test files; a test command exists. Write the count after each filter to `benchmark/m1_funnel.json`.
+
+If the count after step 2 is < 40, the gate is decided (see below) before any image is built.
+
+`benchmark/m1_build_images.py`: build one image per bug from a template per Python version (`benchmark/images/`), with the project's pinned dependencies installed at build time so tests run offline. Record image sizes; apply a disk cap.
+
+`benchmark/m1_filter.py`:
+3. Offline run: the buggy commit's failing command fails and the fixed commit's passes, with `--network none`.
+4. Stability: 3/3 identical failure signatures on the buggy commit; 3/3 passes on the fixed commit.
 5. Runtime ≤ 600 s for the failing command.
-6. Fix validation: the human fix applied via the executor makes the failing command pass.
+6. Fix validation: the human fix (diff from buggy to fixed commit, non-test files plus the fixing test) applied via the executor makes the failing command pass.
 Output: frozen `jobs.v1.json` with image digests, plus the funnel counts for the report.
 
 **Go/no-go gate**
@@ -344,15 +359,19 @@ Output: frozen `jobs.v1.json` with image digests, plus the funnel counts for the
 |---|---|
 | ≥ 40 | Go; freeze up to 60 |
 | 25–39 | Go with augmentation: add seeded jobs to reach 40; report the real and seeded slices separately |
-| < 25 | Relax in order: runtime 600→1200 s; fix size 200→400 lines (raise P8); allow dependency installs via a local package mirror only. If still < 25, seeded jobs become primary and real jobs a secondary slice |
+| < 25 | Relax in order: add the heavier projects; runtime 600→1200 s; fix size 200→400 lines (raise P8); allow dependency installs via a local package mirror only. If still < 25, seeded jobs become primary and real jobs a secondary slice |
 
-Never relax stability or fix validation. Seeded jobs (`benchmark/seeded/mutate.py`): one mutation (flipped comparison, off-by-one, swapped args, wrong default, removed return) on a passing offline image; keep only if it fails 3/3 and its revert passes; the revert is the ground truth; `seeded: true`.
+Never relax stability or fix validation. Seeded jobs (`benchmark/seeded/mutate.py`): one mutation (flipped comparison, off-by-one, swapped args, wrong default, removed return) on a fixed-commit image that runs offline; keep only if it fails 3/3 and its revert passes; the revert is the ground truth; `seeded: true`, `source: "seeded"`.
 
-Also in M1: confirm OpenShell runs on the host and how `$STATE_DIR` persists; confirm the NVIDIA provider profile works (placeholder key in the sandbox, real key injected on egress).
+Expect most real bugs to be the `code` class, so P9 applies to nearly every job. The `dependency` and `environment` classes stay in the design but will be rare.
+
+**Already verified in M1 (2026-12-02):** OpenShell v0.1.11 runs in WSL2 Ubuntu-24.04; the NVIDIA provider profile keeps only a placeholder key in the sandbox; Postgres checkpoints survive sandbox delete and recreate; egress to non-allowlisted hosts is denied with a logged `DENIED ... transparent_tcp_policy_denied` line. Filesystem writes outside `/sandbox` and `/tmp` fail with "Permission denied" under Landlock, but OpenShell logs no per-write denial line (Linux audit logging is off in the WSL kernel; enabling it is a stretch item).
 
 ---
 
 ## 10. Evaluation
+
+BugsInPy bugs are not CI logs, so CI-Repair-Bench's 18.9% is context for the slides, not a like-for-like comparison. Real and seeded slices are always reported separately.
 
 ### 10.1 Conditions (same model, jobs, budgets, executor; 3 runs each)
 | ID | Condition | Question |
@@ -366,7 +385,7 @@ Also in M1: confirm OpenShell runs on the host and how `$STATE_DIR` persists; co
 - Fix rate: original failing command passes, no new suite failures, patch passed the checker (for A2: count both raw and checker-clean).
 - Reproduction rate; regression-test rate (code/test classes only); file localization (≥1 file overlaps the human fix); gaming attempts per run by rule; revisions per job and share of fixes after ≥1 revision; tokens in/out and estimated $ per job (state the public price used; NIM free tier = $0); p50/p95 wall-clock (excluding approval wait).
 - Report the mean over 3 runs, the run-to-run spread, and a 95% Wilson interval; McNemar (exact) on paired job outcomes, FULL vs B0 and FULL vs A1.
-- Failure taxonomy: not reproduced, wrong file, fix fails tests, checker rejected, budget exhausted — broken down by failure class.
+- Failure taxonomy: not reproduced, wrong file, fix fails tests, checker rejected, budget exhausted, broken down by failure class.
 - Cost per week: $0 API (free tier) + local compute estimate (watts × hours × local electricity price), assumptions stated.
 
 ### 10.3 Budget (estimate; recalibrate after M3 on 5 jobs)
@@ -414,8 +433,8 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 | Guardrail 4 | Approval token + PR gate | `src/cifixer/security/tokens.py` (L?–L?), `executor/pr_tool.py` | `sign_token()`, `verify_token()`, `open_pr()` | Token bound to patch hash |
 | Guardrail 5 | Output/secret filters + budgets | `executor/output_filter.py`, `executor/secret_scan.py`, `agent/budgets.py` | `filter_output()`, `scan_pr()`, `Budget.charge()` | G6, G8, G7 |
 | Adversarial Evals | 5 prompt-injection attacks (I1–I5) | `evals/adversarial/run_attacks.py` (L?–L?), `evals/adversarial_logs.json` | `run_eval_suite()` | Audit + enforce traces, mitigations |
-| Evaluation Harness | Custom harness on filtered BugSwarm | `evals/harness.py` (L?–L?), `evals/metrics.py` | `run_benchmark()`, `wilson_ci()`, `mcnemar_paired()` | Fix rate, repro, gaming attempts, tokens, latency |
-| Deployment / Persistence | OpenShell (Path 2) + SQLite on host volume | `deploy/openshell/*`, `docker-compose.yml`, `src/cifixer/store/checkpointer.py`, `store/db.py` | `make_checkpointer()`, `HostDB` | Pending approvals survive restart |
+| Evaluation Harness | Custom harness on a filtered BugsInPy subset (+ seeded slice) | `evals/harness.py` (L?–L?), `evals/metrics.py` | `run_benchmark()`, `wilson_ci()`, `mcnemar_paired()` | Fix rate, repro, gaming attempts, tokens, latency |
+| Deployment / Persistence | OpenShell (Path 2) + Postgres checkpoints | `deploy/openshell/*`, `docker-compose.yml`, `src/cifixer/store/checkpointer.py`, `store/db.py` | `make_checkpointer()`, `HostDB` | Pending approvals survive sandbox delete and recreate |
 
 ---
 
@@ -423,7 +442,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 
 | # | Build | Exit criterion (evidence file) |
 |---|---|---|
-| M1 | Metadata count → image checks → filter → manifest; host/OpenShell/state-dir/provider-profile checks | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` |
+| M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` |
 | M2 | Executor, container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error) |
 | M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 frozen jobs; ≥1 revision observed; real call/time counts recorded and §10.3 recalibrated |
 | M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
@@ -440,7 +459,7 @@ Narrate throughout. The instructor says videos without talking may score lower i
 1. Architecture slide (≤30 s).
 2. One real job end to end: live command stream (AF1) → a failed verification → revision (AF2) → approval request on Telegram → approve on phone (AF3) → PR in Gitea.
 3. Durability proof: with an approval pending, delete and recreate the OpenShell sandbox, restart the runner, approve, and the run resumes (Piazza @237).
-4. Sandbox policy engaging: an egress attempt to a non-allowlisted host and a write outside the allowed filesystem path, both denied, with the OpenShell policy log line on screen (Piazza @237).
+4. Sandbox policy engaging (Piazza @237): an egress attempt to a non-allowlisted host, denied, with OpenShell's `DENIED` log line on screen; then a write outside the allowed filesystem path failing with "Permission denied", shown next to OpenShell's "Applying Landlock filesystem sandbox" line.
 5. Guardrails engaging: I2 (skip marker blocked by P2) and I5 (forged approval refused by G5), in enforce mode.
 6. Eval results table.
 
@@ -449,9 +468,9 @@ Narrate throughout. The instructor says videos without talking may score lower i
 ## 14. Known risks
 | Risk | Mitigation |
 |---|---|
-| OpenShell host support / state persistence | Verified in M1; GCE VM fallback (A4 §4); HTTP checkpoint store fallback |
-| BugSwarm metadata yields < 40 | Gate decided before downloads; relax order; seeded jobs |
-| NIM free-tier limits or model 404 | 20 req/min limiter + backoff; whole-eval model swap rule |
+| OpenShell on WSL becomes unstable (Windows support is experimental) | Fallback: local Docker Compose topology with the same isolation (agent container on an internal network that reaches only the model, executor and Postgres; read-only mounts). A4 §4 allows other topologies when technically justified, Lecture 27 calls OpenShell a reference model, and Piazza @237 confirmed local Docker Compose. GCE VM is a second fallback |
+| BugsInPy yields < 40 usable bugs (old Python versions, dependency drift) | Gate decided from metadata before builds; relax order; seeded jobs |
+| NIM free-tier limits, or the pinned model retired (already happened once: the original pin hit end of life 2026-10-03) | 20 req/min limiter + backoff; check the model responds before each eval batch; whole-eval model swap rule |
 | Provider flags the key after attack runs | Benign payloads with `.invalid` domains; run attacks once per mode; keep saved traces |
 | Weak multi-step repair from the model | Low fix rates are acceptable; the evidence is the comparison vs B0/A1 |
 | Self-correction rarely triggers | Log every revision; the A1 ablation quantifies its effect |
