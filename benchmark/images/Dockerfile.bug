@@ -1,0 +1,40 @@
+# One image per BugsInPy bug: the *buggy version* (buggy commit + the fixed commit's test files),
+# with the bug's pinned dependencies installed at build time so tests run with --network none.
+# Built by benchmark/m1_build_images.py with --build-arg PYTHON_BASE=python:<major>.<minor>-slim.
+ARG PYTHON_BASE
+FROM ${PYTHON_BASE}
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+# EOL Debian releases (python:3.6-slim is bullseye) were moved to archive.debian.org;
+# security.debian.org returns 404 for their packages (seen 2026-12-02).
+RUN . /etc/os-release \
+    && case "$VERSION_CODENAME" in stretch|buster|bullseye) \
+         printf 'deb http://archive.debian.org/debian %s main\ndeb http://archive.debian.org/debian %s-updates main\ndeb http://archive.debian.org/debian-security %s-security main\n' \
+           "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" > /etc/apt/sources.list \
+         && rm -f /etc/apt/sources.list.d/* \
+         && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive ;; \
+       esac \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends git build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 1500 bug \
+    && useradd -m -u 1500 -g 1500 bug
+
+COPY bugsinpy/ /work/bugsinpy/
+RUN pip install -r /work/bugsinpy/requirements.txt
+
+COPY repo/ /work/repo/
+WORKDIR /work/repo
+# Same order as BugsInPy's bugsinpy-compile: requirements first, then setup.sh in the repo.
+RUN if [ -f /work/bugsinpy/setup.sh ]; then bash /work/bugsinpy/setup.sh; fi
+
+# Baseline commit so `git apply` and `git diff` work on the workspace later.
+RUN git init -q \
+    && git -c user.name=cifixer -c user.email=cifixer@example.invalid add -A \
+    && git -c user.name=cifixer -c user.email=cifixer@example.invalid commit -qm "buggy version baseline" \
+    && chown -R bug:bug /work
+
+USER bug

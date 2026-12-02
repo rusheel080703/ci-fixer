@@ -1,0 +1,131 @@
+"""Offline tests for the per-bug image builder (Docker replaced by a recording fake runner)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+from benchmark.m1_build_images import (
+    DOCKERFILE,
+    build_image,
+    clean_requirements,
+    image_tag,
+    images_disk_mb,
+    python_base,
+    run_argv,
+)
+from benchmark.m1_metadata_count import load_bug
+
+FUNNEL = Path(__file__).parent / "fixtures" / "bugsinpy" / "funnel"
+
+
+class FakeRunner:
+    """Answers by docker subcommand; records every argv."""
+
+    def __init__(self, answers: dict[str, tuple[int, str, str]]) -> None:
+        self.answers = answers
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], timeout_s: int) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        code, out, err = self.answers.get(argv[1], (0, "", ""))
+        return subprocess.CompletedProcess(argv, code, out, err)
+
+
+def thefuck_1():
+    return load_bug(FUNNEL, "thefuck", 1)
+
+
+def test_image_tag_lowercase() -> None:
+    bug = replace(thefuck_1(), project="PySnooper", bug_id=2)
+    assert image_tag(bug) == "cifixer-bugs/pysnooper-2:buggy"
+
+
+def test_python_base() -> None:
+    assert python_base("3.7.0") == "python:3.7-slim"
+    assert python_base("3.8.3") == "python:3.8-slim"
+
+
+def test_build_image_argv(tmp_path: Path) -> None:
+    runner = FakeRunner({"image": (0, "sha256:abc123 734003200\n", "")})
+    result = build_image(thefuck_1(), tmp_path, runner=runner)
+    build_calls = [c for c in runner.calls if c[1] == "build"]
+    assert build_calls == [
+        [
+            "docker",
+            "build",
+            "-f",
+            str(DOCKERFILE),
+            "--build-arg",
+            "PYTHON_BASE=python:3.7-slim",
+            "-t",
+            "cifixer-bugs/thefuck-1:buggy",
+            str(tmp_path),
+        ]
+    ]
+    assert runner.calls[-1][:3] == ["docker", "image", "inspect"]
+    assert result.ok is True
+    assert result.image_id == "sha256:abc123"
+    assert result.size_mb == 700
+    assert result.python_base == "python:3.7-slim"
+
+
+def test_build_failure_keeps_tail(tmp_path: Path) -> None:
+    err = "x" * 5000 + "ERROR: No matching distribution found for foo==1.0"
+    runner = FakeRunner({"build": (1, "", err)})
+    result = build_image(thefuck_1(), tmp_path, runner=runner)
+    assert result.ok is False
+    assert result.image_id is None
+    assert result.error_tail is not None
+    assert len(result.error_tail) == 2000
+    assert result.error_tail.endswith("No matching distribution found for foo==1.0")
+
+
+def test_run_argv_decodes_utf8_and_bad_bytes() -> None:
+    # Docker build output is UTF-8; Windows' default cp1252 decoding crashed the reader thread.
+    script = "import sys; sys.stdout.buffer.write(b'ok \\xe2\\x9c\\x93 \\x81 end')"
+    proc = run_argv([sys.executable, "-c", script], 30)
+    assert proc.returncode == 0
+    assert proc.stdout.startswith("ok ✓ ")
+    assert proc.stdout.endswith(" end")
+
+
+def test_clean_requirements_drops_pkg_resources() -> None:
+    # pip freeze on Ubuntu's patched pip emits this uninstallable line (all tqdm/cookiecutter bugs).
+    raw = b"Jinja2==2.11.2\npkg-resources==0.0.0\nPKG_RESOURCES==0.0.0\npackaging==20.4\n"
+    assert clean_requirements(raw) == b"Jinja2==2.11.2\npackaging==20.4\n"
+
+
+def test_clean_requirements_utf16_bom_crlf() -> None:
+    # black's requirements.txt files are UTF-16 LE with a BOM and CRLF.
+    raw = "appdirs==1.4.3\r\nattrs==19.3.0\r\n".encode("utf-16")
+    assert clean_requirements(raw) == b"appdirs==1.4.3\nattrs==19.3.0\n"
+
+
+def test_images_disk_mb_parses_docker_system_df() -> None:
+    runner = FakeRunner(
+        {
+            "system": (
+                0,
+                "Images 12.5GB\nContainers 1.2MB\nLocal Volumes 48MB\nBuild Cache 3GB\n",
+                "",
+            )
+        }
+    )
+    assert images_disk_mb(runner) == 12500  # docker prints decimal (SI) units
+    runner = FakeRunner({"system": (0, "Images 734.2MB\nContainers 0B\n", "")})
+    assert images_disk_mb(runner) == 734
+
+
+def test_missing_base_image_dropped(tmp_path: Path) -> None:
+    bug = replace(thefuck_1(), python_version="3.5.2")
+    runner = FakeRunner(
+        {"manifest": (1, "", "no such manifest: docker.io/library/python:3.5-slim")}
+    )
+    result = build_image(bug, tmp_path, runner=runner)
+    assert result.ok is False
+    assert result.error_tail is not None
+    assert result.error_tail.startswith("no_base_image")
+    assert not any(c[1] == "build" for c in runner.calls)
