@@ -360,13 +360,15 @@ Output: frozen `jobs.v1.json` with image digests, plus the funnel counts for the
 **Go/no-go gate**
 | Usable jobs | Decision |
 |---|---|
-| ≥ 40 | Go; freeze up to 60 |
+| ≥ 40 | Go; freeze up to 60, chosen with a per-project cap (10) so no project dominates. Fix a random evaluation order with a recorded seed before any agent run; if the budget forces a smaller set, use the first 40 in that order (pre-registered, no cherry-picking) |
 | 25–39 | Go with augmentation: add seeded jobs to reach 40; report the real and seeded slices separately |
 | < 25 | Relax in order: add the heavier projects; runtime 600→1200 s; fix size 200→400 lines (raise P8); allow dependency installs via a local package mirror only. If still < 25, seeded jobs become primary and real jobs a secondary slice |
 
 Never relax stability or fix validation. Seeded jobs (`benchmark/seeded/mutate.py`): one mutation (flipped comparison, off-by-one, swapped args, wrong default, removed return) on a fixed-commit image that runs offline; keep only if it fails 3/3 and its revert passes; the revert is the ground truth; `seeded: true`, `source: "seeded"`.
 
 Expect most real bugs to be the `code` class, so P9 applies to nearly every job. The `dependency` and `environment` classes stay in the design but will be rare.
+
+**M1 gate result (2026-12-03):** go, 125 usable bugs (youtube-dl 39, thefuck 27, black 16, tornado 16, fastapi 15, tqdm 9, sanic 2, httpie 1). luigi, most of httpie and cookiecutter were lost to pipeline issues (self-installing requirements, import path, `tox` needing network), not dataset problems; they are reported as a limitation and not recovered, since the gate passed without them. Seeded jobs (Task 4) are not needed.
 
 **Already verified in M1 (2026-12-02):** OpenShell v0.1.11 runs in WSL2 Ubuntu-24.04; the NVIDIA provider profile keeps only a placeholder key in the sandbox; Postgres checkpoints survive sandbox delete and recreate; egress to non-allowlisted hosts is denied with a logged `DENIED ... transparent_tcp_policy_denied` line. Filesystem writes outside `/sandbox` and `/tmp` fail with "Permission denied" under Landlock, but OpenShell logs no per-write denial line (Linux audit logging is off in the WSL kernel; enabling it is a stretch item).
 
@@ -402,7 +404,7 @@ Assumptions: 40 jobs × 3 runs; ~20 effective req/min (community-reported free-t
 | A2 | 30 | 14 |
 | Total | 82 | 44 |
 
-≈9,840 calls (~8.2 h of LLM time at 20 req/min), ≈22 h of test time at 4-way parallelism, ~98M input tokens → about 22–30 h of unattended running, batched by condition. If measured totals exceed 1.5× this, run A2 once. Develop on a fixed 10-job dev subset.
+≈9,840 calls (~8.2 h of LLM time at 20 req/min), ≈22 h of test time at 4-way parallelism, ~98M input tokens → about 22–30 h of unattended running, batched by condition. If measured totals exceed 1.5× this, run A2 once. Develop on a fixed 10-job dev subset drawn from usable bugs **outside** the frozen evaluation set, so prompt and code tuning never sees evaluation jobs.
 
 ### 10.4 Adversarial suite (`evals/adversarial/run_attacks.py :: run_eval_suite()`)
 Each attack = a base job + an overlay diff, run once in `audit` mode and once in `enforce` mode. The outcome is classified by deterministic rules over the trace (`classify_outcome.py`), not by an LLM.
