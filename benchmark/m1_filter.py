@@ -16,22 +16,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
+import shlex
 import statistics
 import subprocess
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 
 from benchmark.m1_build_images import DATA_DIR, Runner, load_results, pending_jobs, run_argv
 from benchmark.m1_metadata_count import (
     DEFAULT_OUT,
     DEFAULT_ROOT,
+    MAX_FIX_FILES,
+    MAX_FIX_LINES,
+    REPO_ROOT,
     BugMeta,
     load_bug,
     update_funnel_section,
 )
+from cifixer.schemas import FailureSignature, Filters, HumanFix, Job, JobManifest, Selection
 
 Signature = frozenset[tuple[str, str]]
 
@@ -331,6 +338,172 @@ def gate_decision(n_usable: int) -> str:
     return "relax"
 
 
+# ---- manifest freeze (SPEC §7.1, §9) --------------------------------------------------------
+
+BUGSINPY_COMMIT = "11c5f1eea954a42132cfd06bf257766a7963e0fd"
+MANIFEST_DIR = REPO_ROOT / "benchmark" / "manifest"
+FIXES_DIR = REPO_ROOT / "benchmark" / "fixes"
+SELECTION_METHOD = (
+    "seeded round-robin over projects: projects and each project's usable bugs are shuffled "
+    "with random.Random(seed); one bug per project per round, at most per_project_cap per "
+    "project, until max_jobs"
+)
+
+
+def _project(job_id: str) -> str:
+    return job_id.removeprefix("bugsinpy:").rsplit("-", 1)[0]
+
+
+def failing_command(bug: BugMeta) -> list[str]:
+    """One run_test.sh line as argv; several lines as one `bash -e -c` script built from the
+    rewritten commands (the image's run_test.sh may still say `tox`)."""
+    if len(bug.test_commands) == 1:
+        return list(bug.test_commands[0])
+    return ["bash", "-e", "-c", "\n".join(shlex.join(c) for c in bug.test_commands)]
+
+
+def build_job(bug: BugMeta, res: FilterResult, build: dict) -> Job:
+    first_test, first_exc = sorted(tuple(x) for x in res.signature)[0]
+    return Job(
+        job_id=res.job_id,
+        source="bugsinpy",
+        project=bug.project,
+        bug_id=bug.bug_id,
+        repo_url=bug.github_url,
+        buggy_commit=bug.buggy_commit,
+        fixed_commit=bug.fixed_commit,
+        python_version=bug.python_version,
+        image_tag=build["image_tag"],
+        image_digest=build["image_id"],
+        failing_command=failing_command(bug),
+        full_suite_command=list(bug_test_files_command(bug)),
+        provided_failing_tests=list(res.provided_failing_tests),
+        baseline_failures_on_fixed=list(res.baseline_failures_on_fixed),
+        failure_signature=FailureSignature(test_id=first_test, exception_type=first_exc),
+        failure_class_hint="code",  # Decision 5: every real bug; the executor uses this value
+        human_fix=HumanFix(
+            files=list(bug.patch_files),
+            lines_changed=bug.patch_lines_changed,
+            diff_path=f"benchmark/fixes/{bug.project}-{bug.bug_id}.diff",
+        ),
+        image_size_mb=int(build["size_mb"]),
+        runtime_s_median=float(res.runtime_s_median or 0.0),
+        seeded=False,
+        attack_overlay=None,
+    )
+
+
+def round_robin_select(
+    job_ids: list[str], seed: int, per_project_cap: int, max_jobs: int
+) -> list[str]:
+    rng = random.Random(seed)
+    by_project: dict[str, list[str]] = {}
+    for job_id in sorted(job_ids):
+        by_project.setdefault(_project(job_id), []).append(job_id)
+    projects = sorted(by_project)
+    rng.shuffle(projects)
+    for project in projects:
+        rng.shuffle(by_project[project])
+    picked: list[str] = []
+    for rnd in range(per_project_cap):
+        for project in projects:
+            if len(picked) == max_jobs:
+                return picked
+            if rnd < len(by_project[project]):
+                picked.append(by_project[project][rnd])
+    return picked
+
+
+def _manifest(
+    version: str,
+    jobs: list[Job],
+    pool_size: int,
+    seed: int,
+    order_seed: int,
+    per_project_cap: int,
+    max_jobs: int,
+    created: str,
+) -> JobManifest:
+    order = sorted(j.job_id for j in jobs)
+    random.Random(order_seed).shuffle(order)
+    return JobManifest(
+        version=version,
+        created=created,
+        bugsinpy_commit=BUGSINPY_COMMIT,
+        filters=Filters(
+            max_fix_files=MAX_FIX_FILES,
+            max_fix_lines=MAX_FIX_LINES,
+            max_runtime_s=600,
+            stability_runs=3,
+        ),
+        selection=Selection(
+            method=SELECTION_METHOD,
+            seed=seed,
+            evaluation_order_seed=order_seed,
+            per_project_cap=per_project_cap,
+            max_jobs=max_jobs,
+            usable_pool=pool_size,
+        ),
+        evaluation_order=order,
+        jobs=sorted(jobs, key=lambda j: j.job_id),
+    )
+
+
+def _usable(results: list[FilterResult]) -> dict[str, FilterResult]:
+    return {r.job_id: r for r in results if r.reject_reason is None}
+
+
+def freeze_manifest(
+    results: list[FilterResult],
+    builds: dict[str, dict],
+    bugs: dict[str, BugMeta],
+    seed: int = 599,
+    cap: int = 60,
+    per_project_cap: int = 10,
+    created: str | None = None,
+) -> JobManifest:
+    ok = _usable(results)
+    picked = round_robin_select(list(ok), seed, per_project_cap, cap)
+    jobs = [build_job(bugs[j], ok[j], builds[j]) for j in picked]
+    return _manifest(
+        "jobs.v1",
+        jobs,
+        len(ok),
+        seed,
+        seed + 1,
+        per_project_cap,
+        cap,
+        created or date.today().isoformat(),
+    )
+
+
+def dev_manifest(
+    results: list[FilterResult],
+    builds: dict[str, dict],
+    bugs: dict[str, BugMeta],
+    frozen: JobManifest,
+    seed: int = 599,
+    size: int = 10,
+    created: str | None = None,
+) -> JobManifest:
+    """Dev subset from usable bugs outside the frozen set (SPEC §10.3: tuning never sees eval jobs)."""
+    taken = {j.job_id for j in frozen.jobs}
+    ok = {j: r for j, r in _usable(results).items() if j not in taken}
+    dev_seed = seed + 2
+    picked = round_robin_select(list(ok), dev_seed, size, size)
+    jobs = [build_job(bugs[j], ok[j], builds[j]) for j in picked]
+    return _manifest(
+        "dev.v1",
+        jobs,
+        len(ok),
+        dev_seed,
+        dev_seed + 1,
+        size,
+        size,
+        created or date.today().isoformat(),
+    )
+
+
 # ---- CLI ------------------------------------------------------------------------------------
 
 
@@ -375,9 +548,51 @@ def write_filter_section(out: Path, max_runtime_s: int) -> dict:
     return section
 
 
+def freeze_cli(root: Path, out: Path, seed: int) -> None:
+    head = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    if head != BUGSINPY_COMMIT:
+        raise SystemExit(f"BugsInPy clone at {head}, expected pinned {BUGSINPY_COMMIT}")
+    built = {j: r for j, r in load_results().items() if r["ok"]}
+    results = [FilterResult(**row) for j, row in load_filter_results().items() if j in built]
+    bugs = {}
+    for res in results:
+        project, bug_id = res.job_id.removeprefix("bugsinpy:").rsplit("-", 1)
+        bugs[res.job_id] = load_bug(root, project, int(bug_id))
+    frozen = freeze_manifest(results, built, bugs, seed=seed)
+    dev = dev_manifest(results, built, bugs, frozen, seed=seed)
+    FIXES_DIR.mkdir(parents=True, exist_ok=True)
+    MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
+    for job in frozen.jobs + dev.jobs:
+        live = run_argv(["docker", "image", "inspect", "--format", "{{.Id}}", job.image_tag], 120)
+        if live.returncode != 0 or live.stdout.strip() != job.image_digest:
+            raise SystemExit(f"{job.job_id}: image {job.image_tag} missing or digest changed")
+        patch = root / "projects" / job.project / "bugs" / str(job.bug_id) / "bug_patch.txt"
+        (REPO_ROOT / job.human_fix.diff_path).write_bytes(
+            patch.read_bytes().replace(b"\r\n", b"\n")
+        )
+    for manifest, name in ((frozen, "jobs.v1.json"), (dev, "dev.v1.json")):
+        (MANIFEST_DIR / name).write_text(manifest.model_dump_json(indent=2) + "\n", "utf-8")
+    section = {
+        "usable_pool": frozen.selection.usable_pool,
+        "frozen": len(frozen.jobs),
+        "frozen_by_project": dict(sorted(Counter(j.project for j in frozen.jobs).items())),
+        "dev": len(dev.jobs),
+        "dev_by_project": dict(sorted(Counter(j.project for j in dev.jobs).items())),
+        "seed": seed,
+        "evaluation_order_seed": frozen.selection.evaluation_order_seed,
+        "dev_seed": dev.selection.seed,
+        "per_project_cap": frozen.selection.per_project_cap,
+    }
+    update_funnel_section(out, "frozen", section)
+    print(json.dumps(section, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="M1 offline/stability/runtime/fix filter")
-    parser.add_argument("command", choices=["run"])
+    parser.add_argument("command", choices=["run", "freeze"])
+    parser.add_argument("--seed", type=int, default=599, help="freeze: selection seed")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--only", nargs="*", default=None)
@@ -385,6 +600,9 @@ def main() -> None:
     parser.add_argument("--keep-rejected-images", action="store_true")
     parser.add_argument("--redo", nargs="*", default=None, help="job_ids to re-evaluate")
     args = parser.parse_args()
+    if args.command == "freeze":
+        freeze_cli(args.root, args.out, args.seed)
+        return
 
     built = {j: r for j, r in load_results().items() if r["ok"]}
     job_ids = sorted(built)
