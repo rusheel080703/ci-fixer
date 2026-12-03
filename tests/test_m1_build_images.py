@@ -206,3 +206,14 @@ def test_build_puts_repo_first_on_path_for_repo_first_projects(tmp_path: Path) -
     build_image(thefuck_1(), tmp_path, runner=runner)
     (build,) = [c for c in runner.calls if c[1] == "build"]
     assert not any(a.startswith("REPO_PYTHONPATH") for a in build)
+
+
+def test_cookiecutter_keeps_its_self_install() -> None:
+    # Author scoped the self-install/path fix to luigi and httpie. Dropping cookiecutter's line
+    # also dropped the pip-installed deps that `setup.py develop` relies on (cookiecutter-4 then
+    # fetched ruamel.yaml.clib 0.2.14 via easy_install, which fails on Python 3.6).
+    bug = replace(thefuck_1(), project="cookiecutter", test_commands=(("python", "-m", "pytest"),))
+    raw = (
+        b"-e git+https://github.com/audreyr/cookiecutter.git@abc#egg=cookiecutter\npytest==5.4.2\n"
+    )
+    assert requirements_for(bug, raw) == raw

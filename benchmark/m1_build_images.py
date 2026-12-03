@@ -104,10 +104,10 @@ def clean_requirements(raw: bytes) -> bytes:
     return ("\n".join(kept) + "\n").encode("utf-8")
 
 
-# Projects whose images must import the project from /work/repo: their freezes carry an editable
-# self-install (luigi, cookiecutter) or nothing puts the repo on sys.path (httpie). Scoped so the
-# recipe of images already validated by the filter does not change.
-REPO_FIRST_PROJECTS = frozenset({"luigi", "httpie", "cookiecutter"})
+# Projects whose images must import the project from /work/repo: luigi's freeze carries an
+# editable self-install that shadows the workspace; nothing puts httpie's repo on sys.path. Scoped
+# (author, 2026-12-03) so the recipe of images already validated by the filter does not change.
+REPO_FIRST_PROJECTS = frozenset({"luigi", "httpie"})
 
 
 def _requirement_name(line: str) -> str:
