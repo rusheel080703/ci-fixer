@@ -1586,5 +1586,63 @@
         "patch_lines_changed": 2
       }
     ]
+  },
+  "build": {
+    "attempted": 186,
+    "built": 185,
+    "failed_by_reason": {
+      "build_failed": 1
+    },
+    "not_attempted_over_total_cap": 0,
+    "sum_of_image_sizes_gb": 153.12,
+    "docker_images_disk_gb": 42.95,
+    "by_python_base": {
+      "python:3.6-slim": 13,
+      "python:3.7-slim": 96,
+      "python:3.8-slim": 76
+    }
+  },
+  "filter": {
+    "images_built": 11,
+    "max_runtime_s": 600,
+    "funnel": [
+      {
+        "step": "images_evaluated",
+        "count": 3
+      },
+      {
+        "step": "buggy_fails_offline",
+        "count": 3
+      },
+      {
+        "step": "fails_in_bug_test_files",
+        "count": 2
+      },
+      {
+        "step": "stable_3_of_3",
+        "count": 2
+      },
+      {
+        "step": "runtime_le_max",
+        "count": 2
+      },
+      {
+        "step": "human_fix_applies",
+        "count": 2
+      },
+      {
+        "step": "fixed_passes_3_of_3",
+        "count": 1
+      }
+    ],
+    "rejected_by_reason": {
+      "fixed_fails": 1,
+      "wrong_reason": 1
+    },
+    "usable": 1,
+    "usable_by_project": {
+      "thefuck": 1
+    },
+    "gate": "relax"
   }
 }
