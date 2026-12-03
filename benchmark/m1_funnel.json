@@ -1603,46 +1603,54 @@
     }
   },
   "filter": {
-    "images_built": 11,
+    "images_built": 185,
     "max_runtime_s": 600,
     "funnel": [
       {
         "step": "images_evaluated",
-        "count": 3
+        "count": 185
       },
       {
         "step": "buggy_fails_offline",
-        "count": 3
+        "count": 183
       },
       {
         "step": "fails_in_bug_test_files",
-        "count": 2
+        "count": 172
       },
       {
         "step": "stable_3_of_3",
-        "count": 2
+        "count": 172
       },
       {
         "step": "runtime_le_max",
-        "count": 2
+        "count": 172
       },
       {
         "step": "human_fix_applies",
-        "count": 2
+        "count": 172
       },
       {
         "step": "fixed_passes_3_of_3",
-        "count": 1
+        "count": 125
       }
     ],
     "rejected_by_reason": {
-      "fixed_fails": 1,
-      "wrong_reason": 1
+      "buggy_passes": 2,
+      "fixed_fails": 47,
+      "wrong_reason": 11
     },
-    "usable": 1,
+    "usable": 125,
     "usable_by_project": {
-      "thefuck": 1
+      "black": 16,
+      "fastapi": 15,
+      "httpie": 1,
+      "sanic": 2,
+      "thefuck": 27,
+      "tornado": 16,
+      "tqdm": 9,
+      "youtube-dl": 39
     },
-    "gate": "relax"
+    "gate": "go"
   }
 }
