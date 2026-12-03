@@ -24,7 +24,15 @@ RUN . /etc/os-release \
     && useradd -m -u 1500 -g 1500 bug
 
 COPY bugsinpy/ /work/bugsinpy/
-RUN pip install -r /work/bugsinpy/requirements.txt
+# BugsInPy's bugsinpy-compile installs each requirement line on its own and ignores failures.
+# Try the whole file first; only if that fails, fall back to the same line-by-line install and
+# record the lines that did not install (luigi/sanic pin Windows-only pywin32; some
+# mysql-connector-python pins are no longer on PyPI; fastapi pins its own package).
+RUN pip install -r /work/bugsinpy/requirements.txt \
+    || while IFS= read -r req; do \
+         [ -z "$req" ] && continue; \
+         pip install "$req" || echo "$req" >> /work/bugsinpy/skipped_requirements.txt; \
+       done < /work/bugsinpy/requirements.txt
 
 COPY repo/ /work/repo/
 WORKDIR /work/repo

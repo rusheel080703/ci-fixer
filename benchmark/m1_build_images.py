@@ -23,7 +23,7 @@ import tarfile
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from benchmark.m1_metadata_count import (
@@ -82,6 +82,12 @@ class BuildResult:
     size_mb: int | None
     seconds: float
     error_tail: str | None
+    skipped_requirements: list[str] = field(default_factory=list)
+
+
+# Written by Dockerfile.bug when `pip install -r` fails and it falls back to installing each line
+# on its own, ignoring failures, as BugsInPy's bugsinpy-compile does. Absent = nothing skipped.
+SKIPPED_REQUIREMENTS = "/work/bugsinpy/skipped_requirements.txt"
 
 
 _BOGUS_REQUIREMENT = re.compile(r"^pkg[-_]resources==0\.0\.0$", re.IGNORECASE)
@@ -203,7 +209,25 @@ def build_image(
         return result(False, None, None, (proc.stderr or proc.stdout)[-ERROR_TAIL_CHARS:])
     inspect = runner(["docker", "image", "inspect", "--format", "{{.Id}} {{.Size}}", tag], 120)
     image_id, size = inspect.stdout.split()
-    return result(True, image_id, int(size) // (1024 * 1024), None)
+    built = result(True, image_id, int(size) // (1024 * 1024), None)
+    skipped = runner(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            tag,
+            "sh",
+            "-c",
+            f"if [ -f {SKIPPED_REQUIREMENTS} ]; then cat {SKIPPED_REQUIREMENTS}; fi",
+        ],
+        120,
+    )
+    if skipped.returncode != 0:
+        raise RuntimeError(f"reading skipped requirements from {tag} failed: {skipped.stderr}")
+    built.skipped_requirements = [ln for ln in skipped.stdout.splitlines() if ln.strip()]
+    return built
 
 
 _SI = {"B": 1e-6, "kB": 1e-3, "KB": 1e-3, "MB": 1.0, "GB": 1e3, "TB": 1e6}

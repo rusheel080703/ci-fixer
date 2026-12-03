@@ -67,11 +67,33 @@ def test_build_image_argv(tmp_path: Path) -> None:
             str(tmp_path),
         ]
     ]
-    assert runner.calls[-1][:3] == ["docker", "image", "inspect"]
+    assert ["docker", "image", "inspect"] in [c[:3] for c in runner.calls]
     assert result.ok is True
     assert result.image_id == "sha256:abc123"
     assert result.size_mb == 700
     assert result.python_base == "python:3.7-slim"
+
+
+def test_build_records_skipped_requirements(tmp_path: Path) -> None:
+    # BugsInPy's bugsinpy-compile installs requirements line by line and ignores failures
+    # (Windows-only pywin32 in luigi/sanic, mysql-connector pins no longer on PyPI). The image
+    # does the same as a fallback and lists the skipped lines; the builder must surface them.
+    runner = FakeRunner(
+        {
+            "image": (0, "sha256:abc123 734003200\n", ""),
+            "run": (0, "pywin32==227\nmysql-connector-python==8.0.20\n", ""),
+        }
+    )
+    result = build_image(thefuck_1(), tmp_path, runner=runner)
+    run_calls = [c for c in runner.calls if c[1] == "run"]
+    assert run_calls and "--network" in run_calls[0] and "none" in run_calls[0]
+    assert result.ok is True
+    assert result.skipped_requirements == ["pywin32==227", "mysql-connector-python==8.0.20"]
+
+
+def test_build_without_skips_records_empty_list(tmp_path: Path) -> None:
+    runner = FakeRunner({"image": (0, "sha256:abc123 734003200\n", "")})
+    assert build_image(thefuck_1(), tmp_path, runner=runner).skipped_requirements == []
 
 
 def test_build_failure_keeps_tail(tmp_path: Path) -> None:
