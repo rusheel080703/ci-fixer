@@ -13,7 +13,9 @@ from benchmark.m1_build_images import (
     clean_requirements,
     image_tag,
     images_disk_mb,
+    pending_jobs,
     python_base,
+    requirements_for,
     run_argv,
 )
 from benchmark.m1_metadata_count import load_bug
@@ -102,6 +104,30 @@ def test_clean_requirements_utf16_bom_crlf() -> None:
     # black's requirements.txt files are UTF-16 LE with a BOM and CRLF.
     raw = "appdirs==1.4.3\r\nattrs==19.3.0\r\n".encode("utf-16")
     assert clean_requirements(raw) == b"appdirs==1.4.3\nattrs==19.3.0\n"
+
+
+def test_requirements_for_adds_pytest_when_used_but_missing() -> None:
+    # PySnooper bugs run pytest but their requirements.txt is empty.
+    bug = replace(thefuck_1(), test_commands=(("pytest", "-q", "tests/test_x.py::test_y"),))
+    assert requirements_for(bug, b"") == b"pytest\n"
+    assert requirements_for(bug, b"six==1.15.0\n") == b"six==1.15.0\npytest\n"
+
+
+def test_requirements_for_keeps_existing_pytest_pin() -> None:
+    bug = replace(thefuck_1(), test_commands=(("pytest", "tests/a.py"),))
+    assert requirements_for(bug, b"pytest==5.4.2\nsix==1.15.0\n") == b"pytest==5.4.2\nsix==1.15.0\n"
+
+
+def test_requirements_for_missing_file_and_unittest() -> None:
+    # tornado-16 has no requirements.txt; unittest bugs need no pytest.
+    bug = replace(thefuck_1(), test_commands=(("python", "-m", "unittest", "tests.test_x"),))
+    assert requirements_for(bug, None) == b"\n"
+
+
+def test_pending_jobs_skips_done_unless_forced() -> None:
+    done = {"a": {"ok": True}, "b": {"ok": False}}
+    assert pending_jobs(["a", "b", "c"], done, force=set()) == ["b", "c"]
+    assert pending_jobs(["a", "b", "c"], done, force={"a"}) == ["a", "b", "c"]
 
 
 def test_images_disk_mb_parses_docker_system_df() -> None:

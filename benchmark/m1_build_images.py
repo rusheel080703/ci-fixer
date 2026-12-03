@@ -98,6 +98,20 @@ def clean_requirements(raw: bytes) -> bytes:
     return ("\n".join(kept) + "\n").encode("utf-8")
 
 
+def requirements_for(bug: BugMeta, raw: bytes | None) -> bytes:
+    """Cleaned requirements; a missing file is empty; add unpinned pytest if the test command
+    uses pytest but the requirements do not install it (BugsInPy's env had pytest installed)."""
+    text = clean_requirements(raw or b"").decode("utf-8")
+    lines = [ln for ln in text.splitlines() if ln]
+    uses_pytest = any(
+        "pytest" in " ".join(c) or "py.test" in " ".join(c) for c in bug.test_commands
+    )
+    pinned = any(re.split(r"[=<>!~\[ ]", ln, maxsplit=1)[0].lower() == "pytest" for ln in lines)
+    if uses_pytest and not pinned:
+        lines.append("pytest")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def _git_bytes(args: list[str]) -> bytes:
     return subprocess.run([*GIT, *args], capture_output=True, check=True, timeout=600).stdout
 
@@ -139,17 +153,15 @@ def prepare_context(bug: BugMeta, bugsinpy_root: Path, repos_dir: Path, ctx_dir:
     meta_dir = ctx_dir / "bugsinpy"
     meta_dir.mkdir()
     bug_dir = bugsinpy_root / "projects" / bug.project / "bugs" / str(bug.bug_id)
-    for name in ("requirements.txt", "run_test.sh", "bug_patch.txt", "bug.info", "setup.sh"):
+    req = bug_dir / "requirements.txt"
+    (meta_dir / "requirements.txt").write_bytes(
+        requirements_for(bug, req.read_bytes() if req.is_file() else None)
+    )
+    for name in ("run_test.sh", "bug_patch.txt", "bug.info", "setup.sh"):
         src = bug_dir / name
-        if not src.is_file():
-            continue
-        raw = src.read_bytes()
-        if name == "requirements.txt":
-            data = clean_requirements(raw)
-        else:
+        if src.is_file():
             # Normalize line endings: setup.sh and the patch run inside Linux.
-            data = raw.replace(b"\r\n", b"\n")
-        (meta_dir / name).write_bytes(data)
+            (meta_dir / name).write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
     return ctx_dir
 
 
@@ -226,6 +238,11 @@ def load_results(log: Path = BUILDS_LOG) -> dict[str, dict]:
     return rows
 
 
+def pending_jobs(job_ids: list[str], done: dict[str, dict], force: set[str]) -> list[str]:
+    """Job ids still to process: not yet done with ok=True, or explicitly forced."""
+    return [j for j in job_ids if j in force or not done.get(j, {}).get("ok")]
+
+
 def write_build_section(job_ids: list[str], out: Path, over_cap: list[str]) -> dict:
     rows = load_results()
     attempted = [rows[j] for j in job_ids if j in rows]
@@ -254,6 +271,7 @@ def main() -> None:
     parser.add_argument("--only", nargs="*", default=None)
     parser.add_argument("--max-image-mb", type=int, default=4096)
     parser.add_argument("--max-total-gb", type=float, default=100.0)
+    parser.add_argument("--rebuild", nargs="*", default=None, help="job_ids to rebuild even if ok")
     args = parser.parse_args()
 
     funnel = json.loads(args.out.read_text(encoding="utf-8"))
@@ -265,13 +283,12 @@ def main() -> None:
     base_cache: dict[str, bool] = {}
     over_cap: list[str] = []
 
-    for n, job_id in enumerate(job_ids, 1):
-        if done.get(job_id, {}).get("ok"):
-            continue
+    todo = pending_jobs(job_ids, done, force=set(args.rebuild or []))
+    for n, job_id in enumerate(todo, 1):
         # Cap on actual image disk usage (shared base/toolchain layers counted once).
         used_mb = images_disk_mb()
         if used_mb >= args.max_total_gb * 1000:
-            over_cap = [j for j in job_ids[n - 1 :] if not done.get(j, {}).get("ok")]
+            over_cap = todo[n - 1 :]
             print(f"total cap reached ({used_mb} MB on disk); {len(over_cap)} bugs not attempted")
             break
         project, bug_id = job_id.removeprefix("bugsinpy:").rsplit("-", 1)
@@ -313,7 +330,7 @@ def main() -> None:
             fh.write(json.dumps(asdict(res)) + "\n")
         status = "ok" if res.ok else failure_reason(res.error_tail)
         print(
-            f"[{n}/{len(job_ids)}] {job_id} {status} {res.size_mb or '-'} MB {res.seconds}s",
+            f"[{n}/{len(todo)}] {job_id} {status} {res.size_mb or '-'} MB {res.seconds}s",
             flush=True,
         )
 

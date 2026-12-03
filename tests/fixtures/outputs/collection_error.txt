@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.7.17, pytest-5.4.2, py-1.8.1, pluggy-0.13.1
+benchmark: 3.2.3 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)
+rootdir: /tmp/t
+plugins: benchmark-3.2.3, mock-3.1.0, docker-pexpect-0.9
+collected 0 items / 1 error
+
+==================================== ERRORS ====================================
+_________________________ ERROR collecting test_bad.py _________________________
+ImportError while importing test module '/tmp/t/test_bad.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+test_bad.py:1: in <module>
+    import not_a_real_module
+E   ModuleNotFoundError: No module named 'not_a_real_module'
+=========================== short test summary info ============================
+ERROR test_bad.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.08s ===============================
