@@ -217,3 +217,22 @@ def test_cookiecutter_keeps_its_self_install() -> None:
         b"-e git+https://github.com/audreyr/cookiecutter.git@abc#egg=cookiecutter\npytest==5.4.2\n"
     )
     assert requirements_for(bug, raw) == raw
+
+
+TOX_DEPS = b"pytest\npytest-cov\npytest-mock\nfreezegun\n"
+
+
+def test_cookiecutter_installs_tox_test_requirements() -> None:
+    # tox installed test_requirements.txt (pytest-cov etc.); setup.cfg's addopts need pytest-cov.
+    bug = replace(
+        thefuck_1(), project="cookiecutter", test_commands=(("python", "-m", "pytest", "t.py"),)
+    )
+    out = requirements_for(bug, b"click==7.1.2\n", test_requirements=TOX_DEPS)
+    assert out == b"click==7.1.2\npytest\npytest-cov\npytest-mock\nfreezegun\n"
+
+
+def test_other_projects_ignore_test_requirements() -> None:
+    for project in ("thefuck", "luigi", "fastapi"):
+        bug = replace(thefuck_1(), project=project, test_commands=(("pytest", "t.py"),))
+        raw = b"six==1.15.0\n"
+        assert requirements_for(bug, raw, test_requirements=TOX_DEPS) == requirements_for(bug, raw)

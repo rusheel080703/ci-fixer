@@ -118,11 +118,21 @@ def _requirement_name(line: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def requirements_for(bug: BugMeta, raw: bytes | None) -> bytes:
+# Projects whose run_test.sh used tox (rewritten to pytest by offline_test_command): install what
+# tox installed, the repo's test_requirements.txt at the buggy commit (cookiecutter-1/2/3 need
+# pytest-cov for setup.cfg's addopts). Author decision 2026-12-03, cookiecutter only.
+TOX_DEPS_PROJECTS = frozenset({"cookiecutter"})
+
+
+def requirements_for(
+    bug: BugMeta, raw: bytes | None, test_requirements: bytes | None = None
+) -> bytes:
     """Cleaned requirements; a missing file is empty; add unpinned pytest if the test command
     uses pytest but the requirements do not install it (BugsInPy's env had pytest installed)."""
     text = clean_requirements(raw or b"").decode("utf-8")
     lines = [ln for ln in text.splitlines() if ln]
+    if bug.project in TOX_DEPS_PROJECTS and test_requirements:
+        lines += [ln for ln in clean_requirements(test_requirements).decode().splitlines() if ln]
     if bug.project in REPO_FIRST_PROJECTS:
         own = re.sub(r"[-_.]+", "-", bug.project).lower()
         lines = [ln for ln in lines if _requirement_name(ln) != own]
@@ -177,8 +187,15 @@ def prepare_context(bug: BugMeta, bugsinpy_root: Path, repos_dir: Path, ctx_dir:
     meta_dir.mkdir()
     bug_dir = bugsinpy_root / "projects" / bug.project / "bugs" / str(bug.bug_id)
     req = bug_dir / "requirements.txt"
+    tox_deps = repo_dir / "test_requirements.txt"
     (meta_dir / "requirements.txt").write_bytes(
-        requirements_for(bug, req.read_bytes() if req.is_file() else None)
+        requirements_for(
+            bug,
+            req.read_bytes() if req.is_file() else None,
+            tox_deps.read_bytes()
+            if bug.project in TOX_DEPS_PROJECTS and tox_deps.is_file()
+            else None,
+        )
     )
     for name in ("run_test.sh", "bug_patch.txt", "bug.info", "setup.sh"):
         src = bug_dir / name
