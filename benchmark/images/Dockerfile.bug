@@ -46,3 +46,8 @@ RUN git init -q \
     && chown -R bug:bug /work
 
 USER bug
+
+# Set to /work/repo for REPO_FIRST_PROJECTS (m1_build_images.py) so tests import the project from
+# the workspace, not from site-packages; empty (ignored by Python) for every other project.
+ARG REPO_PYTHONPATH=""
+ENV PYTHONPATH=${REPO_PYTHONPATH}

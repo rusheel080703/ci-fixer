@@ -83,13 +83,21 @@ class BugMeta:
         return f"bugsinpy:{self.project}-{self.bug_id}"
 
 
+def offline_test_command(cmd: tuple[str, ...]) -> tuple[str, ...]:
+    """`tox <node ids>` builds a fresh venv from PyPI, impossible under --network none (all four
+    cookiecutter bugs). Run the same node ids with pytest in the image's environment instead."""
+    if cmd and cmd[0] == "tox":
+        return ("python", "-m", "pytest", *cmd[1:])
+    return cmd
+
+
 def load_bug(root: Path, project: str, bug_id: int) -> BugMeta:
     proj_dir = root / "projects" / project
     bug_dir = proj_dir / "bugs" / str(bug_id)
     proj_info = parse_info(_read(proj_dir / "project.info"))
     info = parse_info(_read(bug_dir / "bug.info"))
     commands = tuple(
-        tuple(shlex.split(line))
+        offline_test_command(tuple(shlex.split(line)))
         for line in _read(bug_dir / "run_test.sh").splitlines()
         if line.strip()
     )

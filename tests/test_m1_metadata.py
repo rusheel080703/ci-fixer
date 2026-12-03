@@ -62,3 +62,17 @@ def test_funnel_each_step_drops_its_case() -> None:
 
 def test_iter_bugs_numeric_order() -> None:
     assert [b.bug_id for b in iter_bugs(MISC)] == [1, 2, 10]
+
+
+def test_tox_command_runs_pytest_directly() -> None:
+    # cookiecutter's run_test.sh uses tox, which builds a fresh venv from PyPI: impossible with
+    # --network none. Run the same node id with pytest in the image's environment instead.
+    from benchmark.m1_metadata_count import offline_test_command
+
+    assert offline_test_command(("tox", "tests/test_hooks.py::TestFindHooks::test_find_hook")) == (
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_hooks.py::TestFindHooks::test_find_hook",
+    )
+    assert offline_test_command(("pytest", "tests/a.py")) == ("pytest", "tests/a.py")

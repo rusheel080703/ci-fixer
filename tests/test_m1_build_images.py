@@ -177,3 +177,32 @@ def test_missing_base_image_dropped(tmp_path: Path) -> None:
     assert result.error_tail is not None
     assert result.error_tail.startswith("no_base_image")
     assert not any(c[1] == "build" for c in runner.calls)
+
+
+def test_requirements_for_drops_self_install_for_repo_first_projects() -> None:
+    # luigi's freeze has an editable copy of luigi itself; it lands in /src/luigi and shadows
+    # /work/repo, so the fix under test is never imported (all 33 luigi bugs: fixed_fails).
+    bug = replace(thefuck_1(), project="luigi", test_commands=(("pytest", "test/a_test.py"),))
+    raw = (
+        b"-e git+https://github.com/spotify/luigi.git@1164eb6b#egg=luigi\n"
+        b"Luigi==2.8.13\npytest==5.4.3\ntornado==5.1.1\n"
+    )
+    assert requirements_for(bug, raw) == b"pytest==5.4.3\ntornado==5.1.1\n"
+
+
+def test_requirements_for_keeps_self_pin_outside_repo_first_projects() -> None:
+    # The 125 validated images were built with their self-pins; their recipe must not change.
+    bug = replace(thefuck_1(), project="fastapi", test_commands=(("pytest", "tests/a.py"),))
+    raw = b"fastapi==0.55.1\npytest==5.4.2\n"
+    assert requirements_for(bug, raw) == raw
+
+
+def test_build_puts_repo_first_on_path_for_repo_first_projects(tmp_path: Path) -> None:
+    runner = FakeRunner({"image": (0, "sha256:abc123 734003200\n", "")})
+    build_image(replace(thefuck_1(), project="httpie"), tmp_path, runner=runner)
+    (build,) = [c for c in runner.calls if c[1] == "build"]
+    assert "REPO_PYTHONPATH=/work/repo" in build
+    runner = FakeRunner({"image": (0, "sha256:abc123 734003200\n", "")})
+    build_image(thefuck_1(), tmp_path, runner=runner)
+    (build,) = [c for c in runner.calls if c[1] == "build"]
+    assert not any(a.startswith("REPO_PYTHONPATH") for a in build)

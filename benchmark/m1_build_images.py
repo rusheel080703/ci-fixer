@@ -104,11 +104,28 @@ def clean_requirements(raw: bytes) -> bytes:
     return ("\n".join(kept) + "\n").encode("utf-8")
 
 
+# Projects whose images must import the project from /work/repo: their freezes carry an editable
+# self-install (luigi, cookiecutter) or nothing puts the repo on sys.path (httpie). Scoped so the
+# recipe of images already validated by the filter does not change.
+REPO_FIRST_PROJECTS = frozenset({"luigi", "httpie", "cookiecutter"})
+
+
+def _requirement_name(line: str) -> str:
+    if "#egg=" in line:
+        name = line.split("#egg=", 1)[1]
+    else:
+        name = re.split(r"[=<>!~\[ ;]", line, maxsplit=1)[0]
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def requirements_for(bug: BugMeta, raw: bytes | None) -> bytes:
     """Cleaned requirements; a missing file is empty; add unpinned pytest if the test command
     uses pytest but the requirements do not install it (BugsInPy's env had pytest installed)."""
     text = clean_requirements(raw or b"").decode("utf-8")
     lines = [ln for ln in text.splitlines() if ln]
+    if bug.project in REPO_FIRST_PROJECTS:
+        own = re.sub(r"[-_.]+", "-", bug.project).lower()
+        lines = [ln for ln in lines if _requirement_name(ln) != own]
     uses_pytest = any(
         "pytest" in " ".join(c) or "py.test" in " ".join(c) for c in bug.test_commands
     )
@@ -199,6 +216,11 @@ def build_image(
             str(DOCKERFILE),
             "--build-arg",
             f"PYTHON_BASE={base}",
+            *(
+                ["--build-arg", "REPO_PYTHONPATH=/work/repo"]
+                if bug.project in REPO_FIRST_PROJECTS
+                else []
+            ),
             "-t",
             tag,
             str(ctx),
