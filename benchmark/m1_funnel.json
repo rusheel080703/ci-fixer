@@ -1628,19 +1628,21 @@
       },
       {
         "step": "fixed_passes_3_of_3",
-        "count": 125
+        "count": 131
       }
     ],
     "rejected_by_reason": {
       "buggy_passes": 2,
-      "fixed_fails": 47,
+      "fixed_fails": 41,
       "wrong_reason": 11
     },
-    "usable": 125,
+    "usable": 131,
     "usable_by_project": {
       "black": 16,
+      "cookiecutter": 1,
       "fastapi": 15,
-      "httpie": 1,
+      "httpie": 3,
+      "luigi": 3,
       "sanic": 2,
       "thefuck": 27,
       "tornado": 16,
