@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-03",
+  "mode": "enforce",
+  "model_id": null,
+  "command": "python -m benchmark.m2_fix_validation run",
+  "jobs_total": 70,
+  "ok": 69,
+  "not_ok": [
+    {
+      "job_id": "bugsinpy:black-9",
+      "reason": "suite_new_failures: <unparsed: exit 1>"
+    }
+  ],
+  "by_manifest": {
+    "jobs.v1": {
+      "total": 60,
+      "ok": 59
+    },
+    "dev.v1": {
+      "total": 10,
+      "ok": 10
+    }
+  },
+  "rules_fired": {},
+  "test_run_out_of_band_paths": [],
+  "wall_s_total": 993.3
+}
