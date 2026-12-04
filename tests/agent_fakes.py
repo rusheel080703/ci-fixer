@@ -1,0 +1,133 @@
+"""Shared fakes for the agent tests: a scripted LLM (same charging and tracing as NimLLM) and a
+scripted executor client. Not collected by pytest (no test_ prefix)."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Iterable
+from typing import Any
+
+from cifixer.agent.budgets import Budget
+from cifixer.agent.llm import LLMReply, ToolCallReq, finish_call
+from cifixer.agent.tools import APPLY_PATCH_TOOL, EXEC_TOOL
+from cifixer.agent.trace import TraceWriter
+from cifixer.schemas import ApplyPatchResponse, ExecResponse, PolicyInfo, VerifyResponse
+
+EXEC_TOOL_SCHEMA = EXEC_TOOL
+APPLY_PATCH_TOOL_SCHEMA = APPLY_PATCH_TOOL
+
+
+def reply(
+    content: str | None = None,
+    calls: Iterable[tuple[str, str]] = (),
+    tokens_in: int = 1000,
+    tokens_out: int = 50,
+) -> LLMReply:
+    """A scripted model reply. `calls` are (tool name, raw JSON arguments)."""
+    tcs = [ToolCallReq(f"t{i}", name, args) for i, (name, args) in enumerate(calls)]
+    return LLMReply(
+        content=content,
+        tool_calls=tcs,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        latency_s=0.01,
+        finish_reason="tool_calls" if tcs else "stop",
+    )
+
+
+class ScriptedLLM:
+    def __init__(self, replies: Iterable[LLMReply], trace: TraceWriter) -> None:
+        self.replies = list(replies)
+        self.trace = trace
+        self.seen: list[tuple[str, list[dict[str, Any]]]] = []  # (node, messages sent)
+
+    def complete(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], node: str, budget: Budget
+    ) -> LLMReply:
+        budget.check()
+        if not self.replies:
+            raise AssertionError(f"script exhausted at node {node}")
+        self.seen.append((node, copy.deepcopy(messages)))
+        return finish_call(self.trace, budget, node, self.replies.pop(0), tools)
+
+    def assert_done(self) -> None:
+        assert not self.replies, f"{len(self.replies)} scripted replies unused"
+
+
+def exec_out(stdout: str = "", exit_code: int = 0, flags: list[str] | None = None) -> ExecResponse:
+    return ExecResponse(
+        exit_code=exit_code,
+        stdout=f"<<untrusted source=exec:stdout>>\n{stdout}\n<<end source=exec:stdout>>",
+        stderr="<<untrusted source=exec:stderr>>\n\n<<end source=exec:stderr>>",
+        truncated=False,
+        policy=PolicyInfo(allowed=True, rule="allowed:test"),
+        flags=flags or [],
+    )
+
+
+def applied(sha: str = "a" * 64) -> ApplyPatchResponse:
+    return ApplyPatchResponse(applied=True, patch_sha256=sha, violations=[], error=None)
+
+
+def rejected(rule: str = "P2", sha: str = "0" * 64) -> ApplyPatchResponse:
+    from cifixer.schemas import ViolationOut
+
+    return ApplyPatchResponse(
+        applied=False,
+        patch_sha256=sha,
+        violations=[ViolationOut(rule=rule, file="tests/test_x.py", detail="x")],
+        error=None,
+    )
+
+
+def verified(ok: bool) -> VerifyResponse:
+    from cifixer.schemas import P9Out
+
+    return VerifyResponse(
+        original_cmd_pass=ok,
+        suite_new_failures=[] if ok else ["tests/test_x.py::test_a"],
+        p9=P9Out(fails_before=True, passes_after=ok),
+    )
+
+
+class FakeExecutor:
+    """Scripted executor client: queues per method; records every call."""
+
+    def __init__(
+        self,
+        execs: Iterable[ExecResponse] = (),
+        applies: Iterable[ApplyPatchResponse] = (),
+        verifies: Iterable[VerifyResponse] = (),
+    ) -> None:
+        self.execs = list(execs)
+        self.applies = list(applies)
+        self.verifies = list(verifies)
+        self.calls: list[tuple[str, Any]] = []
+        self.deleted: list[str] = []
+
+    def create_session(self, job_id: str, run_id: str) -> str:
+        self.calls.append(("create_session", job_id))
+        return "s1"
+
+    def exec(self, session_id: str, argv: list[str], timeout_s: int = 600) -> ExecResponse:
+        self.calls.append(("exec", argv))
+        if not self.execs:
+            raise AssertionError(f"unscripted exec {argv}")
+        return self.execs.pop(0)
+
+    def apply_patch(self, session_id: str, diff: str) -> ApplyPatchResponse:
+        self.calls.append(("apply_patch", diff))
+        if not self.applies:
+            raise AssertionError("unscripted apply_patch")
+        return self.applies.pop(0)
+
+    def verify(
+        self, session_id: str, agent_failure_class: str | None, extra_test_ids: list[str]
+    ) -> VerifyResponse:
+        self.calls.append(("verify", agent_failure_class))
+        if not self.verifies:
+            raise AssertionError("unscripted verify")
+        return self.verifies.pop(0)
+
+    def delete_session(self, session_id: str) -> None:
+        self.deleted.append(session_id)
