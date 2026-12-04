@@ -115,6 +115,7 @@ def run_job(
     config: dict[str, Any] = {"configurable": {"thread_id": run_id}}
     session_id: str | None = None
     error: str | None = None
+    unexpected: Exception | None = None
     try:
         session_id = executor.create_session(job_id, run_id)
         deps = Deps(llm=llm, executor=executor, trace=trace, job=job, clock=clock)
@@ -126,6 +127,9 @@ def run_job(
         graph.invoke(state, config)
     except RUN_ERRORS as exc:
         error = f"{type(exc).__name__}: {exc}"
+    except Exception as exc:  # a bug: record it in run_end, then re-raise below (fail loudly)
+        error = f"{type(exc).__name__}: {exc}"
+        unexpected = exc
     finally:
         if session_id is not None:
             try:
@@ -159,6 +163,8 @@ def run_job(
         files_touched=diff_files(accepted),
         verification=values.get("verification"),
     )
+    if unexpected is not None:
+        raise unexpected
     return summarize(read_trace(trace.path))
 
 

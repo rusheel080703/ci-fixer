@@ -136,3 +136,20 @@ def test_git_sha_from_file_in_image(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(runner, "REPO_ROOT", tmp_path)
     (tmp_path / "GIT_SHA").write_text("abc123\n", encoding="utf-8")
     assert runner._git_sha() == "abc123"
+
+
+def test_unexpected_error_still_writes_run_end_then_raises(
+    tmp_path: Path, settings: Settings
+) -> None:
+    # Self-review finding: every trace ends with exactly one run_end, even when a bug escapes.
+    class Broken:
+        def complete(self, *a: object, **k: object):  # noqa: ANN202
+            raise KeyError("bug in a node")
+
+    ex = FakeExecutor()
+    with pytest.raises(KeyError, match="bug in a node"):
+        _run(tmp_path, settings, lambda trace: Broken(), ex)
+    events = read_trace(tmp_path / "traces" / "r-test.jsonl")
+    assert [e.type for e in events].count("run_end") == 1
+    assert events[-1].error.startswith("KeyError")
+    assert ex.deleted == ["s1"]
