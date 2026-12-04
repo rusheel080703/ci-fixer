@@ -126,6 +126,8 @@ def test_out_of_band_untracked_file_removed(session: ShellSession) -> None:
     run_in_container(session.container, ["touch", "planted.py"], timeout_s=30)
     out = session.exec(["ls"])
     assert "out_of_band_write" in out.flags
+    [event] = session.db.audit_events(kind="out_of_band_write")
+    assert event.detail["paths"] == ["planted.py"]
     assert "planted.py" not in session.exec(["ls"]).stdout
 
 

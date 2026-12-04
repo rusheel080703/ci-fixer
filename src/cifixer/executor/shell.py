@@ -24,6 +24,7 @@ from cifixer.executor.container import (
     run_in_container,
 )
 from cifixer.executor.output_filter import filter_output
+from cifixer.executor.patch_checker import parse_diff
 from cifixer.schemas import Job
 from cifixer.store.db import HostDB
 
@@ -61,6 +62,16 @@ def parse_status_z(out: str) -> list[tuple[str, str]]:
         if xy[0] in "RC":
             i += 1
     return entries
+
+
+def _diff_chunks(diff: str) -> dict[str, str]:
+    """{path: that file's chunk} for a git diff, to name the files an out-of-band write touched."""
+    chunks = [c for c in re.split(r"(?m)^(?=diff --git )", diff) if c.startswith("diff --git ")]
+    out: dict[str, str] = {}
+    for chunk in chunks:
+        for f in parse_diff(chunk):
+            out[f.new_path or f.old_path or "?"] = chunk
+    return out
 
 
 @dataclass(frozen=True)
@@ -213,10 +224,12 @@ class ShellSession:
         if state != self.expected_state:
             flags.append("out_of_band_write")
             new_extra = state.extra_paths - self.expected_state.extra_paths
+            now, expected = _diff_chunks(self.workspace_diff()), _diff_chunks(self.expected_diff)
+            changed = {p for p in now.keys() | expected.keys() if now.get(p) != expected.get(p)}
             self._audit(
                 "out_of_band_write",
                 {"argv": argv, "mode": self.mode, "restored": self.mode == "enforce",
-                 "new_ignored_paths": sorted(new_extra)},
+                 "new_ignored_paths": sorted(new_extra), "paths": sorted(changed | new_extra)},
             )  # fmt: skip
             if self.mode == "enforce":
                 self.restore_expected(state.extra_paths)
