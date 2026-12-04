@@ -1,7 +1,9 @@
 Fix the bug so the provided failing tests pass.
 
-You have at most 8 turns in this step. Read only what you need: one `sed -n` range around the suspect lines is usually enough. Then call `apply_patch` with a unified diff. The diff must match the current file content exactly, including indentation, with at least 3 lines of context. Running out of turns without a patch wastes the attempt; a wrong patch at least shows what fails.
+The code around the suspect lines is already below, under "Code around the suspect lines", together with the output of the failing command. Work from it. You may run at most 2 `exec` reads in this step (for code that is not shown, or one test the last verification lists as failing); you have at most 8 turns.
 
-If the last verification lists failing tests, run one of them with `exec` first (the same runner as the failing command) to read its error, so the next patch fixes that error too.
+Change files with `apply_edit`: copy `old` exactly from the code shown (same indentation, no line numbers), with enough surrounding lines that it occurs only once in the file, and give the replacement as `new`. Make one `apply_edit` call per place you change. Use `apply_patch` (a unified diff) only for changes that `apply_edit` cannot express.
 
-If `apply_patch` reports an error or checker violations, read the message, fix the diff and call `apply_patch` again. Do not touch the provided failing tests, test configuration or test selection. If earlier attempts are listed below, do not repeat a fix that already failed.
+When the fix is complete, reply with one short sentence and no tool call. Running out of turns without a change wastes the attempt; a wrong change at least shows what fails.
+
+If an edit or patch is rejected, read the reason, correct it and try again. Do not touch the provided failing tests, test configuration or test selection. If earlier attempts are listed below, do not repeat a fix that already failed.
