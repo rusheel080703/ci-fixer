@@ -70,6 +70,31 @@ def test_signature_summary_with_message() -> None:
     assert parse_failure_signature(out) == {("a/test_b.py::T::test_c", "KeyError")}
 
 
+# Real captures, 2026-12-04, pytest 5.4.3: `pytest_truncated_*` ran without COLUMNS (80-column
+# summary lines ending in "- AttributeErr..." / "- Assert..."); `pytest_cols1000_*` are the same
+# runs with COLUMNS=1000 (full summary lines).
+LUIGI_13 = {("test/file_test.py::FileSystemTest::test_move_to_new_dir", "AttributeError")}
+FASTAPI_2 = {("tests/test_ws_router.py::test_router_ws_depends_with_override", "AssertionError")}
+
+
+def test_signature_truncated_summary_luigi() -> None:
+    assert parse_failure_signature(read("pytest_truncated_luigi13.txt")) == LUIGI_13
+
+
+def test_signature_truncated_summary_fastapi() -> None:
+    assert parse_failure_signature(read("pytest_truncated_fastapi2.txt")) == FASTAPI_2
+
+
+def test_signature_full_width_summary_matches() -> None:
+    assert parse_failure_signature(read("pytest_cols1000_luigi13.txt")) == LUIGI_13
+    assert parse_failure_signature(read("pytest_cols1000_fastapi2.txt")) == FASTAPI_2
+
+
+def test_summary_guard_keeps_message_with_dash() -> None:
+    out = "=== short test summary info ===\nFAILED a.py::t - ValueError: x - y\n"
+    assert parse_failure_signature(out) == {("a.py::t", "ValueError")}
+
+
 def test_to_node_id() -> None:
     assert to_node_id("tests.test_black.BlackTestCase.test_x") == (
         "tests/test_black.py::BlackTestCase::test_x"
@@ -129,7 +154,10 @@ class FakeDocker:
             self.n += 1
             return subprocess.CompletedProcess(argv, 0, f"c{self.n}\n", "")
         if sub == "exec":
-            cid, cmd = argv[4], argv[5:]
+            i = 2
+            while argv[i] in ("-w", "-e"):  # skip option pairs before the container id
+                i += 2
+            cid, cmd = argv[i], argv[i + 1 :]
             if cmd[:2] == ["git", "apply"]:
                 if self.apply_rc == 0:
                     self.patched.add(cid)
@@ -157,6 +185,16 @@ def test_run_version_any_command_failing_fails() -> None:
     assert "1500:1500" in fake.calls[0]
 
 
+def test_run_version_runs_commands_with_shared_test_env() -> None:
+    fake = FakeDocker(buggy=[(1, "FAILED x")])
+    run_version("img", (("pytest", "a"),), fixed=True, runner=fake)
+    execs = [c for c in fake.calls if c[1] == "exec"]
+    assert len(execs) == 2  # git apply + the test command
+    for argv in execs:
+        assert argv[:4] == ["docker", "exec", "-w", "/work/repo"]
+        assert argv[4:6] == ["-e", "COLUMNS=1000"]
+
+
 def test_run_version_timeout_still_removes_container() -> None:
     fake = FakeDocker(buggy=[], timeout_on_exec=True)
     res = run_version("img", (("pytest", "a"),), fixed=False, runner=fake)
@@ -167,7 +205,7 @@ def test_run_version_timeout_still_removes_container() -> None:
 def test_fixed_applies_patch_first() -> None:
     fake = FakeDocker(buggy=[])
     res = run_version("img", (("pytest", "a"),), fixed=True, runner=fake)
-    execs = [c[5:] for c in fake.calls if c[1] == "exec"]
+    execs = [c[7:] for c in fake.calls if c[1] == "exec"]  # after -w dir -e COLUMNS=… cid
     assert execs[0][:2] == ["git", "apply"]
     assert execs[1] == ["pytest", "a"]
     assert res.passed is True

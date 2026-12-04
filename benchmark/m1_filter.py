@@ -38,6 +38,7 @@ from benchmark.m1_metadata_count import (
     load_bug,
     update_funnel_section,
 )
+from cifixer.executor.container import exec_argv
 from cifixer.schemas import FailureSignature, Filters, HumanFix, Job, JobManifest, Selection
 
 Signature = frozenset[tuple[str, str]]
@@ -146,7 +147,11 @@ def _pytest_summary(lines: list[str]) -> list[tuple[str, str | None]]:
                 break
             m = _SUMMARY_LINE.match(line)
             if m:
-                out.append((m.group(1), m.group(2)))
+                node, exc = m.group(1), m.group(2)
+                if exc is None and " - " in node:
+                    # Truncated message ("- AttributeErr..."): not an exception name, drop it.
+                    node = node.rsplit(" - ", 1)[0]
+                out.append((node, exc))
     return out
 
 
@@ -217,16 +222,7 @@ def run_version(
     try:
         if fixed:
             applied = runner(
-                [
-                    "docker",
-                    "exec",
-                    "-w",
-                    "/work/repo",
-                    cid,
-                    "git",
-                    "apply",
-                    "/work/bugsinpy/bug_patch.txt",
-                ],
+                exec_argv(cid, ["git", "apply", "/work/bugsinpy/bug_patch.txt"]),
                 120,
             )
             patch_applied = applied.returncode == 0
@@ -236,7 +232,7 @@ def run_version(
         for cmd in commands:
             t0 = time.monotonic()
             try:
-                proc = runner(["docker", "exec", "-w", "/work/repo", cid, *cmd], timeout_s)
+                proc = runner(exec_argv(cid, cmd), timeout_s)
             except subprocess.TimeoutExpired:
                 seconds += time.monotonic() - t0
                 codes.append(124)
