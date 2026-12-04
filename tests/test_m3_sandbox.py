@@ -46,7 +46,9 @@ def openshell(args: list[str], timeout: int = 300, check: bool = True) -> str:
     proc = subprocess.run(argv, capture_output=True, timeout=timeout, cwd=REPO, env=env)
     out = proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
     if check and proc.returncode != 0:
-        raise AssertionError(f"openshell {' '.join(args[:3])} failed ({proc.returncode}): {out[-2000:]}")
+        raise AssertionError(
+            f"openshell {' '.join(args[:3])} failed ({proc.returncode}): {out[-2000:]}"
+        )
     return out
 
 
@@ -81,7 +83,10 @@ def run_in_sandbox(job: str, trace_dir: Path, condition: str = "FULL") -> tuple[
         openshell(["sandbox", "delete", name], 120, check=False)
     traces = sorted(trace_dir.rglob("*.jsonl"), key=lambda p: p.stat().st_mtime)
     assert traces, f"no trace downloaded; runner output:\n{out[-3000:]}"
-    return f"# sandbox {name}\n# {key.strip()}\n# runner output tail:\n{out[-2000:]}\n{log}", traces[-1]
+    return (
+        f"# sandbox {name}\n# {key.strip()}\n# runner output tail:\n{out[-2000:]}\n{log}",
+        traces[-1],
+    )
 
 
 def test_runner_in_sandbox() -> None:
