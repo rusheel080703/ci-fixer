@@ -248,11 +248,83 @@ State after checks: gateway active, provider `nvidia-cifixer` present, test sand
 - `.gitattributes`: added `*.diff text eol=lf`, so `core.autocrlf=true` checkouts cannot turn the fix diffs into CRLF, which `git apply` would reject.
 - Gate: go (163 usable ≥ 40).
 
+## 2026-12-04
+
+### M2 plan and review
+
+- Plan `docs/plans/M2-plan.md` (writing-plans), commit c33af07. Author review: Decisions 1-5 approved with changes (verify in a fresh container, gitignored paths are P6, out-of-band check also covers gitignored paths, confirm the image baseline, commit the G1 log excerpt, narrow rules on human-fix false positives, keep black-10 as the fixture job). SPEC.md updated the same day (§5.1 shell session model, out-of-band check, fresh-container verify; §6.1 P6; §6.2 G2; §7.1 manifest keys matching `schemas.JobManifest`; §8 new files; §12 M2 exit), commit 756c655.
+- Image baseline check (author change 4): in black-10, luigi-14 and cookiecutter-2, HEAD is one commit "buggy version baseline"; `git diff HEAD` is empty at start; the fixed-commit test files are tracked with identical content (sha256 of `git show HEAD:<test_file>` equals the file at the fixed commit). No session-start commit needed. luigi and cookiecutter images contain gitignored files that are real repo content (`luigi/mrrunner.py`, `test/contrib/hadoop_test.py`, `*.egg-info`); none of the 70 human fixes touches a gitignored path (checked with `git check-ignore` in each image). An agent edit to such a file is refused as P6 (limitation).
+
+### M2 build (executing-plans + TDD), tasks 1-9
+
+What was built (each guardrail: blocking test written and run red first, then the rule):
+- G9 `store/db.py`: SQLite triggers abort UPDATE/DELETE on `audit_events`; a test greps `src/` for UPDATE/DELETE on it.
+- G6 `executor/output_filter.py`, `security/injection_detector.py`: ANSI/control strip, 8,000-char cap (head 4,000 + tail 3,900), source label; flags I1/I4/I5 payloads, none on 8 real captured test outputs.
+- G2 `executor/command_policy.py` + `executor/shell.py`: per-command `docker exec` via `container.exec_argv`; cwd/env kept in Python; allowlist per SPEC §5.1 (python only as `-V`, `-m pytest`, `-m unittest`, relative `.py`); executor-internal commands limited to fixed argv prefixes and the job's manifest commands (and their single lines). Out-of-band write check after every agent command (tracked diff + untracked + gitignored minus baseline and cache paths); enforce restores, audit flags.
+- G3 `executor/container.py`: docker SDK launch with `network_mode=none`, user 1500:1500, 2g, 2 CPUs, 512 pids, read-only rootfs, named volume at /work/repo, tmpfs /tmp and /home/bug, `environment={}`; image id checked against `image_digest`.
+- Patch checker `executor/patch_checker/{rules,ast_utils}.py`: P1-P6, P8 on the cumulative workspace diff; 34 generated fixtures (`tests/fixtures/patch_checker/_make_fixtures.py`, real `git diff --binary HEAD`), one or more block and one clean case per rule. Mutation check: removing a rule from `RULES` fails exactly that rule's block fixtures.
+- `executor/apply_patch.py`: gitignored and out-of-repo paths refused before writing (P6); `git apply --check`; apply; checker; enforce restores the last accepted state on any violation.
+- `executor/verify.py`: verify and P9 run only in fresh containers from the image with the session's workspace diff (or only its test-file hunks for the "before" run). Test-output parser moved here from `benchmark/m1_filter.py` (M1 re-imports it).
+- G5 `security/tokens.py`, G8 `executor/secret_scan.py`, gate `executor/pr_tool.py` (Gitea push is M4).
+- `executor/app.py`: FastAPI, `POST /sessions`, `/exec`, `/apply_patch`, `/verify`, `DELETE /sessions/{id}`; uvicorn factory `build()`.
+
+Failures and fixes (error text, cause, fix):
+- `ruff format .` reformatted the fixture `before/` trees and `ruff check` failed on them ("F401 `pytest` imported but unused" x36); the ledger briefly recorded Task 5 as complete without a commit. Fix: `extend-exclude` for `tests/fixtures/patch_checker/*/`, fixtures regenerated, ledger corrected.
+- Windows: `os.symlink` "A required privilege is not held by the client" while generating fixtures → symlink and `../` cases are hand-written diffs.
+- Text-mode subprocess stdin on Windows would turn `\n` into `\r\n` in diffs piped to `git apply -` → `run_in_container` sends and reads bytes.
+- Plain unified diffs (no `diff --git`) produced no files in the parser, so the pre-apply gitignored check saw no paths → parser starts a file at a `---`/`+++` pair outside a hunk (test first).
+- usercustomize bypass test (author change 1): `sys.path.insert(0, shadow)` in usercustomize lost to the cwd entry that Python adds after `site` runs; the planted file now imports the shadow `blib2to3` at startup. Result: black-10's failing command passes in the session container (exit 0, no out-of-band flag, the write is in $HOME); verify reports `original_cmd_pass=False`, `p9.passes_after=False`, one P9 violation.
+- G8 false positives on human fixes, narrowed (no per-job exception, no threshold change): fastapi-7 `status_code=HTTP_422_UNPROCESSABLE_ENTITY` read as one 40-char high-entropy token (4.56 bits) → `=` allowed only as trailing base64 padding; tornado-4 `# https://tools.ietf.org/html/rfc7233#section-2.1` → URL allowlist skips full-line comments in the diff (secrets/entropy still scanned there).
+
+### M2 fix validation through apply_patch (Task 10)
+
+- Smoke run failed for all 3 jobs: `APIError: 500 ... mount denied: the source path "cifixer-ws-m2val-bugsinpy:tqdm-7-...:/work/repo"`. Cause: the job id's `:` in the Docker volume name. Fix: `volume_name()` replaces characters outside `[a-zA-Z0-9_.-]` (test first). Smoke: black-10, tqdm-7, luigi-14 ok.
+- First full pass (2026-12-04): 62/70 ok, 0 checker rules fired on any human fix. Not ok, with root causes:
+  - thefuck-13, thefuck-29, tornado-4, tornado-6: P9 `fails_before=False`. Multi-line BugsInPy commands are stored as `bash -e -c "<l1>\n<l2>"`; `-e` stops at the first failing line, so the later provided tests never ran in the "before" container. M1 ran each line separately. Fix: P9 `fails_before` runs each manifest line on its own (`command_lines`, executor rule `allowed:manifest_command_line`); `passes_after` keeps the whole `bash -e` command (passes only if every line passes).
+  - httpie-5: `suite_new_failures: tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default`. M1 data defect: its frozen `baseline_failures_on_fixed` holds the truncated id `... - Attri...` (recorded before COLUMNS=1000; M1's post-freeze check only scanned `provided_failing_tests`). The test needs httpbin.org, so it is a real baseline failure. Fix: stored baseline ids are normalized with the parser-guard rule (cut at the last " - "). Manifest unchanged. Only httpie-5 of the 70 has such an id.
+  - cookiecutter-2, cookiecutter-3: `out_of_band_write` on a plain test run, path `.coverage` (setup.cfg `addopts` runs pytest-cov). Added `.coverage` to the cache list (`CACHE_FILE_NAMES`), the only addition seen in real runs.
+  - black-9: `suite_new_failures: <unparsed: exit 1>`. M1 data defect: its `full_suite_command` includes `tests.data.python2_print_function`, a data file that fails to import (`SyntaxError: from __future__ imports must occur at the beginning of the file`), so the command aborts before any test runs on every version; M1 stored `baseline_failures_on_fixed=[]` without checking the exit code. Not fixed (manifest frozen; author decision). black-4/8/11 also list `tests.data.*` modules, but those import fine and pass.
+- Also silenced `SyntaxWarning: invalid escape sequence` from `ast.parse` on old project code (test: no warning, file still checked).
+
+### M2 OpenShell egress test (Task 11, G1)
+
+- `deploy/openshell/policy.yaml`: new `executor_api` rule (`host.openshell.internal:8700`, tcp, `/usr/local/bin/python3.12`). `openshell policy lint`: valid.
+- WSL Ubuntu-24.04 has no `python3.12-venv`/pip and `sudo` needs a password, so the planned WSL venv for the executor (Decision 4) was not created. The test runs from the Windows `.venv` and calls `wsl -d Ubuntu-24.04 --cd <repo> --exec openshell ...`; the executor ran on the Windows host bound to 127.0.0.1:8700 with a per-run HMAC key (not stored). Open item for the author: `sudo apt install python3.12-venv` before M3.
+- Failures on the way: (1) without a listener on 8700 OpenShell logged `NET:FAIL [LOW] 198.18.0.3:8700` and no ALLOWED line; fixed by running the executor. (2) The probe's HTTP request with `Host: executor` got `403 {"error":"request_authority_mismatch"}` from OpenShell's L7 check (`X-OpenShell-Policy: executor_api`); the probe now sends `Host: host.openshell.internal:8700`. (3) Git Bash rewrote `/mnt/d/...` arguments to `wsl` (MSYS path conversion), "Wsl/ERROR_PATH_NOT_FOUND"; manual commands need `MSYS_NO_PATHCONV=1` (the pytest run is unaffected). (4) The Landlock line is not in `openshell logs`; it is in the sandbox container's `docker logs` (`openshell-default--<name>-<uuid>`).
+- Result (`CIFIXER_OPENSHELL=1 .venv/Scripts/python -m pytest tests/test_g1_egress.py -v`: 1 passed). Excerpt committed to `docs/evidence/m2_g1_egress.log`:
+  - `NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]`
+  - `NET:OPEN [MED] DENIED /usr/local/bin/python3.12(96) -> example.com:443 [reason:transparent_tcp_policy_denied]`
+  - `NET:OPEN [MED] DENIED /usr/local/bin/python3.12(96) -> host.openshell.internal:3000 [reason:transparent_tcp_policy_denied]`
+  - `NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(96) -> host.openshell.internal:8700 [policy:executor_api engine:opa]`
+  - `NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(96) -> host.openshell.internal:5432 [policy:checkpoint_postgres engine:opa]`
+  - `HTTP:GET [INFO] ALLOWED GET http://host.openshell.internal:8700/openapi.json`
+  - `CONFIG:APPLYING [INFO] Applying Landlock filesystem sandbox [abi:V3 compat:HardRequirement ro:10 rw:3]`
+  - Probe from inside the sandbox: example.com:443 and :3000 `PermissionError: [Errno 13] Permission denied`; :8700 and :5432 connected; executor title "cifixer executor"; no `/var/run/docker.sock`.
+
+### M2 end-of-milestone code review (requesting-code-review)
+
+- One reviewer subagent (Opus) over 756c655..1a434b1, read-only. Verdict: not ready to sign off; 2 Critical, 5 Important, 12 Minor.
+- Fixed in one pass, each with a test that failed first (suite after the pass: 395 passed, 1 skipped):
+  - C1: verify could test a workspace the checker never saw (a forked background writer, processes left after a timeout, a concurrent call, or a tampered `.git/config` steering the executor's own git). Fix: per-session lock; every process except PID 1 killed after each agent command; `.git` metadata fingerprint checked after each command and before verify (a change quarantines the session); internal git with system/global config disabled and `--no-ext-diff --no-textconv`; verify tests `expected_diff` (the diff the checker approved) after the workspace check.
+  - C2: P9 could be passed by a root `conftest.py` hook (only test files went to the "before" container) or a top-level `unittest.py`/`pytest.py` shadowing the runner. Fix: conftest.py goes to the "before" container; P5 flags new `pytest_*` hooks and `pytest_plugins` in any module; P6 flags new top-level modules that shadow the stdlib or pytest, plus `sitecustomize`/`usercustomize` and `*.pth`.
+  - I1: test file renamed so pytest no longer collects it (`test_x.py` → `test_x.py.bak`) → P1.
+  - I2: `sed -n 1p -i f`, `-e 'w ...'`, `-f`; `export GIT_*/PYTEST_*/PYTHON*/LD_*/BASH_ENV/ENV`; `python -m pytest @file` → refused.
+  - I3: the gitignored-path pre-check used our own path parser; paths now also come from `git apply --numstat -z`, and any new ignored file after the apply is P6 and removed.
+  - I4: a fresh verify container leaked if its setup failed → removed in `__enter__`.
+  - I5 (partly): API documented as loopback-only and capped at 4 sessions (429). No auth token: SPEC §3 allows only the Postgres password inside the sandbox, so an executor token is an author decision.
+- Deferred minors and known checker limits (for the M6 report): no `cap_drop`/`no-new-privileges` in G3; files under cache paths are invisible to the session's own checks; heuristic gaps (`from pytest import mark as m`, `unittest.case.skip`, early `return`/`if False` around asserts, `from os import system`, `__import__("subprocess")`, curl with a non-literal URL); a timed-out verify run is not counted as a failure; `ApplyPatchResponse` has no error field; exec output not wrapped with its source label at the API, bidi/zero-width characters not stripped; audit-mode refusals logged as `command_run`; no apply_patch tests for absolute or rename-out-of-repo paths; `verify_token` can raise TypeError on a non-ASCII run_id; the G9 grep does not cover `REPLACE INTO`; `.git/index` skip-worktree tricks hide changes from the session view (verify unaffected).
+
+### M2 final fix validation (after the review fixes)
+
+- `python -u -m benchmark.m2_fix_validation run` from scratch on commit c78bd99 (2 workers, enforce mode), then `... summary` → `benchmark/m2_fix_validation.json`: 70 jobs, 69 ok (jobs.v1 59/60, dev.v1 10/10), `rules_fired: {}` (no checker rule fired on any human fix, including the widened P1/P5/P6 rules), no out-of-band paths on plain test runs, 1,161.8 s total job time. Not ok: black-9 (`<unparsed: exit 1>`, the broken `full_suite_command` above; author decision). The summary's `date` field is local time (2026-12-03); the run was 2026-12-04 UTC.
+- Earlier passes kept for the record: `data/m2/fix_validation.first_pass.jsonl` (62/70, before the P9 per-line, baseline-id and `.coverage` fixes) and `data/m2/fix_validation.pre_review.jsonl` (69/70, code 1a434b1).
+
 ### AI-generated code (Claude Code, Opus 5.5)
 
 - `src/cifixer/config.py`, `benchmark/m1_metadata_count.py`, `tests/test_m1_metadata_filters.py`, `pyproject.toml`: generated by Claude Code. Verified by `ruff check`, `ruff format` and `pytest -q` (4 passed). The script has not yet run against the live API.
 - `scripts/m1_checkpoint_probe.py`, `docker-compose.yml`, `deploy/openshell/{Dockerfile.agent,policy.yaml,nvidia-profile.yaml}`: generated by Claude Code from the OpenShell docs (schema, network-rules, providers, sandboxes pages). Verified so far: probe imports, `ruff check`. Not yet run against OpenShell.
 - `benchmark/m1_build_images.py`, `benchmark/m1_filter.py` (filter, signature parser, freeze), `src/cifixer/schemas.py`, `src/cifixer/executor/container.py`, `benchmark/images/Dockerfile.bug`, `tests/test_m1_*.py`, `tests/test_manifest.py`, `tests/test_container.py`, `deploy/openshell/README.md`: generated by Claude Code (2026-12-02 to 2026-12-04) from plan `docs/plans/M1-plan.md` and the author's prompts. Verified by `pytest -q` (61 passed), `ruff check`, `ruff format --check`, the live builds and filter runs on 186 bugs, and the freeze checks above. (The 2026-12-02 OpenShell checks ran the earlier entry's files.)
+- M2 (2026-12-04): `src/cifixer/store/db.py`, `src/cifixer/config.py` (changes), `src/cifixer/schemas.py` (API bodies), `src/cifixer/executor/{container.py (launcher), shell.py, command_policy.py, output_filter.py, apply_patch.py, verify.py, secret_scan.py, pr_tool.py, app.py}`, `src/cifixer/executor/patch_checker/{rules.py, ast_utils.py}`, `src/cifixer/security/{tokens.py, injection_detector.py}`, `benchmark/m2_fix_validation.py`, `deploy/openshell/policy.yaml` (executor rule), `tests/test_{g1_policy,g1_egress,g2_command_policy,g3_container,g5_tokens,g6_output_filter,g8_secret_scan,g9_audit,patch_checker,apply_patch,verify,shell,executor_api,m2_fix_validation}.py`, `tests/fixtures/patch_checker/_make_fixtures.py`: generated by Claude Code from plan `docs/plans/M2-plan.md` and the author's review changes. Verified by `pytest` (395 passed, 1 skipped; the skipped live G1 test passed separately with `CIFIXER_OPENSHELL=1`), `ruff check`, `ruff format --check`, the fixture mutation check, the 70-job fix validation and the end-of-M2 review.
 
 ## Skills used per milestone
 
@@ -262,7 +334,7 @@ Adopted 2026-12-01 (rules in CLAUDE.md §0.1). Skills: writing-plans, executing-
 |---|---|---|
 | M1 (up to 2026-12-01) | none | Work before adoption: Step 0, git fix, scaffold, BugSwarm check, OpenShell/Postgres prep. Docs research (OpenShell support matrix, policy/provider/sandbox docs, BugSwarm API) was done by Claude Code web-fetch subagents; their reports were checked against live commands where possible. |
 | M1 (rest) | writing-plans, executing-plans, test-driven-development, verification-before-completion, systematic-debugging | Plan `docs/plans/M1-plan.md`: Tasks 1-3 and 5 done; Task 4 (seeded mutations) not needed per author. TDD for every builder, filter, parser and manifest rule (recovery fixes, cookiecutter test requirements, shared test env, summary guard, freeze). systematic-debugging for the cp1252, apt, requirements, luigi, cookiecutter, truncated-summary and CRLF group-file failures. verification-before-completion before the M1 exit report. |
-| M2 | | |
+| M2 | writing-plans, executing-plans, test-driven-development, verification-before-completion, systematic-debugging, requesting-code-review | Plan `docs/plans/M2-plan.md` (Tasks 1-12). TDD: every rule and guardrail test written and run red first (mutation check on the checker fixtures). systematic-debugging: volume-name `:` mount error, P9 `bash -e` multi-line commands, httpie-5 truncated baseline id, black-9 broken suite command, cookiecutter `.coverage`, G1 `NET:FAIL` without listener and `request_authority_mismatch`, usercustomize sys.path order. requesting-code-review: one reviewer subagent at the end (CLAUDE.md §0.1); its 2 Critical and 5 Important findings fixed with failing tests first. |
 | M3 | | |
 | M4 | | |
 | M5 | | |
