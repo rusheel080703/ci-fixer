@@ -95,14 +95,14 @@ def test_nim_sends_pinned_request_params(tmp_path: Path, settings: Settings) -> 
     h.llm.complete(MESSAGES, [EXEC_TOOL_SCHEMA], "localize", h.budget)
     [body] = h.bodies
     assert body["model"] == PINNED_MODEL_ID
-    assert (body["temperature"], body["top_p"], body["max_tokens"]) == (1.0, 0.95, 1024)
+    assert (body["temperature"], body["top_p"], body["max_tokens"]) == (1.0, 0.95, 4096)
     assert body["chat_template_kwargs"] == {"enable_thinking": True, "force_nonempty_content": True}
     assert body["tool_choice"] == "auto"
     assert set(body) == {
         "model", "messages", "tools", "tool_choice", "temperature", "top_p", "max_tokens",
         "chat_template_kwargs",
     }  # fmt: skip
-    assert REQUEST_PARAMS["max_tokens"] == 1024
+    assert REQUEST_PARAMS["max_tokens"] == 4096
 
 
 def test_no_tools_sends_no_tool_choice(tmp_path: Path, settings: Settings) -> None:

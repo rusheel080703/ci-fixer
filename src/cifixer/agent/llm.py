@@ -1,8 +1,9 @@
 """The only LLM client (CLAUDE.md §2): pinned model and request parameters, the shared G7 token
 bucket, backoff on 429, bounded retries on server/connection errors, budget charge, trace.
 
-Request parameters (SPEC §1): the M1 tool-call test's `temperature=1.0, top_p=0.95,
-max_tokens=1024` (dev_notes 2026-12-02). M1 left reasoning mode at the server default; the model
+Request parameters (SPEC §1): the M1 tool-call test's `temperature=1.0, top_p=0.95` (dev_notes
+2026-12-02) and `max_tokens=4096`, raised from M1's 1024 on 2026-12-04 (M3b): the reasoning trace
+counts against it, and 4 of 267 M3 replies ended with finish_reason "length". M1 left reasoning mode at the server default; the model
 card's tool-calling and coding-agent examples send `enable_thinking=True` (the default) and
 `force_nonempty_content=True`, so both are pinned too.
 """
@@ -26,7 +27,7 @@ PINNED_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b"
 REQUEST_PARAMS: dict[str, Any] = {
     "temperature": 1.0,
     "top_p": 0.95,
-    "max_tokens": 1024,
+    "max_tokens": 4096,
     "extra_body": {
         "chat_template_kwargs": {"enable_thinking": True, "force_nonempty_content": True}
     },
