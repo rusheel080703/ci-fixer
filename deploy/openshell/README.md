@@ -80,7 +80,7 @@ openshell sandbox create --name m1-a \
 openshell sandbox list
 ```
 
-Policy summary (`policy.yaml`): Landlock `hard_requirement`; read-only `/usr /lib /etc /app`; read-write `/tmp` and the work directory; egress only to Postgres (`protocol: tcp`, `host.openshell.internal:5432`) plus the provider endpoint.
+Policy summary (`policy.yaml`): Landlock `hard_requirement`; read-only `/usr /lib /etc /app`; read-write `/tmp` and the work directory; egress only to Postgres (`checkpoint_postgres`, `host.openshell.internal:5432`), the executor (`executor_api`, `host.openshell.internal:8700`, added in M2), both `protocol: tcp` and pinned to `/usr/local/bin/python3.12`, plus the provider endpoint.
 
 ## 6. Checks (all passed 2026-12-02)
 
@@ -98,3 +98,20 @@ openshell logs <sandbox> --source sandbox
 - **Durability:** `read` in the new sandbox finds the pending interrupt and resumes with "approve".
 - **Egress:** `example.com:443` and `host.openshell.internal:3000` are denied with log lines; Postgres connects.
 - **Filesystem:** writes to `/etc`, `/usr`, `/app` and `/home/agent` fail with "Permission denied", and writes to `/sandbox` and `/tmp` succeed. The sandbox logs `Applying Landlock filesystem sandbox [abi:V3 compat:HardRequirement ...]`. There is no per-denial log line, because kernel audit is off in WSL (enabling it is a stretch item).
+
+## 7. Executor service and the M2 egress test (G1)
+
+The executor listens on port 8700 on the host. Sandboxes reach it as `host.openshell.internal:8700`; OpenShell checks the HTTP `Host` header against the endpoint (a request with another authority gets `403 request_authority_mismatch`).
+
+```bash
+# Executor (2026-12-04 run: Windows .venv, loopback only; the key is generated per run and not stored)
+APPROVAL_HMAC_KEY="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" HOST_DB_PATH=data/m2/host_g1.sqlite python -m uvicorn --factory cifixer.executor.app:build --host 127.0.0.1 --port 8700
+
+# Live egress test (creates and deletes its own sandbox; on Windows it calls
+# `wsl -d Ubuntu-24.04 --cd <repo> --exec openshell ...`)
+CIFIXER_OPENSHELL=1 python -m pytest tests/test_g1_egress.py -v
+```
+
+The test asserts, from inside the sandbox: `example.com:443` and Gitea's `:3000` fail with `PermissionError`, there is no Docker socket, `GET /openapi.json` on the executor returns its title; and in the logs: `NET:OPEN [MED] DENIED ... -> host.openshell.internal:3000 [reason:transparent_tcp_policy_denied]`, a DENIED line for `example.com`, `ALLOWED ... :8700 [policy:executor_api` and `ALLOWED ... :5432 [policy:checkpoint_postgres`, plus `Applying Landlock filesystem sandbox` from the sandbox container's own log (`docker logs openshell-default--<name>-<uuid>`; `openshell logs` does not include it). Full log: `data/m2/g1_egress.log`; committed excerpt: `docs/evidence/m2_g1_egress.log`.
+
+Not yet done: running the executor inside WSL with the host DB on ext4 (SPEC §3). The WSL Ubuntu has no `python3.12-venv`/pip; install it with `sudo apt install python3.12-venv`, then `python3 -m venv ~/cifixer-venv && ~/cifixer-venv/bin/pip install -e "<repo>[dev]"`.
