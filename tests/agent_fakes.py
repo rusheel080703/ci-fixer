@@ -99,13 +99,25 @@ class FakeExecutor:
         applies: Iterable[ApplyPatchResponse] = (),
         verifies: Iterable[VerifyResponse] = (),
         edits: Iterable[ApplyPatchResponse] = (),
+        context_reads: bool = True,
     ) -> None:
         self.execs = list(execs)
         self.applies = list(applies)
         self.verifies = list(verifies)
         self.edits = list(edits)
+        # The patch node's own context reads (M3b: `cd`, `sed -n a,bp file`) get a canned answer
+        # without consuming the scripted queue; they are still recorded in `calls`.
+        self.context_reads = context_reads
         self.calls: list[tuple[str, Any]] = []
         self.deleted: list[str] = []
+
+    @property
+    def model_calls(self) -> list[tuple[str, Any]]:
+        """`calls` without the patch node's own context reads."""
+        return [
+            c for c in self.calls
+            if not (c[0] == "exec" and (c[1] == ["cd"] or c[1][:2] == ["sed", "-n"]))
+        ]  # fmt: skip
 
     def create_session(self, job_id: str, run_id: str) -> str:
         self.calls.append(("create_session", job_id))
@@ -113,6 +125,8 @@ class FakeExecutor:
 
     def exec(self, session_id: str, argv: list[str], timeout_s: int = 600) -> ExecResponse:
         self.calls.append(("exec", argv))
+        if self.context_reads and (argv == ["cd"] or argv[:2] == ["sed", "-n"]):
+            return exec_out(f"<code {' '.join(argv)}>")
         if not self.execs:
             raise AssertionError(f"unscripted exec {argv}")
         return self.execs.pop(0)

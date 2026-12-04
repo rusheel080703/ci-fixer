@@ -1,4 +1,5 @@
-"""localize: a bounded tool loop (exec only) ending in ranked suspect files."""
+"""localize: a bounded tool loop (exec only) ending in ranked suspect files, each with the line
+numbers it suspects (M3b: the patch node reads the code around them)."""
 
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from cifixer.agent.nodes.common import build_messages, parse_json_object
 from cifixer.agent.state import Deps, RunState
 from cifixer.agent.tools import EXEC_TOOL, run_tool_loop
 
+MAX_LINES_PER_FILE = 10
+
 
 def _hypotheses(text: str | None) -> list[dict[str, Any]]:
     obj = parse_json_object(text)
@@ -18,8 +21,15 @@ def _hypotheses(text: str | None) -> list[dict[str, Any]]:
     out = []
     for i, h in enumerate(items, 1):
         if isinstance(h, dict) and isinstance(h.get("file"), str):
+            raw = h.get("lines")
+            lines = [n for n in raw if type(n) is int and n > 0] if isinstance(raw, list) else []
             out.append(
-                {"file": h["file"], "reason": str(h.get("reason", "")), "rank": h.get("rank", i)}
+                {
+                    "file": h["file"],
+                    "reason": str(h.get("reason", "")),
+                    "rank": h.get("rank", i),
+                    "lines": lines[:MAX_LINES_PER_FILE],
+                }
             )
     return out
 

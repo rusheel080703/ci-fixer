@@ -121,7 +121,9 @@ def test_localize_tool_loop_then_hypotheses(tmp_path: Path) -> None:
         execs=[exec_out("pkg tests"), exec_out("x = 1")],
     )
     update = rig.run("localize")
-    assert update["hypotheses"] == [{"file": "pkg/mod.py", "reason": "wrong constant", "rank": 1}]
+    assert update["hypotheses"] == [
+        {"file": "pkg/mod.py", "reason": "wrong constant", "rank": 1, "lines": []}
+    ]
     assert rig.executor.calls == [("exec", ["ls"]), ("exec", ["cat", "pkg/mod.py"])]
     assert [e.tool for e in rig.events("tool_call")] == ["exec", "exec"]
     [r1, r2] = rig.events("tool_result")
@@ -205,7 +207,7 @@ def test_patch_applies_via_apply_patch(tmp_path: Path) -> None:
         tmp_path, [reply(None, [_call("apply_patch", diff=DIFF)])], applies=[applied("b" * 64)]
     )
     update = rig.run("patch")
-    assert rig.executor.calls == [("apply_patch", DIFF)]
+    assert rig.executor.model_calls == [("apply_patch", DIFF)]
     assert update["patch_sha256"] == "b" * 64
     assert update["patches"][-1]["checker"] == {"ok": True, "violations": []}
     assert update["last_trigger"] is None
@@ -218,7 +220,7 @@ def test_patch_strips_fences_and_crlf(tmp_path: Path) -> None:
         tmp_path, [reply(None, [_call("apply_patch", diff=fenced)])], applies=[applied()]
     )
     rig.run("patch")
-    assert rig.executor.calls == [("apply_patch", DIFF)]
+    assert rig.executor.model_calls == [("apply_patch", DIFF)]
 
 
 def test_patch_without_a_diff_is_malformed_not_a_crash(tmp_path: Path) -> None:
@@ -227,7 +229,7 @@ def test_patch_without_a_diff_is_malformed_not_a_crash(tmp_path: Path) -> None:
         [reply(None, [_call("apply_patch", diff="I think the fix is to change x.")])] * 3,
     )
     update = rig.run("patch")
-    assert rig.executor.calls == []
+    assert rig.executor.model_calls == []
     assert update["budget"]["malformed_tool_calls"] == 3
     assert update["last_trigger"] == "malformed"
 
@@ -245,7 +247,10 @@ def test_rejected_patch_goes_back_to_model(tmp_path: Path) -> None:
     _, second = rig.llm.seen[1]
     assert "P2" in second[-1]["content"]
     assert [p["checker"]["ok"] for p in update["patches"]] == [False, True]
-    assert len(rig.events("tool_call")) == 2
+    assert [e.tool for e in rig.events("tool_call") if not e.call_id.startswith("patch-ctx-")] == [
+        "apply_patch",
+        "apply_patch",
+    ]
 
 
 def test_patch_visit_ends_without_patch(tmp_path: Path) -> None:
@@ -358,7 +363,7 @@ def test_patch_with_only_context_is_malformed(tmp_path: Path) -> None:
     noop = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1,1 +1,1 @@\n x = 1\n"
     rig = _patch_rig(tmp_path, [reply(None, [_call("apply_patch", diff=noop)])] * 3)
     update = rig.run("patch")
-    assert rig.executor.calls == []
+    assert rig.executor.model_calls == []
     assert update["last_trigger"] == "malformed"
     _, last = rig.llm.seen[-1]
     assert "changes nothing" in last[-1]["content"]
@@ -457,3 +462,41 @@ def test_edit_visit_without_accepted_change_is_apply_error(tmp_path: Path) -> No
         tmp_path, [reply(None, [_call("apply_edit", **edit)]), reply("give up")], edits=[err]
     )
     assert rig.run("patch")["last_trigger"] == "apply_error"
+
+
+# ---- M3b: code-loaded patch context --------------------------------------------------------------
+
+
+def test_patch_first_message_has_code_and_failing_output(tmp_path: Path) -> None:
+    rig = _patch_rig(tmp_path, [reply("no fix")])
+    rig.state["failing_output"] = FAIL_OUT + 'File "/work/repo/pkg/mod.py", line 40, in f\n'
+    rig.run("patch")
+    _, first = rig.llm.seen[0]
+    user = first[1]["content"]
+    assert "## Code around the suspect lines" in user
+    assert "### pkg/mod.py lines 20-60" in user
+    assert "## Output of the failing command" in user
+    model_reads = [c for c in rig.executor.calls if c[0] == "exec"]
+    assert model_reads == [("exec", ["cd"]), ("exec", ["sed", "-n", "20,60p", "pkg/mod.py"])]
+
+
+def test_context_reads_do_not_count_toward_exec_limit(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["cat", "a.py"])]),
+            reply(None, [_call("exec", argv=["cat", "b.py"])]),
+            reply("stop"),
+        ],
+        execs=[exec_out("a"), exec_out("b")],
+    )
+    rig.run("patch")
+    assert ("exec", ["cat", "b.py"]) in rig.executor.calls
+
+
+def test_localize_parses_lines(tmp_path: Path) -> None:
+    out = '{"hypotheses":[{"file":"a.py","reason":"r","rank":1,"lines":[3,"x",5]},{"file":"b.py"}]}'
+    rig = Rig(tmp_path, [reply(out)])
+    hyps = rig.run("localize")["hypotheses"]
+    assert hyps[0]["lines"] == [3, 5]
+    assert hyps[1]["lines"] == []

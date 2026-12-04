@@ -14,6 +14,7 @@ from typing import Any
 
 from cifixer.agent.budgets import Budget
 from cifixer.agent.nodes.common import build_messages
+from cifixer.agent.patch_context import load_code_context
 from cifixer.agent.state import Deps, RunState
 from cifixer.agent.tools import (
     APPLY_EDIT_TOOL,
@@ -28,6 +29,9 @@ PATCH_TOOLS = [EXEC_TOOL, APPLY_EDIT_TOOL, APPLY_PATCH_TOOL]
 
 def patch(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
     messages = build_messages("patch", state, deps.job)
+    code = load_code_context(state, deps, budget)  # M3b: the node's own traced reads
+    if code:
+        messages[-1]["content"] += "\n\n" + code
     res = run_tool_loop(
         "patch", messages, PATCH_TOOLS, deps, budget, state["session_id"], max_exec=PATCH_MAX_EXEC
     )

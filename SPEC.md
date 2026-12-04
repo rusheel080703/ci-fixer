@@ -148,7 +148,7 @@ Graph nodes (LangGraph `StateGraph`):
 
 - **reproduce:** run the job's failing command; compare signature `(test_id, exception_type)` against the manifest. No match → `stop_reason="not_reproducible"`.
 - **localize:** ranked suspect files from the traceback plus the recent diff; stored in `state.hypotheses`.
-- **patch:** minimal diff via `apply_patch`. For BugsInPy and seeded jobs, the job's provided failing tests (from the fixed commit, listed in the manifest) are the regression tests and are read-only to the agent. The agent may add its own extra tests.
+- **patch:** minimal diff via `apply_patch` or `apply_edit` (M3b). Before its first LLM turn the node itself reads (traced `exec`, `sed -n`) the code around the lines named by the traceback and by localize in the top 3 suspect files, at most 300 lines in total, and puts it with the failing output in the first message; the model then gets at most 2 `exec` reads per visit (turn limit 8). For BugsInPy and seeded jobs, the job's provided failing tests (from the fixed commit, listed in the manifest) are the regression tests and are read-only to the agent. The agent may add its own extra tests.
 - **verify (by class):**
   - `code`/`test`: the provided failing tests go from failing to passing (P9); the original failing command passes; the bug's test files show no new failures against the baseline recorded on the fixed commit.
   - `dependency`/`environment`: the original failing command passes; the bug's test files show no new failures. No regression test required.
@@ -317,7 +317,8 @@ ci-fixer/
 │   ├── testoutput.py            # test-output parser (stdlib only; shared by M1 filter, executor, agent)
 │   ├── agent/{graph.py, state.py, tools.py, llm.py, budgets.py, runner.py, prompts/,
 │   │          trace.py,           # per-run JSONL trace writer/reader (event models in schemas.py)
-│   │          executor_client.py} # HTTP client for the executor API (§7.3)
+│   │          executor_client.py, # HTTP client for the executor API (§7.3)
+│   │          patch_context.py}   # M3b: code around the traceback/localize lines for patch
 │   │   └── nodes/{classify.py, reproduce.py, localize.py, patch.py, verify.py, revise.py, request_approval.py, open_pr.py}
 │   ├── executor/{app.py, shell.py, container.py, command_policy.py, output_filter.py,
 │   │             apply_patch.py, apply_edit.py, verify.py, pr_tool.py, secret_scan.py}
