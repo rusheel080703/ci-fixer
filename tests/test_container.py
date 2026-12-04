@@ -37,3 +37,14 @@ def test_g3_limits_values() -> None:
     assert G3_LIMITS["nano_cpus"] == 2_000_000_000
     assert G3_LIMITS["environment"] == {}
     assert set(G3_LIMITS["tmpfs"]) == {"/tmp", "/home/bug"}
+
+
+def test_volume_name_is_docker_safe() -> None:
+    import re
+
+    from cifixer.executor.container import volume_name
+
+    name = volume_name("m2val-bugsinpy:tqdm-7-1796358081-verify")
+    assert re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name), name
+    assert name.startswith("cifixer-ws-m2val-bugsinpy-tqdm-7-1796358081-verify-")
+    assert volume_name("same") != volume_name("same")  # random suffix

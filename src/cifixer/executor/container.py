@@ -9,6 +9,7 @@ writable named volume for the repo workspace, tmpfs for /tmp and $HOME, and no h
 
 from __future__ import annotations
 
+import re
 import subprocess
 import uuid
 from collections.abc import Mapping, Sequence
@@ -71,6 +72,13 @@ class ExecResult:
     timed_out: bool
 
 
+def volume_name(session_id: str) -> str:
+    """Docker volume names allow [a-zA-Z0-9][a-zA-Z0-9_.-]; a ':' (from job ids) makes Docker read
+    the name as a host path ("mount denied")."""
+    safe = re.sub(r"[^a-zA-Z0-9_.-]", "-", session_id)
+    return f"cifixer-ws-{safe}-{uuid.uuid4().hex[:8]}"
+
+
 def _client(client: docker.DockerClient | None) -> docker.DockerClient:
     return client if client is not None else docker.from_env()
 
@@ -89,7 +97,7 @@ def launch_job_container(
             f"image digest mismatch for {job.job_id}: {job.image_tag} is {image_id}, "
             f"manifest says {job.image_digest}"
         )
-    volume = f"cifixer-ws-{session_id}-{uuid.uuid4().hex[:8]}"
+    volume = volume_name(session_id)
     # A new, empty named volume is filled from the image's /work/repo on first mount.
     container = cl.containers.run(
         job.image_digest,
