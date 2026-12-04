@@ -214,3 +214,31 @@ def test_default_bind_is_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen["port"] == 8700
     assert seen["factory"] is True
     assert seen["app"] == "cifixer.executor.app:build"
+
+
+def test_apply_edit_endpoint_shape(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # M3b: apply_edit answers in apply_patch's response shape.
+    import cifixer.executor.app as appmod
+    from cifixer.executor.apply_patch import ApplyResult
+
+    seen: list[tuple[str, str, str]] = []
+
+    def fake(s, path, old, new):  # noqa: ANN001, ANN202
+        seen.append((path, old, new))
+        return ApplyResult(True, "b" * 64, [], None)
+
+    monkeypatch.setattr(appmod, "apply_edit", fake)
+    body = client.post(
+        "/sessions/s1/apply_edit", json={"path": "a.py", "old": "x = 1", "new": ""}
+    ).json()
+    assert body == {"applied": True, "patch_sha256": "b" * 64, "violations": [], "error": None}
+    assert seen == [("a.py", "x = 1", "")]
+    assert (
+        client.post("/sessions/s1/apply_edit", json={"path": "a.py", "new": "y"}).status_code == 422
+    )
+    assert (
+        client.post(
+            "/sessions/s1/apply_edit", json={"path": "a.py", "old": "", "new": "y"}
+        ).status_code
+        == 422
+    )

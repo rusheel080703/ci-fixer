@@ -98,3 +98,15 @@ def test_per_call_timeouts() -> None:
     c.verify("s1", None, [])
     c.delete_session("s1")
     assert reads == {"sessions": 60, "exec": 660, "apply_patch": 60, "verify": 3720, "s1": 60}
+
+
+def test_client_apply_edit_posts_body() -> None:
+    seen: list[tuple[str, dict]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((req.url.path, json.loads(req.content)))
+        return httpx.Response(200, json=APPLY_BODY)
+
+    res = _client(handler).apply_edit("s1", "black.py", "a", "b")
+    assert res.applied is True and res.patch_sha256 == "a" * 64
+    assert seen == [("/sessions/s1/apply_edit", {"path": "black.py", "old": "a", "new": "b"})]

@@ -98,10 +98,12 @@ class FakeExecutor:
         execs: Iterable[ExecResponse] = (),
         applies: Iterable[ApplyPatchResponse] = (),
         verifies: Iterable[VerifyResponse] = (),
+        edits: Iterable[ApplyPatchResponse] = (),
     ) -> None:
         self.execs = list(execs)
         self.applies = list(applies)
         self.verifies = list(verifies)
+        self.edits = list(edits)
         self.calls: list[tuple[str, Any]] = []
         self.deleted: list[str] = []
 
@@ -120,6 +122,12 @@ class FakeExecutor:
         if not self.applies:
             raise AssertionError("unscripted apply_patch")
         return self.applies.pop(0)
+
+    def apply_edit(self, session_id: str, path: str, old: str, new: str) -> ApplyPatchResponse:
+        self.calls.append(("apply_edit", {"path": path, "old": old, "new": new}))
+        if not self.edits:
+            raise AssertionError("unscripted apply_edit")
+        return self.edits.pop(0)
 
     def verify(
         self, session_id: str, agent_failure_class: str | None, extra_test_ids: list[str]

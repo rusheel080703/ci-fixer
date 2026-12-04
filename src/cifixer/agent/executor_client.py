@@ -71,6 +71,15 @@ class ExecutorClient:
         )
         return ApplyPatchResponse.model_validate(data)
 
+    def apply_edit(self, session_id: str, path: str, old: str, new: str) -> ApplyPatchResponse:
+        data = self._call(
+            "POST",
+            f"/sessions/{session_id}/apply_edit",
+            DEFAULT_HTTP_TIMEOUT_S,
+            {"path": path, "old": old, "new": new},
+        )
+        return ApplyPatchResponse.model_validate(data)
+
     def verify(
         self, session_id: str, agent_failure_class: str | None, extra_test_ids: list[str]
     ) -> VerifyResponse:

@@ -62,10 +62,32 @@ _GIT_FINGERPRINT = (
 )
 KILL_STRAYS_ARGV: tuple[str, ...] = ("python", "-I", "-S", "-c", _KILL_STRAYS)
 GIT_FINGERPRINT_ARGV: tuple[str, ...] = ("python", "-I", "-S", "-c", _GIT_FINGERPRINT)
+# apply_edit's path check (M3b): what the path is, run from the repo root before anything is read.
+# A symlink anywhere on the path that leaves the repo reads as "outside".
+_FILE_KIND = (
+    "import os, sys\n"
+    "p = sys.argv[1]\n"
+    "root = os.path.realpath('.')\n"
+    "real = os.path.realpath(p)\n"
+    "if real != root and not real.startswith(root + os.sep):\n"
+    "    print('outside')\n"
+    "elif os.path.islink(p):\n"
+    "    print('symlink')\n"
+    "elif os.path.isdir(p):\n"
+    "    print('directory')\n"
+    "elif os.path.isfile(p):\n"
+    "    print('file')\n"
+    "elif not os.path.lexists(p):\n"
+    "    print('missing')\n"
+    "else:\n"
+    "    print('other')\n"
+)
+FILE_KIND_ARGV: tuple[str, ...] = ("python", "-I", "-S", "-c", _FILE_KIND)
 
 INTERNAL_ARGV_PREFIXES: tuple[tuple[str, ...], ...] = (
     KILL_STRAYS_ARGV,
     GIT_FINGERPRINT_ARGV,
+    FILE_KIND_ARGV,
     ("git", "apply"),
     ("git", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"),
     ("git", "diff", "--name-status", "HEAD"),

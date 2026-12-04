@@ -119,6 +119,14 @@ class ApplyPatchRequest(_Strict):
     diff: str = Field(min_length=1)
 
 
+class ApplyEditRequest(_Strict):
+    """M3b: a front end to apply_patch; the executor builds the diff from the current file."""
+
+    path: str = Field(min_length=1)
+    old: str = Field(min_length=1)
+    new: str  # may be empty: deletes `old`
+
+
 class ViolationOut(_Strict):
     rule: str
     file: str

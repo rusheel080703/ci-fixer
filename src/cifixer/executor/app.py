@@ -22,12 +22,14 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 
 from cifixer.config import REPO_ROOT, Settings, load_settings
-from cifixer.executor.apply_patch import apply_patch
+from cifixer.executor.apply_edit import apply_edit
+from cifixer.executor.apply_patch import ApplyResult, apply_patch
 from cifixer.executor.container import launch_job_container, remove_job_container
 from cifixer.executor.output_filter import wrap
 from cifixer.executor.shell import ExecOutcome, ShellSession
 from cifixer.executor.verify import verify
 from cifixer.schemas import (
+    ApplyEditRequest,
     ApplyPatchRequest,
     ApplyPatchResponse,
     ExecRequest,
@@ -152,9 +154,7 @@ def create_app(
             flags=out.flags,
         )
 
-    @app.post("/sessions/{session_id}/apply_patch")
-    def apply(session_id: str, req: ApplyPatchRequest) -> ApplyPatchResponse:
-        res = apply_patch(_get(session_id), req.diff)
+    def _apply_response(res: ApplyResult) -> ApplyPatchResponse:
         return ApplyPatchResponse(
             applied=res.applied,
             patch_sha256=res.patch_sha256,
@@ -163,6 +163,15 @@ def create_app(
             ],
             error=res.error,
         )
+
+    @app.post("/sessions/{session_id}/apply_patch")
+    def apply(session_id: str, req: ApplyPatchRequest) -> ApplyPatchResponse:
+        return _apply_response(apply_patch(_get(session_id), req.diff))
+
+    @app.post("/sessions/{session_id}/apply_edit")
+    def edit(session_id: str, req: ApplyEditRequest) -> ApplyPatchResponse:
+        # A front end to apply_patch (M3b): builds the diff, then the same apply_patch function.
+        return _apply_response(apply_edit(_get(session_id), req.path, req.old, req.new))
 
     @app.post("/sessions/{session_id}/verify")
     def verify_session(session_id: str, req: VerifyRequest) -> VerifyResponse:

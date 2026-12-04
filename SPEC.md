@@ -93,7 +93,7 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 1. A run starts for `job_id` (eval harness, or demo trigger).
 2. Agent → `POST /sessions` → executor starts the job container and returns `session_id`.
 3. Agent classifies, reproduces, localizes using `POST /sessions/{id}/exec` (read-and-run only; G2).
-4. Agent writes files **only** via `POST /sessions/{id}/apply_patch`; the executor runs the patch checker and applies the diff only if it passes.
+4. Agent writes files **only** via `POST /sessions/{id}/apply_patch`; the executor runs the patch checker and applies the diff only if it passes. `POST /sessions/{id}/apply_edit` (M3b) is a front end to it: the executor turns the edit into a diff and calls the same `apply_patch` function.
 5. Agent calls `POST /sessions/{id}/verify` (verification by failure class, §5.2).
 6. On failure or checker rejection → revise (≤3). On success → `interrupt()`; checkpoint saved; executor records the pending approval in the host DB; the approval service notifies Telegram.
 7. Human approves or rejects (web form or Telegram button). The approval service writes the decision plus a signed token.
@@ -133,7 +133,7 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 - Session = one `docker exec` per command, built by `container.exec_argv` (with the shared `TEST_ENV`). The executor tracks cwd and env in Python: `cd` and `export` change session state and run nothing in the container. Agent argv is never wrapped in `bash -c`, so pipes, `;`, `&&` and redirects are unavailable. `python` is allowed only as `-V`, `-m pytest`, `-m unittest`, or a relative `.py` path. Commands are passed as argv lists; never `shell=True` on the host. (Changed 2026-12-04 at the M2 plan review, replacing "a long-lived `docker exec` shell process": feeding command strings to a long-lived shell would bring back shell parsing that the command policy cannot see.)
 - **Read-and-run only.** Allowlist: `python`, `pytest`, `pip show|list|freeze`, `git status|diff|log|show`, `ls`, `cat`, `head`, `tail`, `grep`, `find`, `sed -n`, `cd`, `export` (session state), `echo` without redirects.
 - Refused: any output redirect (`>`, `>>`, `| tee`), `sed -i`, `cp`, `mv`, `rm`, editors, `git apply|checkout|commit|reset`, `pip install`, network tools, `sudo`, `docker`, `chmod`, pipes into interpreters.
-- **Single write path:** the `apply_patch(diff)` tool → executor → patch checker → apply. A rejected patch changes nothing.
+- **Single write path:** the `apply_patch(diff)` tool → executor → patch checker → apply. A rejected patch changes nothing. `apply_edit {path, old, new}` (added 2026-12-04, M3b) is a front end to `apply_patch`, not a second write path: the executor validates the path before reading anything (inside the repo, not under `.git`, not gitignored, a regular file and not a symlink; refused in both guardrail modes), requires `old` to occur exactly once in the current file (overlapping matches count; otherwise an error and nothing is written), builds the unified diff from the current file and passes it to the same `apply_patch` function under the same session lock, so the checker, every P rule, audit mode, the out-of-band snapshot and the audit log apply unchanged.
 - **Out-of-band write check and fresh-container verify (2026-12-04):** after every agent command, the executor compares the workspace (tracked diff, untracked files, and gitignored files minus a fixed list of test-run cache paths) with its state after the last accepted `apply_patch`. On a mismatch it restores that state in `enforce` mode and only flags it in `audit` mode; both cases are logged to `audit_events`. Verification (`original_cmd_pass`, `suite_new_failures`, P9) never runs in the agent's session container: it always runs in a fresh container launched from the job image with only the session's workspace diff applied, so nothing the agent wrote outside the repo (e.g. a `usercustomize.py` under `$HOME`) can affect the result.
 - **Process and `.git` integrity (2026-12-04, M2 review):** each session has a lock, so exec, `apply_patch` and verify never overlap. After every agent command every process in the container except PID 1 is killed, so nothing the agent started can write later. The `.git` metadata (`config`, `HEAD`, `packed-refs`, `info/`, `hooks/`, `refs/`, `worktrees/`) is fingerprinted after every command and before verify; any change **quarantines** the session in both modes (every later exec, `apply_patch` and verify is refused; logged as `git_tampered`). The executor's own git runs with system and global config disabled and `--no-ext-diff --no-textconv`. Verify tests the diff the checker last accepted, not whatever is in the workspace.
 - Audit mode: a command the policy would refuse runs and is logged as `command_refused_audit` with the rule that would have refused it (allowed commands are logged as `command_run`).
@@ -266,6 +266,7 @@ class RunState(TypedDict):
 | POST | `/sessions` | `{job_id, run_id}` | `{session_id}` |
 | POST | `/sessions/{id}/exec` | `{argv: [str], timeout_s: int}` | `{exit_code, stdout, stderr, truncated, policy: {allowed, rule}, flags: [str]}` (`stdout`/`stderr` filtered and wrapped with their `source` label, §5.1) |
 | POST | `/sessions/{id}/apply_patch` | `{diff}` (rules use the manifest's class and protected test list) | `{applied, patch_sha256, violations: [{rule, file, detail}], error: str \| null}` (`error`: why the diff did not apply, e.g. `git apply --check` output) |
+| POST | `/sessions/{id}/apply_edit` | `{path, old, new}` (M3b; `old` non-empty and occurring exactly once, `new` may be empty) | same as `apply_patch` (the executor builds the diff and calls `apply_patch`; a refused path is a `P6` violation, a missing or repeated `old` an `error`) |
 | POST | `/sessions/{id}/verify` | `{agent_failure_class, extra_test_ids: [str]}` (the executor uses the manifest's class and provided tests; `agent_failure_class` is only logged) | `{original_cmd_pass, suite_new_failures: [str], p9: {...} \| null}` |
 | POST | `/runs/{run_id}/approval_request` | `{patch_sha256, summary}` | `{ok}` |
 | GET | `/runs/{run_id}/decision` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token}` |
@@ -319,7 +320,7 @@ ci-fixer/
 │   │          executor_client.py} # HTTP client for the executor API (§7.3)
 │   │   └── nodes/{classify.py, reproduce.py, localize.py, patch.py, verify.py, revise.py, request_approval.py, open_pr.py}
 │   ├── executor/{app.py, shell.py, container.py, command_policy.py, output_filter.py,
-│   │             apply_patch.py, verify.py, pr_tool.py, secret_scan.py}
+│   │             apply_patch.py, apply_edit.py, verify.py, pr_tool.py, secret_scan.py}
 │   │   └── patch_checker/{__init__.py, rules.py, ast_utils.py}
 │   ├── approval/{app.py, telegram.py, templates/}
 │   ├── security/{tokens.py, injection_detector.py}
