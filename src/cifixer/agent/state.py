@@ -7,7 +7,9 @@ clients and a resumed run rebuilds them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypedDict
 
 from cifixer.agent.llm import LLM
@@ -45,6 +47,8 @@ class RunState(TypedDict, total=False):
     patch_sha256: str | None  # executor hash of the cumulative diff after the last accepted patch
     failing_output: str | None  # filtered output of the reproduce run (capped)
     error: str | None
+    last_node: str | None  # node that ran last (for transition tracing)
+    budget_cap: str | None  # which G7 cap stopped the run, when stop_reason is budget
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,7 @@ class Deps:
     executor: Executor
     trace: TraceWriter
     job: JobView
+    clock: Callable[[], float] = field(default=time.time)  # Budget wall clock (epoch s)
 
 
 def initial_state(
@@ -116,4 +121,6 @@ def initial_state(
         patch_sha256=None,
         failing_output=None,
         error=None,
+        last_node=None,
+        budget_cap=None,
     )
