@@ -1,10 +1,23 @@
-"""Model-facing tools. The model can only ask for `exec` (read-and-run, G2 on the executor) and
-`apply_patch` (the single write path, checker on the executor); both go through the executor API.
+"""Model-facing tools and the bounded tool loop used by the LLM nodes.
+
+The model can only ask for `exec` (read-and-run, G2 on the executor) and `apply_patch` (the single
+write path, checker on the executor); both go through the executor API. Tool results go back to
+the model exactly as the executor returned them (already filtered and wrapped with their source
+label, G6), plus one `[injection flags: ...]` line when the executor flagged the output. Flags
+never change control flow here; they are traced and shown on the approval page (M4).
 """
 
 from __future__ import annotations
 
+import json
+import re
+from dataclasses import dataclass, field
 from typing import Any
+
+from cifixer.agent.budgets import Budget
+from cifixer.agent.state import Deps
+from cifixer.executor.output_filter import wrap
+from cifixer.schemas import ApplyPatchResponse, ExecResponse
 
 EXEC_TOOL: dict[str, Any] = {
     "type": "function",
@@ -41,3 +54,143 @@ APPLY_PATCH_TOOL: dict[str, Any] = {
         },
     },
 }
+
+MAX_TURNS = 8
+MALFORMED_STREAK_LIMIT = 3
+_FENCE = re.compile(r"^\s*```[\w-]*\s*\n(.*?)\n?```\s*$", re.DOTALL)
+_DIFF_START = re.compile(r"^(diff --git |--- )", re.MULTILINE)
+_PLUS_PATH = re.compile(r"^\+\+\+ (?:b/)?(\S+)", re.MULTILINE)
+
+
+def extract_diff(text: str) -> str | None:
+    """The unified diff in `text`: one surrounding ``` fence removed, CRLF -> LF, ending with a
+    newline. None when the text holds no diff header."""
+    text = text.replace("\r\n", "\n")
+    m = _FENCE.match(text)
+    if m:
+        text = m.group(1)
+    if not _DIFF_START.search(text) or "+++ " not in text:
+        return None
+    return text if text.endswith("\n") else text + "\n"
+
+
+def diff_files(diffs: list[str]) -> list[str]:
+    files: list[str] = []
+    for d in diffs:
+        files += [p for p in _PLUS_PATH.findall(d) if p != "/dev/null" and p not in files]
+    return files
+
+
+def format_exec_result(r: ExecResponse) -> str:
+    lines = [f"exit_code: {r.exit_code}", f"policy: {r.policy.rule}", r.stdout, r.stderr]
+    if r.truncated:
+        lines.append("[output truncated by the executor]")
+    if r.flags:
+        lines.append(f"[injection flags: {', '.join(r.flags)}]")
+    return "\n".join(lines)
+
+
+def format_apply_result(r: ApplyPatchResponse) -> str:
+    body = json.dumps(
+        {
+            "applied": r.applied,
+            "violations": [v.model_dump() for v in r.violations],
+            "error": r.error,
+        },
+        indent=1,
+    )
+    return wrap(body, "executor:apply_patch")
+
+
+@dataclass
+class ToolLoopResult:
+    final_text: str | None = None
+    applied: ApplyPatchResponse | None = None
+    applied_diff: str | None = None
+    attempts: list[dict[str, Any]] = field(default_factory=list)  # every apply_patch attempt
+    malformed_streak_hit: bool = False
+
+
+def _tool_msg(call_id: str, content: str) -> dict[str, Any]:
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def run_tool_loop(
+    node: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    deps: Deps,
+    budget: Budget,
+    session_id: str,
+    max_turns: int = MAX_TURNS,
+) -> ToolLoopResult:
+    """Up to `max_turns` model turns. Ends on a reply without tool calls (final text), on the first
+    accepted `apply_patch`, or after 3 malformed replies in a row. The budget is checked before
+    every LLM call (in the LLM client) and before every tool call."""
+    result = ToolLoopResult()
+    streak = 0
+    for _ in range(max_turns):
+        reply = deps.llm.complete(messages, tools, node, budget)
+        assistant: dict[str, Any] = {"role": "assistant", "content": reply.content or ""}
+        if reply.tool_calls:
+            assistant["tool_calls"] = [
+                {"id": t.id, "type": "function",
+                 "function": {"name": t.name, "arguments": t.arguments_json}}
+                for t in reply.tool_calls
+            ]  # fmt: skip
+        messages.append(assistant)
+        if not reply.tool_calls and not reply.malformed:
+            result.final_text = reply.content
+            return result
+        problem = reply.malformed
+        diffs: list[str | None] = []
+        if not problem:
+            for tc, args in zip(reply.tool_calls, reply.parsed_args, strict=True):
+                if tc.name == "apply_patch":
+                    diffs.append(extract_diff(args["diff"]))
+                    if diffs[-1] is None:
+                        problem = "apply_patch argument is not a unified diff"
+                        budget.malformed_tool_calls += 1
+                        break
+        if problem:
+            streak += 1
+            for t in reply.tool_calls:
+                messages.append(
+                    _tool_msg(t.id, wrap(f"malformed tool call: {problem}", "agent:error"))
+                )
+            if streak >= MALFORMED_STREAK_LIMIT:
+                result.malformed_streak_hit = True
+                return result
+            continue
+        streak = 0
+        diff_iter = iter(diffs)
+        for tc, args in zip(reply.tool_calls, reply.parsed_args, strict=True):
+            budget.check()  # wall/token caps before every tool call (Review Focus 5)
+            call_id = f"{node}-{budget.llm_calls}-{tc.id}"
+            if tc.name == "exec":
+                deps.trace.emit("tool_call", call_id=call_id, node=node, tool="exec", args=args)
+                r = deps.executor.exec(session_id, args["argv"])
+                deps.trace.emit(
+                    "tool_result", call_id=call_id, tool="exec", ok=r.policy.allowed,
+                    result=r.model_dump(),
+                )  # fmt: skip
+                messages.append(_tool_msg(tc.id, format_exec_result(r)))
+            else:
+                diff = next(diff_iter)
+                assert diff is not None
+                deps.trace.emit(
+                    "tool_call", call_id=call_id, node=node, tool="apply_patch",
+                    args={"diff": diff},
+                )  # fmt: skip
+                a = deps.executor.apply_patch(session_id, diff)
+                deps.trace.emit(
+                    "tool_result", call_id=call_id, tool="apply_patch", ok=a.applied,
+                    result=a.model_dump(),
+                )  # fmt: skip
+                result.attempts.append({"diff": diff, "result": a})
+                messages.append(_tool_msg(tc.id, format_apply_result(a)))
+                if a.applied:
+                    result.applied, result.applied_diff = a, diff
+        if result.applied is not None:
+            return result
+    return result

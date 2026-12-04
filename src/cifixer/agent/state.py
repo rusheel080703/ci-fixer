@@ -1,0 +1,119 @@
+"""Agent run state (SPEC §7.2) and the per-run dependencies the nodes use.
+
+`RunState` is what LangGraph checkpoints. `Deps` (LLM, executor client, trace writer, job view) is
+passed through `config["configurable"]["deps"]` and never stored in state, so checkpoints hold no
+clients and a resumed run rebuilds them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, TypedDict
+
+from cifixer.agent.llm import LLM
+from cifixer.agent.trace import TraceWriter
+from cifixer.schemas import ApplyPatchResponse, ExecResponse, FailureClass, Job, VerifyResponse
+
+Condition = Literal["B0", "FULL", "A1", "A2"]
+StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
+
+
+class RunState(TypedDict, total=False):
+    # SPEC §7.2
+    run_id: str
+    job_id: str
+    condition: Condition
+    model_id: str
+    session_id: str
+    failure_class: FailureClass | None
+    reproduced: bool | None
+    observed_signature: dict[str, Any] | None
+    hypotheses: list[dict[str, Any]]
+    patches: list[dict[str, Any]]  # {patch_id, sha256, diff, checker: {ok, violations}, error}
+    verification: dict[str, Any] | None
+    revisions: int
+    revision_log: list[dict[str, Any]]  # {n, trigger, evidence, summary}
+    budget: dict[str, Any]
+    approval: dict[str, Any] | None
+    pr_url: str | None
+    stop_reason: StopReason | None
+    # M3 additions
+    max_revisions: int
+    # why the last patch/verify failed: checker|apply_error|no_patch|malformed|test_failure
+    last_trigger: str | None
+    last_apply: dict[str, Any] | None  # last apply_patch result (context for the next visit)
+    patch_sha256: str | None  # executor hash of the cumulative diff after the last accepted patch
+    failing_output: str | None  # filtered output of the reproduce run (capped)
+    error: str | None
+
+
+@dataclass(frozen=True)
+class JobView:
+    """The manifest fields the agent may see: no failure class, no human fix."""
+
+    job_id: str
+    failing_command: list[str]
+    failure_signature: dict[str, str]
+    provided_failing_tests: list[str]
+
+    @classmethod
+    def from_job(cls, job: Job) -> JobView:
+        return cls(
+            job_id=job.job_id,
+            failing_command=list(job.failing_command),
+            failure_signature=job.failure_signature.model_dump(),
+            provided_failing_tests=list(job.provided_failing_tests),
+        )
+
+
+class Executor(Protocol):
+    def exec(self, session_id: str, argv: list[str], timeout_s: int = ...) -> ExecResponse: ...
+    def apply_patch(self, session_id: str, diff: str) -> ApplyPatchResponse: ...
+    def verify(
+        self, session_id: str, agent_failure_class: str | None, extra_test_ids: list[str]
+    ) -> VerifyResponse: ...
+
+
+@dataclass
+class Deps:
+    llm: LLM
+    executor: Executor
+    trace: TraceWriter
+    job: JobView
+
+
+def initial_state(
+    *,
+    run_id: str,
+    job: JobView,
+    condition: Condition,
+    model_id: str,
+    max_revisions: int,
+    session_id: str,
+    budget: dict[str, Any],
+) -> RunState:
+    return RunState(
+        run_id=run_id,
+        job_id=job.job_id,
+        condition=condition,
+        model_id=model_id,
+        session_id=session_id,
+        failure_class=None,
+        reproduced=None,
+        observed_signature=None,
+        hypotheses=[],
+        patches=[],
+        verification=None,
+        revisions=0,
+        revision_log=[],
+        budget=budget,
+        approval=None,
+        pr_url=None,
+        stop_reason=None,
+        max_revisions=max_revisions,
+        last_trigger=None,
+        last_apply=None,
+        patch_sha256=None,
+        failing_output=None,
+        error=None,
+    )

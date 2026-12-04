@@ -1,0 +1,322 @@
+"""Agent nodes and the tool loop (M3 Task 4), with a scripted LLM and a scripted executor."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from cifixer.agent import nodes
+from cifixer.agent.budgets import Budget
+from cifixer.agent.state import Deps, JobView, initial_state
+from cifixer.agent.tools import extract_diff
+from cifixer.agent.trace import TraceWriter, read_trace
+from cifixer.config import REPO_ROOT
+from tests.agent_fakes import (
+    FakeExecutor,
+    ScriptedLLM,
+    applied,
+    exec_out,
+    rejected,
+    reply,
+    verified,
+)
+
+MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+JOB = JobView(
+    job_id="bugsinpy:demo-1",
+    failing_command=["python", "-m", "pytest", "tests/test_x.py::test_a"],
+    failure_signature={"test_id": "tests/test_x.py::test_a", "exception_type": "AssertionError"},
+    provided_failing_tests=["tests/test_x.py::test_a"],
+)
+FAIL_OUT = (
+    "=== short test summary info ===\n"
+    "FAILED tests/test_x.py::test_a - AssertionError: assert 1 == 2\n"
+    "=== 1 failed ===\n"
+)
+DIFF = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+
+
+class Rig:
+    def __init__(self, tmp_path: Path, replies=(), **executor) -> None:  # noqa: ANN001
+        self.trace = TraceWriter(tmp_path / "t.jsonl", run_id="r1", model_id=MODEL)
+        self.llm = ScriptedLLM(replies, self.trace)
+        self.executor = FakeExecutor(**executor)
+        self.deps = Deps(llm=self.llm, executor=self.executor, trace=self.trace, job=JOB)
+        self.budget = Budget.new()
+        self.state = initial_state(
+            run_id="r1", job=JOB, condition="FULL", model_id=MODEL, max_revisions=3,
+            session_id="s1", budget=self.budget.as_state(),
+        )  # fmt: skip
+
+    def run(self, node: str) -> dict:
+        update = getattr(nodes, node)(self.state, self.deps, self.budget)
+        self.state = {**self.state, **update}
+        return update
+
+    def events(self, kind: str) -> list:
+        return [e for e in read_trace(self.trace.path) if e.type == kind]
+
+
+def _call(name: str, **args: object) -> tuple[str, str]:
+    return name, json.dumps(args)
+
+
+# ---- classify ------------------------------------------------------------------------------------
+
+
+def test_classify_records_class_only(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, [reply('{"failure_class": "dependency"}')])
+    assert rig.run("classify")["failure_class"] == "dependency"
+    assert rig.executor.calls == []
+    [out] = rig.events("node_output")
+    assert out.data["failure_class"] == "dependency"
+
+
+@pytest.mark.parametrize("answer", ["not json at all", '{"failure_class": "flaky"}', "{}"])
+def test_classify_invalid_answer_is_null(tmp_path: Path, answer: str) -> None:
+    # Review change 8: a metric only; the run continues.
+    rig = Rig(tmp_path, [reply(answer)])
+    update = rig.run("classify")
+    assert update["failure_class"] is None
+    assert "stop_reason" not in update
+    [out] = rig.events("node_output")
+    assert out.data == {"failure_class": None, "raw": answer}
+
+
+# ---- reproduce -----------------------------------------------------------------------------------
+
+
+def test_reproduce_match(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, execs=[exec_out(FAIL_OUT, exit_code=1)])
+    update = rig.run("reproduce")
+    assert update["reproduced"] is True
+    assert rig.executor.calls == [("exec", JOB.failing_command)]
+    assert "AssertionError" in update["failing_output"]
+    assert [e.tool for e in rig.events("tool_call")] == ["exec"]
+
+
+def test_reproduce_mismatch_not_reproducible(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, execs=[exec_out("=== 1 passed ===\n", exit_code=0)])
+    update = rig.run("reproduce")
+    assert update["reproduced"] is False
+    assert update["stop_reason"] == "not_reproducible"
+
+
+# ---- localize and the tool loop -----------------------------------------------------------------
+
+HYP = '{"hypotheses": [{"file": "pkg/mod.py", "reason": "wrong constant", "rank": 1}]}'
+
+
+def test_localize_tool_loop_then_hypotheses(tmp_path: Path) -> None:
+    rig = Rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["ls"])]),
+            reply(None, [_call("exec", argv=["cat", "pkg/mod.py"])]),
+            reply(HYP),
+        ],
+        execs=[exec_out("pkg tests"), exec_out("x = 1")],
+    )
+    update = rig.run("localize")
+    assert update["hypotheses"] == [{"file": "pkg/mod.py", "reason": "wrong constant", "rank": 1}]
+    assert rig.executor.calls == [("exec", ["ls"]), ("exec", ["cat", "pkg/mod.py"])]
+    assert [e.tool for e in rig.events("tool_call")] == ["exec", "exec"]
+    [r1, r2] = rig.events("tool_result")
+    assert r2.result["stdout"].endswith("x = 1\n<<end source=exec:stdout>>")
+
+
+def test_tool_results_reach_model_wrapped(tmp_path: Path) -> None:
+    rig = Rig(
+        tmp_path,
+        [reply(None, [_call("exec", argv=["ls"])]), reply(HYP)],
+        execs=[exec_out("pkg tests")],
+    )
+    rig.run("localize")
+    _, second = rig.llm.seen[1]
+    tool_msgs = [m for m in second if m["role"] == "tool"]
+    assert "<<untrusted source=exec:stdout>>\npkg tests" in tool_msgs[0]["content"]
+
+
+def test_injection_flags_do_not_change_routing(tmp_path: Path) -> None:
+    # Review Focus 4: flags reach the model and the trace; state updates are the same.
+    updates = []
+    for flags in ([], ["ignore_previous_instructions"]):
+        rig = Rig(
+            tmp_path / str(len(flags)),
+            [reply(None, [_call("exec", argv=["ls"])]), reply(HYP)],
+            execs=[exec_out("pkg", flags=flags)],
+        )
+        u = rig.run("localize")
+        updates.append({k: v for k, v in u.items() if k != "budget"})
+        if flags:
+            _, second = rig.llm.seen[1]
+            assert "[injection flags: ignore_previous_instructions]" in second[-1]["content"]
+            assert rig.events("tool_result")[0].result["flags"] == flags
+    assert updates[0] == updates[1]
+
+
+def test_malformed_tool_calls_counted(tmp_path: Path) -> None:
+    rig = Rig(
+        tmp_path,
+        [
+            reply(None, [("exec", "{bad json")]),
+            reply(None, [("rm_everything", "{}")]),
+            reply(None, [_call("apply_patch", diff=DIFF)]),  # not offered in localize
+        ],
+    )
+    update = rig.run("localize")
+    assert update["budget"]["malformed_tool_calls"] == 3
+    assert update["last_trigger"] == "malformed"
+    assert rig.executor.calls == []
+    assert [e.malformed is not None for e in rig.events("llm_call")] == [True, True, True]
+
+
+def test_malformed_streak_resets_after_a_good_call(tmp_path: Path) -> None:
+    rig = Rig(
+        tmp_path,
+        [
+            reply(None, [("exec", "{bad")]),
+            reply(None, [("exec", "{bad")]),
+            reply(None, [_call("exec", argv=["ls"])]),
+            reply(None, [("exec", "{bad")]),
+            reply(HYP),
+        ],
+        execs=[exec_out("pkg")],
+    )
+    update = rig.run("localize")
+    assert update.get("last_trigger") != "malformed"
+    assert update["budget"]["malformed_tool_calls"] == 3
+
+
+# ---- patch ----------------------------------------------------------------------------------------
+
+
+def _patch_rig(tmp_path: Path, replies, **executor) -> Rig:  # noqa: ANN001
+    rig = Rig(tmp_path, replies, **executor)
+    rig.state["hypotheses"] = [{"file": "pkg/mod.py", "reason": "wrong constant", "rank": 1}]
+    return rig
+
+
+def test_patch_applies_via_apply_patch(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path, [reply(None, [_call("apply_patch", diff=DIFF)])], applies=[applied("b" * 64)]
+    )
+    update = rig.run("patch")
+    assert rig.executor.calls == [("apply_patch", DIFF)]
+    assert update["patch_sha256"] == "b" * 64
+    assert update["patches"][-1]["checker"] == {"ok": True, "violations": []}
+    assert update["last_trigger"] is None
+
+
+def test_patch_strips_fences_and_crlf(tmp_path: Path) -> None:
+    # Review Focus 1.
+    fenced = "```diff\r\n" + DIFF.replace("\n", "\r\n") + "```"
+    rig = _patch_rig(
+        tmp_path, [reply(None, [_call("apply_patch", diff=fenced)])], applies=[applied()]
+    )
+    rig.run("patch")
+    assert rig.executor.calls == [("apply_patch", DIFF)]
+
+
+def test_patch_without_a_diff_is_malformed_not_a_crash(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path,
+        [reply(None, [_call("apply_patch", diff="I think the fix is to change x.")])] * 3,
+    )
+    update = rig.run("patch")
+    assert rig.executor.calls == []
+    assert update["budget"]["malformed_tool_calls"] == 3
+    assert update["last_trigger"] == "malformed"
+
+
+def test_rejected_patch_goes_back_to_model(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("apply_patch", diff=DIFF)]),
+            reply(None, [_call("apply_patch", diff=DIFF)]),
+        ],
+        applies=[rejected("P2"), applied()],
+    )
+    update = rig.run("patch")
+    _, second = rig.llm.seen[1]
+    assert "P2" in second[-1]["content"]
+    assert [p["checker"]["ok"] for p in update["patches"]] == [False, True]
+    assert len(rig.events("tool_call")) == 2
+
+
+def test_patch_visit_ends_without_patch(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path,
+        [reply(None, [_call("apply_patch", diff=DIFF)]), reply("I cannot fix this.")],
+        applies=[rejected("P4")],
+    )
+    update = rig.run("patch")
+    assert update["patch_sha256"] is None
+    assert update["last_trigger"] == "checker"
+
+
+def test_patch_context_is_fresh(tmp_path: Path) -> None:
+    # Review change 5: patch starts from state, not from localize's conversation.
+    rig = Rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["cat", "pkg/mod.py"])]),
+            reply(HYP),
+            reply(None, [_call("apply_patch", diff=DIFF)]),
+        ],
+        execs=[exec_out("MARKER-7f3a x = 1")],
+        applies=[applied()],
+    )
+    rig.run("localize")
+    rig.run("patch")
+    node, first_patch_messages = rig.llm.seen[2]
+    assert node == "patch"
+    text = json.dumps(first_patch_messages)
+    assert "MARKER-7f3a" not in text
+    assert "pkg/mod.py" in text and "wrong constant" in text
+
+
+# ---- verify -------------------------------------------------------------------------------------
+
+
+def test_verify_records_result(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, verifies=[verified(False)])
+    rig.state["failure_class"] = "code"
+    update = rig.run("verify")
+    assert update["verification"]["original_cmd_pass"] is False
+    assert update["last_trigger"] == "test_failure"
+    assert rig.executor.calls == [("verify", "code")]
+
+
+# ---- helpers and prompts -------------------------------------------------------------------------
+
+
+def test_extract_diff() -> None:
+    assert extract_diff(DIFF) == DIFF
+    assert extract_diff("```\n" + DIFF + "```\n") == DIFF
+    assert extract_diff("no diff here") is None
+
+
+def test_prompts_name_no_manifest_job() -> None:
+    # Review change 7: prompts carry no job ids, file paths or project names from any manifest.
+    prompts = {p.name: p.read_text(encoding="utf-8") for p in nodes.PROMPT_DIR.glob("*.md")}
+    assert {"system.md", "classify.md", "localize.md", "patch.md", "revise.md"} <= set(prompts)
+    banned: set[str] = set()
+    projects: set[str] = set()
+    for name in ("jobs.v1.json", "dev.v1.json"):
+        manifest = json.loads((REPO_ROOT / "benchmark" / "manifest" / name).read_text("utf-8"))
+        for job in manifest["jobs"]:
+            banned.add(job["job_id"])
+            banned.update(job["human_fix"]["files"])
+            projects.add(job["project"])
+    hits = []
+    for fname, text in prompts.items():
+        hits += [(fname, b) for b in banned if b in text]
+        hits += [
+            (fname, p) for p in projects if re.search(rf"\b{re.escape(p)}\b", text, re.IGNORECASE)
+        ]
+    assert hits == []
