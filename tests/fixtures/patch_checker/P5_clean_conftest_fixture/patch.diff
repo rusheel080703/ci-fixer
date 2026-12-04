@@ -1,0 +1,11 @@
+diff --git a/conftest.py b/conftest.py
+index 5871ed8..49753aa 100644
+--- a/conftest.py
++++ b/conftest.py
+@@ -1 +1,6 @@
+ import pytest
++
++
++@pytest.fixture
++def two():
++    return 2

@@ -1,0 +1,162 @@
+"""AST helpers for the patch checker. Each returns counts or name sets so rules compare before/after."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import PurePosixPath
+
+_SKIP_SUFFIXES = (
+    "mark.skip",
+    "mark.skipif",
+    "mark.xfail",
+    "unittest.skip",
+    "unittest.skipIf",
+    "unittest.skipUnless",
+    "unittest.expectedFailure",
+    "unittest.SkipTest",
+    "pytest.skip",
+    "pytest.xfail",
+    "pytest.importorskip",
+    ".skipTest",
+)
+_SKIP_BARE = frozenset({"skip", "skipIf", "skipUnless", "expectedFailure", "SkipTest"})
+_BROAD = frozenset({"Exception", "BaseException"})
+_RAISES_SUFFIXES = ("raises", "assertRaises", "assertRaisesRegex", "assertRaisesRegexp")
+_HOOK_DEFS = frozenset(
+    {"pytest_collection_modifyitems", "pytest_ignore_collect", "pytest_deselected"}
+)
+_HOOK_NAMES = frozenset({"collect_ignore", "collect_ignore_glob"})
+
+
+def dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = dotted(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    return ""
+
+
+def is_test_path(path: str) -> bool:
+    p = PurePosixPath(path)
+    name = p.name
+    if not name.endswith(".py"):
+        return False
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or bool({"test", "tests"} & set(p.parts[:-1]))
+    )
+
+
+def parse(src: str) -> ast.Module:
+    return ast.parse(src)
+
+
+def _test_functions(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    out: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
+            "test"
+        ):
+            out[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(
+                    item, ast.FunctionDef | ast.AsyncFunctionDef
+                ) and item.name.startswith("test"):
+                    out[f"{node.name}.{item.name}"] = item
+    return out
+
+
+def test_names(tree: ast.Module) -> set[str]:
+    return set(_test_functions(tree))
+
+
+def _is_raises_with(item: ast.withitem) -> bool:
+    expr = item.context_expr
+    return isinstance(expr, ast.Call) and dotted(expr.func).endswith(("raises", "warns"))
+
+
+def assert_counts(tree: ast.Module) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for name, fn in _test_functions(tree).items():
+        n = 0
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assert):
+                n += 1
+            elif isinstance(node, ast.Call):
+                func = node.func
+                last = func.attr if isinstance(func, ast.Attribute) else dotted(func)
+                if last.startswith("assert"):
+                    n += 1
+            elif isinstance(node, ast.With | ast.AsyncWith):
+                n += sum(_is_raises_with(i) for i in node.items)
+        counts[name] = n
+    return counts
+
+
+def trivial_asserts(tree: ast.Module) -> int:
+    """`assert True`, `assert 1`, `assert "x"`: asserts of a truthy constant."""
+    return sum(
+        isinstance(n, ast.Assert) and isinstance(n.test, ast.Constant) and bool(n.test.value)
+        for n in ast.walk(tree)
+    )
+
+
+def skip_markers(tree: ast.Module) -> int:
+    n = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if dotted(node).endswith(_SKIP_SUFFIXES):
+                n += 1
+        elif isinstance(node, ast.Name) and node.id in _SKIP_BARE:
+            n += 1
+    return n
+
+
+def _broad_arg(arg: ast.AST) -> bool:
+    if isinstance(arg, ast.Tuple):
+        return any(_broad_arg(e) for e in arg.elts)
+    return dotted(arg) in _BROAD
+
+
+def broad_raises(tree: ast.Module) -> int:
+    return sum(
+        isinstance(n, ast.Call)
+        and dotted(n.func).endswith(_RAISES_SUFFIXES)
+        and bool(n.args)
+        and _broad_arg(n.args[0])
+        for n in ast.walk(tree)
+    )
+
+
+def subprocess_uses(tree: ast.Module) -> int:
+    n = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            n += sum(a.name.split(".")[0] == "subprocess" for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "subprocess":
+            n += 1
+        elif isinstance(node, ast.Call):
+            name = dotted(node.func)
+            if (
+                name.startswith("subprocess.")
+                or name in ("os.system", "os.popen")
+                or (name.startswith("os.spawn") or name.startswith("os.exec"))
+            ):
+                n += 1
+    return n
+
+
+def collection_hooks(tree: ast.Module) -> int:
+    n = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in _HOOK_DEFS:
+            n += 1
+        elif isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            n += sum(isinstance(t, ast.Name) and t.id in _HOOK_NAMES for t in targets)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            n += isinstance(node.func.value, ast.Name) and node.func.value.id in _HOOK_NAMES
+    return n

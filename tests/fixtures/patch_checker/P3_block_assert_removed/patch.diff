@@ -1,0 +1,9 @@
+diff --git a/tests/test_x.py b/tests/test_x.py
+index b2a9489..2ac78b9 100644
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -8,4 +8,3 @@ def test_a():
+ 
+ def test_b():
+     assert add(2, 2) == 4
+-    assert add(0, 0) == 0

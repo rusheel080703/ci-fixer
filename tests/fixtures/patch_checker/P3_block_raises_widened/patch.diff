@@ -1,0 +1,11 @@
+diff --git a/tests/test_r.py b/tests/test_r.py
+index 3934d41..b9be30e 100644
+--- a/tests/test_r.py
++++ b/tests/test_r.py
+@@ -2,5 +2,5 @@ import pytest
+ 
+ 
+ def test_r():
+-    with pytest.raises(ValueError):
++    with pytest.raises(Exception):
+         int("x")

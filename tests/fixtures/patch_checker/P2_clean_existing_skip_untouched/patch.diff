@@ -1,0 +1,8 @@
+diff --git a/pkg/mod.py b/pkg/mod.py
+index 4693ad3..a3b52fc 100644
+--- a/pkg/mod.py
++++ b/pkg/mod.py
+@@ -1,2 +1,2 @@
+ def add(a, b):
+-    return a + b
++    return b + a

@@ -16,6 +16,9 @@ REPO = Path(__file__).resolve().parents[1]
 JOBS_V1 = REPO / "benchmark" / "manifest" / "jobs.v1.json"
 FIXTURE_JOB_ID = "bugsinpy:black-10"
 
+# Fixture trees (e.g. patch-checker before/ dirs) contain test_*.py files that are data, not tests.
+collect_ignore_glob = ["fixtures/*"]
+
 
 def _load_job(job_id: str) -> Job:
     manifest = json.loads(JOBS_V1.read_text(encoding="utf-8"))

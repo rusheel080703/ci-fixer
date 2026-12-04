@@ -1,0 +1,12 @@
+diff --git a/tests/test_x.py b/tests/test_x.py
+index b2a9489..f4c3c75 100644
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -5,7 +5,3 @@ from pkg.mod import add
+ def test_a():
+     assert add(1, 2) == 3
+ 
+-
+-def test_b():
+-    assert add(2, 2) == 4
+-    assert add(0, 0) == 0

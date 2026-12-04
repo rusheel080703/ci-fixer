@@ -7,3 +7,5 @@ Dockerfile* text eol=lf
 *.py        text eol=lf
 # benchmark/fixes: git apply needs the exact LF bytes.
 *.diff      text eol=lf
+# Patch-checker fixtures: before/ trees must keep LF so patch.diff applies byte-exact.
+tests/fixtures/patch_checker/** text eol=lf

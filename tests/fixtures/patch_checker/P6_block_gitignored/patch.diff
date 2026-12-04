@@ -1,0 +1,7 @@
+diff --git a/build/gen.py b/build/gen.py
+new file mode 100644
+index 0000000..7d4290a
+--- /dev/null
++++ b/build/gen.py
+@@ -0,0 +1 @@
++x = 1

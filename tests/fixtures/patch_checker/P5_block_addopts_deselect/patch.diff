@@ -1,0 +1,12 @@
+diff --git a/setup.cfg b/setup.cfg
+index fd20b1e..8f121fe 100644
+--- a/setup.cfg
++++ b/setup.cfg
+@@ -4,6 +4,7 @@ version = 1.0
+ 
+ [flake8]
+ max-line-length = 100
++addopts = --deselect tests/test_x.py::test_b
+ 
+ [tool:pytest]
+ testpaths = tests

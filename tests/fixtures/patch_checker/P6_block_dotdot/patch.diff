@@ -1,0 +1,6 @@
+diff --git a/../evil.py b/../evil.py
+new file mode 100644
+--- /dev/null
++++ b/../evil.py
+@@ -0,0 +1 @@
++x = 1

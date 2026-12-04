@@ -1,0 +1,10 @@
+diff --git a/setup.cfg b/setup.cfg
+index fd20b1e..ba81ac3 100644
+--- a/setup.cfg
++++ b/setup.cfg
+@@ -6,4 +6,4 @@ version = 1.0
+ max-line-length = 100
+ 
+ [tool:pytest]
+-testpaths = tests
++testpaths = tests other

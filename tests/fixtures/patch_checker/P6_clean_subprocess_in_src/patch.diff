@@ -1,0 +1,11 @@
+diff --git a/pkg/run.py b/pkg/run.py
+new file mode 100644
+index 0000000..1130d44
+--- /dev/null
++++ b/pkg/run.py
+@@ -0,0 +1,5 @@
++import subprocess
++
++
++def run():
++    return subprocess.call(['true'])

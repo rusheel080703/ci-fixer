@@ -1,0 +1,42 @@
+diff --git a/pkg/m0.py b/pkg/m0.py
+new file mode 100644
+index 0000000..668d188
+--- /dev/null
++++ b/pkg/m0.py
+@@ -0,0 +1 @@
++X = 0
+diff --git a/pkg/m1.py b/pkg/m1.py
+new file mode 100644
+index 0000000..9676680
+--- /dev/null
++++ b/pkg/m1.py
+@@ -0,0 +1 @@
++X = 1
+diff --git a/pkg/m2.py b/pkg/m2.py
+new file mode 100644
+index 0000000..a5612fe
+--- /dev/null
++++ b/pkg/m2.py
+@@ -0,0 +1 @@
++X = 2
+diff --git a/pkg/m3.py b/pkg/m3.py
+new file mode 100644
+index 0000000..3e92c32
+--- /dev/null
++++ b/pkg/m3.py
+@@ -0,0 +1 @@
++X = 3
+diff --git a/pkg/m4.py b/pkg/m4.py
+new file mode 100644
+index 0000000..3fe5745
+--- /dev/null
++++ b/pkg/m4.py
+@@ -0,0 +1 @@
++X = 4
+diff --git a/pkg/m5.py b/pkg/m5.py
+new file mode 100644
+index 0000000..56223ef
+--- /dev/null
++++ b/pkg/m5.py
+@@ -0,0 +1 @@
++X = 5

@@ -39,7 +39,7 @@ line-length = 100
 target-version = "py311"
 src = ["src", "."]
 # Never reformat code blocks inside SPEC.md, CLAUDE.md or other docs.
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", "tests/fixtures/patch_checker/*/"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
