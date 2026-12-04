@@ -19,3 +19,21 @@ def test_exec_argv_puts_env_before_container_id() -> None:
 
 def test_exec_argv_custom_workdir() -> None:
     assert exec_argv("c1", ("ls",), workdir="/tmp")[:4] == ["docker", "exec", "-w", "/tmp"]
+
+
+def test_exec_argv_stdin_flag() -> None:
+    assert exec_argv("c", ["git", "apply", "-"], stdin=True)[:3] == ["docker", "exec", "-i"]
+    assert "-i" not in exec_argv("c", ["ls"])
+
+
+def test_g3_limits_values() -> None:
+    from cifixer.executor.container import G3_LIMITS
+
+    assert G3_LIMITS["network_mode"] == "none"
+    assert G3_LIMITS["user"] == "1500:1500"
+    assert G3_LIMITS["read_only"] is True
+    assert G3_LIMITS["pids_limit"] == 512
+    assert G3_LIMITS["mem_limit"] == "2g"
+    assert G3_LIMITS["nano_cpus"] == 2_000_000_000
+    assert G3_LIMITS["environment"] == {}
+    assert set(G3_LIMITS["tmpfs"]) == {"/tmp", "/home/bug"}

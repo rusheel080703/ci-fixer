@@ -27,9 +27,9 @@ INTERNAL_ARGV_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("git", "show"),
     ("git", "reset", "--hard", "-q", "HEAD"),
     ("git", "clean", "-fdq"),
-    ("git", "add", "-N", "."),
+    ("git", "add", "-N", "--"),
     ("git", "check-ignore", "--"),
-    ("git", "status", "--porcelain", "--ignored", "--untracked-files=all"),
+    ("git", "status", "--porcelain", "-z", "--ignored", "--untracked-files=all"),
     ("rm", "-rf", "--"),
     ("cat", "--"),
 )
