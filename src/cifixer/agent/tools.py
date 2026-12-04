@@ -72,17 +72,30 @@ def _is_file_header(lines: list[str], i: int) -> bool:
 
 
 def recount_hunks(diff: str) -> str:
-    """Fix each `@@ -a,b +c,d @@` header whose counts do not match its body (a header that is
-    already right is kept byte for byte). A fully blank line inside a hunk (the model dropped the
-    leading space) is read as an empty context line; blank lines at the end of a hunk are
-    dropped. Line content is never changed."""
+    """Repair what the model gets wrong in diff syntax, never line content:
+    - a `@@ -a,b +c,d @@` header whose counts do not match its body is recounted (a header that is
+      already right is kept byte for byte);
+    - a fully blank line inside a hunk (the model dropped the leading space) is an empty context
+      line; blank lines at the end of a hunk are dropped;
+    - a hunk without any `+`/`-` line is dropped (git rejects it as "corrupt patch"), and so is a
+      file section whose hunks were all dropped. Sections that never had hunks (renames, mode
+      changes) are kept.
+    Returns "" when nothing that changes a file is left."""
     lines = diff.rstrip("\n").split("\n")
-    out: list[str] = []
+    sections: list[tuple[list[str], bool, bool]] = []  # (lines, had_hunk, kept_hunk)
+    cur: list[str] = []
+    had = kept = False
     i = 0
     while i < len(lines):
+        starts_section = lines[i].startswith("diff --git ") or (
+            _is_file_header(lines, i) and any(c.startswith("--- ") for c in cur)
+        )
+        if cur and starts_section:
+            sections.append((cur, had, kept))
+            cur, had, kept = [], False, False
         m = _HUNK.match(lines[i])
         if not m:
-            out.append(lines[i])
+            cur.append(lines[i])
             i += 1
             continue
         header = lines[i]
@@ -96,25 +109,44 @@ def recount_hunks(diff: str) -> str:
         while raw and raw[-1] == "":
             raw.pop()  # blank separator after the hunk, not context
         body = [" " if b == "" else b for b in raw]
+        had = True
+        if not any(b[:1] in ("+", "-") for b in body):
+            continue  # changes nothing
+        kept = True
         old = sum(b[:1] in (" ", "-") for b in body)
         new = sum(b[:1] in (" ", "+") for b in body)
         declared = (int(m.group(2) or 1), int(m.group(4) or 1))
         if declared != (old, new):
             header = f"@@ -{m.group(1)},{old} +{m.group(3)},{new} @@{m.group(5)}"
-        out += [header, *body]
+        cur += [header, *body]
+    sections.append((cur, had, kept))
+    out = [line for sec, had_h, kept_h in sections if kept_h or not had_h for line in sec]
+    if not any(_HUNK.match(line) for line in out) and not any(
+        line.startswith(("rename ", "old mode", "new mode", "deleted file", "new file"))
+        for line in out
+    ):
+        return ""
     return "\n".join(out) + "\n"
 
 
 def extract_diff(text: str) -> str | None:
     """The unified diff in `text`: one surrounding ``` fence removed, CRLF -> LF, hunk headers
-    recounted, ending with a newline. None when the text holds no diff header."""
+    recounted, no-op hunks dropped, ending with a newline. None when the text holds no diff header
+    or the diff changes nothing (`diff_problem` says which)."""
     text = text.replace("\r\n", "\n")
     m = _FENCE.match(text)
     if m:
         text = m.group(1)
     if not _DIFF_START.search(text) or "+++ " not in text:
         return None
-    return recount_hunks(text)
+    return recount_hunks(text) or None
+
+
+def diff_problem(text: str) -> str:
+    """Why `extract_diff(text)` returned None, worded for the model."""
+    if _DIFF_START.search(text.replace("\r\n", "\n")) and "+++ " in text:
+        return "apply_patch diff changes nothing (no + or - lines in any hunk)"
+    return "apply_patch argument is not a unified diff"
 
 
 def diff_files(diffs: list[str]) -> list[str]:
@@ -192,7 +224,7 @@ def run_tool_loop(
                 if tc.name == "apply_patch":
                     diffs.append(extract_diff(args["diff"]))
                     if diffs[-1] is None:
-                        problem = "apply_patch argument is not a unified diff"
+                        problem = diff_problem(args["diff"])
                         budget.malformed_tool_calls += 1
                         break
         if problem:

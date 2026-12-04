@@ -343,3 +343,22 @@ def test_extract_diff_recounts_hunk_headers() -> None:
 def test_extract_diff_recount_keeps_valid_diff() -> None:
     good = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n"
     assert extract_diff(good) == good.replace("@@ -1,2 +1,2 @@", "@@ -1,2 +1,2 @@")
+
+
+def test_extract_diff_drops_hunks_that_change_nothing() -> None:
+    # Dev runs: the model sends a context-only copy of the hunk before the real one; git calls a
+    # hunk without +/- lines "corrupt patch".
+    noop = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a\n b\n"
+    real = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,3 @@\n a\n+c\n b\n"
+    assert extract_diff(noop + real) == real
+    assert extract_diff(noop) is None
+
+
+def test_patch_with_only_context_is_malformed(tmp_path: Path) -> None:
+    noop = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1,1 +1,1 @@\n x = 1\n"
+    rig = _patch_rig(tmp_path, [reply(None, [_call("apply_patch", diff=noop)])] * 3)
+    update = rig.run("patch")
+    assert rig.executor.calls == []
+    assert update["last_trigger"] == "malformed"
+    _, last = rig.llm.seen[-1]
+    assert "changes nothing" in last[-1]["content"]
