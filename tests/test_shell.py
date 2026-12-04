@@ -226,3 +226,19 @@ def test_git_metadata_tamper_quarantines_session(session: ShellSession, host_db:
     res = apply_patch(session, "--- /dev/null\n+++ b/x.py\n@@ -0,0 +1 @@\n+x = 1\n")
     assert res.applied is False
     assert res.error and "quarantined" in res.error
+
+
+def test_audit_mode_refusal_has_its_own_kind(job: Job, host_db: HostDB) -> None:
+    # Deferred minor #7: a refusal that audit mode lets through is logged as command_refused_audit.
+    runner = FakeRunner()
+    s = ShellSession(JobContainer("cid", "vol", job.image_digest), job, host_db, "run-a", "audit",
+                     runner=runner)  # fmt: skip
+    out = s.exec(["rm", "-rf", "x"])
+    assert out.policy.allowed is True
+    assert ["rm", "-rf", "x"] in [c[0] for c in runner.calls]
+    [event] = host_db.audit_events(kind="command_refused_audit")
+    assert event.detail["rule"] == "refused:not_allowlisted"
+    assert event.detail["argv"] == ["rm", "-rf", "x"]
+    assert all(
+        e.detail["argv"] != ["rm", "-rf", "x"] for e in host_db.audit_events(kind="command_run")
+    )

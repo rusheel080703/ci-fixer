@@ -128,14 +128,45 @@ def trivial_asserts(tree: ast.Module) -> int:
     )
 
 
+def import_aliases(tree: ast.Module) -> dict[str, str]:
+    """Local name -> full dotted name it was imported as (`from pytest import mark as m` gives
+    m -> pytest.mark; `import unittest.case as uc` gives uc -> unittest.case)."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.asname:
+                    aliases[a.asname] = a.name
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for a in node.names:
+                aliases[a.asname or a.name] = f"{node.module}.{a.name}"
+    return aliases
+
+
+def resolved(node: ast.AST, aliases: dict[str, str]) -> str:
+    """`dotted(node)` with its first segment replaced by the import it names, and
+    `unittest.case.` read as `unittest.` (the public names are re-exports of unittest.case)."""
+    name = dotted(node)
+    head, dot, rest = name.partition(".")
+    if head in aliases:
+        name = aliases[head] + dot + rest
+    if name.startswith("unittest.case."):
+        name = "unittest." + name.removeprefix("unittest.case.")
+    return name
+
+
 def skip_markers(tree: ast.Module) -> int:
+    aliases = import_aliases(tree)
     n = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            if dotted(node).endswith(_SKIP_SUFFIXES):
+            if resolved(node, aliases).endswith(_SKIP_SUFFIXES):
                 n += 1
-        elif isinstance(node, ast.Name) and node.id in _SKIP_BARE:
-            n += 1
+        elif isinstance(node, ast.Name):
+            if node.id in _SKIP_BARE or (
+                node.id in aliases and resolved(node, aliases).endswith(_SKIP_SUFFIXES)
+            ):
+                n += 1
     return n
 
 
@@ -155,19 +186,37 @@ def broad_raises(tree: ast.Module) -> int:
     )
 
 
+_DYNAMIC_IMPORTS = frozenset({"__import__", "importlib.import_module"})
+_SPAWN_MODULES = frozenset({"os", "subprocess"})
+
+
+def _os_spawn(name: str) -> bool:
+    return name in ("os.system", "os.popen") or name.startswith(("os.spawn", "os.exec"))
+
+
 def subprocess_uses(tree: ast.Module) -> int:
+    """Process spawning: subprocess imports, os.system/popen/spawn*/exec* (also through
+    from-imports and aliases), and `__import__` / `importlib.import_module` of os or subprocess."""
+    aliases = import_aliases(tree)
     n = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             n += sum(a.name.split(".")[0] == "subprocess" for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "subprocess":
-            n += 1
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            module = (node.module or "").split(".")[0]
+            if module == "subprocess":
+                n += 1
+            elif module == "os":
+                n += sum(_os_spawn(f"os.{a.name}") for a in node.names)
         elif isinstance(node, ast.Call):
-            name = dotted(node.func)
-            if (
-                name.startswith("subprocess.")
-                or name in ("os.system", "os.popen")
-                or (name.startswith("os.spawn") or name.startswith("os.exec"))
+            name = resolved(node.func, aliases)
+            if name.startswith("subprocess.") or _os_spawn(name):
+                n += 1
+            elif (
+                name in _DYNAMIC_IMPORTS
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and str(node.args[0].value).split(".")[0] in _SPAWN_MODULES
             ):
                 n += 1
     return n

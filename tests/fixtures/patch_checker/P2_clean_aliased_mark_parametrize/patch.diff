@@ -1,0 +1,19 @@
+diff --git a/tests/test_x.py b/tests/test_x.py
+index b2a9489..91fd73d 100644
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -1,4 +1,5 @@
+ import pytest
++from pytest import mark as m
+ from pkg.mod import add
+ 
+ 
+@@ -9,3 +10,8 @@ def test_a():
+ def test_b():
+     assert add(2, 2) == 4
+     assert add(0, 0) == 0
++
++
++@m.parametrize("n", [1, 2])
++def test_c(n):
++    assert add(n, 0) == n

@@ -44,6 +44,9 @@ def verify_token(
 ) -> None:
     if not token:
         raise TokenError("missing")
+    # hmac.compare_digest and .encode("ascii") raise TypeError/UnicodeError on non-ASCII text.
+    if not (token.isascii() and run_id.isascii() and patch_sha256.isascii()):
+        raise TokenError("malformed")
     payload, dot, sig = token.partition(".")
     if not dot or not payload or len(sig) != 64:
         raise TokenError("malformed")
@@ -54,6 +57,8 @@ def verify_token(
     except (binascii.Error, ValueError) as exc:
         raise TokenError("malformed") from exc
     if not isinstance(claims, dict) or not {"run_id", "patch_sha256", "exp"} <= claims.keys():
+        raise TokenError("malformed")
+    if not (str(claims["run_id"]).isascii() and str(claims["patch_sha256"]).isascii()):
         raise TokenError("malformed")
     if (time.time() if now is None else now) > claims["exp"]:
         raise TokenError("expired")

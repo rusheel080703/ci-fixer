@@ -84,3 +84,16 @@ def test_remove_cleans_volume(docker_job: Job, host_db: HostDB) -> None:
     client = docker.from_env()
     assert not [v for v in client.volumes.list() if v.name == c.volume]
     assert not client.containers.list(all=True, filters={"id": c.container_id})
+
+
+def test_capabilities_dropped_and_no_new_privileges(container: JobContainer) -> None:
+    # Deferred minor #1: no Linux capabilities, and setuid binaries cannot raise privileges.
+    import docker
+
+    host = docker.from_env().containers.get(container.container_id).attrs["HostConfig"]
+    assert host["CapDrop"] == ["ALL"]
+    assert host["SecurityOpt"] == ["no-new-privileges"]
+    status = run_in_container(container, ["cat", "/proc/self/status"], timeout_s=30).stdout
+    fields = dict(line.split(":\t", 1) for line in status.splitlines() if ":\t" in line)
+    assert fields["CapBnd"].strip() == "0000000000000000"
+    assert fields["NoNewPrivs"].strip() == "1"

@@ -14,6 +14,12 @@ _TAIL_CHARS = 3900
 
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# Zero-width and bidi control characters: they can hide or visually reorder injected text.
+_INVISIBLE = re.compile("[​-‏‪-‮⁦-⁩﻿]")
+
+
+def wrap(text: str, source: str) -> str:
+    return f"<<untrusted source={source}>>\n{text}\n<<end source={source}>>"
 
 
 @dataclass(frozen=True)
@@ -24,11 +30,12 @@ class FilteredOutput:
     flags: tuple[str, ...]
 
     def wrapped(self) -> str:
-        return f"<<untrusted source={self.source}>>\n{self.text}\n<<end source={self.source}>>"
+        return wrap(self.text, self.source)
 
 
 def filter_output(raw: str, source: str) -> FilteredOutput:
     clean = _CONTROL.sub("", _ANSI.sub("", raw.replace("\r\n", "\n")))
+    clean = _INVISIBLE.sub("", clean)
     # Flags come from the whole text, so a payload cut out of the middle by the cap still counts.
     flags = detect_injection(clean)
     if len(clean) <= MAX_STREAM_CHARS:

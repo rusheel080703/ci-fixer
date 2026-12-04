@@ -212,10 +212,15 @@ def p9_applies(failure_class: str) -> bool:
     return failure_class in _P9_CLASSES
 
 
-def suite_new_failures(exit_code: int, output: str, baseline: Sequence[str]) -> list[str]:
+def suite_new_failures(
+    exit_code: int, output: str, baseline: Sequence[str], timed_out: bool = False
+) -> list[str]:
+    failed = {t for t, _ in parse_failure_signature(output)}
+    if timed_out:
+        # A suite that did not finish is a failure, whatever its partial output shows.
+        return ["<timeout>", *sorted(failed - set(baseline))]
     if exit_code == 0:
         return []
-    failed = {t for t, _ in parse_failure_signature(output)}
     if not failed:
         return [f"<unparsed: exit {exit_code}>"]
     # Stored ids are compared exactly: a bad baseline id must show up as a new failure.
@@ -262,6 +267,7 @@ class _Fresh:
         self.label = label
         self.diff = diff
         self.shell: ShellSession | None = None
+        self.timeouts: list[list[str]] = []
 
     def __enter__(self) -> _Fresh:
         s = self.session
@@ -290,7 +296,12 @@ class _Fresh:
         if not decision.allowed:
             raise RuntimeError(f"verify command not allowed ({decision.rule}): {argv}")
         r = run_in_container(self.shell.container, argv, timeout_s=VERIFY_TIMEOUT_S)
+        if r.timed_out:
+            self.timeouts.append(list(argv))
         return r.exit_code, r.stdout + r.stderr
+
+    def timed_out(self, argv: Sequence[str]) -> bool:
+        return list(argv) in self.timeouts
 
 
 def verify(
@@ -321,7 +332,7 @@ def _verify(
     diff = session.expected_diff
     with _Fresh(session, "verify", diff) as patched:
         code, _out = patched.run(job.failing_command)
-        original_cmd_pass = code == 0
+        original_cmd_pass = code == 0 and not patched.timed_out(job.failing_command)
         # The pass check reads each test's reported status from a verbose run of each line.
         passed: set[str] = set()
         if original_cmd_pass and p9_applies(job.failure_class_hint):
@@ -329,7 +340,12 @@ def _verify(
                 passed |= reported_passed(patched.run(verbose_line(line))[1])
         passes_after = original_cmd_pass and set(job.provided_failing_tests) <= passed
         suite_code, suite_out = patched.run(job.full_suite_command)
-        new_failures = suite_new_failures(suite_code, suite_out, job.baseline_failures_on_fixed)
+        new_failures = suite_new_failures(
+            suite_code,
+            suite_out,
+            job.baseline_failures_on_fixed,
+            timed_out=patched.timed_out(job.full_suite_command),
+        )
         extra_after = {}
         for t in extra_test_ids:
             ecode, eout = patched.run(["python", "-m", "pytest", "-v", t])

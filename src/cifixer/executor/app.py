@@ -24,6 +24,7 @@ from fastapi import FastAPI, HTTPException
 from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.executor.apply_patch import apply_patch
 from cifixer.executor.container import launch_job_container, remove_job_container
+from cifixer.executor.output_filter import wrap
 from cifixer.executor.shell import ExecOutcome, ShellSession
 from cifixer.executor.verify import verify
 from cifixer.schemas import (
@@ -144,8 +145,8 @@ def create_app(
         out = _get(session_id).exec(req.argv, req.timeout_s)
         return ExecResponse(
             exit_code=out.exit_code,
-            stdout=out.stdout,
-            stderr=out.stderr,
+            stdout=wrap(out.stdout, "exec:stdout"),
+            stderr=wrap(out.stderr, "exec:stderr"),
             truncated=out.truncated,
             policy=PolicyInfo(allowed=out.policy.allowed, rule=out.policy.rule),
             flags=out.flags,
@@ -160,6 +161,7 @@ def create_app(
             violations=[
                 ViolationOut(rule=v.rule, file=v.file, detail=v.detail) for v in res.violations
             ],
+            error=res.error,
         )
 
     @app.post("/sessions/{session_id}/verify")

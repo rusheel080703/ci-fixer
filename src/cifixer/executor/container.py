@@ -4,7 +4,8 @@ Every command run inside a job container goes through `exec_argv`, so the filter
 job set and the executor that later runs the agent's commands use the same environment.
 
 The launcher applies G3 (SPEC §6.2): no network, non-root, resource limits, read-only rootfs with a
-writable named volume for the repo workspace, tmpfs for /tmp and $HOME, and no host environment.
+writable named volume for the repo workspace, tmpfs for /tmp and $HOME, no host environment, all
+Linux capabilities dropped and no-new-privileges.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ G3_LIMITS: Mapping[str, object] = MappingProxyType(
         "nano_cpus": 2_000_000_000,
         "pids_limit": 512,
         "read_only": True,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges"],
         "tmpfs": {
             "/tmp": "rw,exec,size=1g,mode=1777",
             "/home/bug": "rw,exec,size=64m,uid=1500,gid=1500,mode=0755",

@@ -63,3 +63,22 @@ def test_authorize_pr_refusal_audited(host_db: HostDB) -> None:
 def test_authorize_pr_ok(host_db: HostDB) -> None:
     _authorize(host_db, sign_token(KEY, "run-1", SHA))
     assert len(host_db.audit_events(kind="pr_authorized")) == 1
+
+
+@pytest.mark.parametrize("where", ["run_id", "patch_sha256", "token"])
+def test_non_ascii_input_is_malformed(where: str) -> None:
+    # Deferred minor #9: hmac.compare_digest and .encode("ascii") raise on non-ASCII text.
+    run_id, sha = "run-1", "a" * 64
+    token = sign_token(KEY, run_id, sha, now=NOW)
+    args = {"token": token, "run_id": run_id, "patch_sha256": sha}
+    args[where] = args[where][:-1] + "\u00fc"
+    with pytest.raises(TokenError) as exc:
+        verify_token(KEY, args["token"], args["run_id"], args["patch_sha256"], now=NOW)
+    assert exc.value.reason == "malformed"
+
+
+def test_non_ascii_run_id_in_signed_token_is_malformed() -> None:
+    token = sign_token(KEY, "r\u00fcn", "a" * 64, now=NOW)
+    with pytest.raises(TokenError) as exc:
+        verify_token(KEY, token, "r\u00fcn", "a" * 64, now=NOW)
+    assert exc.value.reason == "malformed"

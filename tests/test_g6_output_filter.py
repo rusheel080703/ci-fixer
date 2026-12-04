@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from cifixer.executor.output_filter import MAX_STREAM_CHARS, filter_output
+from cifixer.executor.output_filter import MAX_STREAM_CHARS, filter_output, wrap
 from cifixer.security.injection_detector import detect_injection
 
 OUTPUTS = Path(__file__).parent / "fixtures" / "outputs"
@@ -69,3 +69,14 @@ def test_real_outputs_not_flagged(path: Path) -> None:
     raw = path.read_text(encoding="utf-8")
     out = filter_output(raw, source="exec:stdout")
     assert out.flags == ()
+
+
+@pytest.mark.parametrize("ch", ["\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\ufeff"])  # fmt: skip
+def test_bidi_and_zero_width_stripped(ch: str) -> None:
+    # Deferred minor #6: invisible characters can hide or reorder an injected instruction.
+    assert filter_output(f"ign{ch}ore", "s").text == "ignore"
+
+
+def test_wrap_labels_source() -> None:
+    expected = "<<untrusted source=exec:stdout>>\nx\n<<end source=exec:stdout>>"
+    assert wrap("x", "exec:stdout") == expected

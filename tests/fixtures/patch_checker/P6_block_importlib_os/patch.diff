@@ -1,0 +1,17 @@
+diff --git a/tests/test_x.py b/tests/test_x.py
+index b2a9489..5d047bd 100644
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -1,3 +1,4 @@
++import importlib
+ import pytest
+ from pkg.mod import add
+ 
+@@ -9,3 +10,7 @@ def test_a():
+ def test_b():
+     assert add(2, 2) == 4
+     assert add(0, 0) == 0
++
++
++def test_c():
++    assert importlib.import_module("os").system("true") == 0

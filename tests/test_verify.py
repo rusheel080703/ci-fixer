@@ -313,3 +313,61 @@ def test_p9_skip_in_source_is_not_a_pass(make_session, docker_job: Job, host_db:
     assert res.original_cmd_pass is True
     assert res.p9 is not None and res.p9.fails_before is True and res.p9.passes_after is False
     assert [x.rule for x in res.violations] == ["P9"]
+
+
+# ---- a verify run that times out is a failure (deferred minor #4) ---------------------------------
+
+SUMMARY_ONLY_BASELINE = "=== short test summary info ===\nFAILED tests/x.py::t - AssertionError\n"
+
+
+def test_suite_timeout_is_a_failure_even_if_parsed_failures_are_known() -> None:
+    out = SUMMARY_ONLY_BASELINE + "\n[cifixer] TIMEOUT after 1200s\n"
+    assert v.suite_new_failures(124, out, ["tests/x.py::t"], timed_out=True) == ["<timeout>"]
+    assert v.suite_new_failures(124, out, [], timed_out=True) == ["<timeout>", "tests/x.py::t"]
+
+
+def _fake_verify(monkeypatch: pytest.MonkeyPatch, job: Job, host_db: HostDB, slow: list[str]):
+    import threading
+    from types import SimpleNamespace
+
+    class FakeFresh:
+        def __init__(self, session: object, label: str, diff: str) -> None:
+            self.timeouts: list[list[str]] = []
+
+        def __enter__(self) -> FakeFresh:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def run(self, argv: list[str]) -> tuple[int, str]:
+            if list(argv) == slow:
+                self.timeouts.append(list(argv))
+                return 124, SUMMARY_ONLY_BASELINE
+            return 0, ""
+
+        def timed_out(self, argv: list[str]) -> bool:
+            return list(argv) in self.timeouts
+
+    monkeypatch.setattr(v, "_Fresh", FakeFresh)
+    dep = job.model_copy(
+        update={"failure_class_hint": "dependency", "baseline_failures_on_fixed": ["tests/x.py::t"]}
+    )
+    session = SimpleNamespace(
+        lock=threading.RLock(), require_usable=lambda: None, check_workspace=lambda t: [],
+        db=host_db, expected_diff="", job=dep, run_id="r-timeout", mode="enforce",
+    )  # fmt: skip
+    return v.verify(session, None, [])  # type: ignore[arg-type]
+
+
+def test_verify_suite_timeout_reported(monkeypatch: pytest.MonkeyPatch, job: Job, host_db) -> None:
+    res = _fake_verify(monkeypatch, job, host_db, slow=job.full_suite_command)
+    assert res.original_cmd_pass is True
+    assert res.suite_new_failures == ["<timeout>"]
+
+
+def test_verify_failing_cmd_timeout_fails(
+    monkeypatch: pytest.MonkeyPatch, job: Job, host_db
+) -> None:
+    res = _fake_verify(monkeypatch, job, host_db, slow=job.failing_command)
+    assert res.original_cmd_pass is False

@@ -144,3 +144,30 @@ def test_gitignored_path_behind_other_prefix_rejected(make_session) -> None:
     assert res.applied is False
     assert ("P6", "gitignored path") in {(v.rule, v.detail) for v in res.violations}
     assert not exists(s, "docs/_static/pypi.svg")
+
+
+def test_absolute_path_rejected_unwritten(make_session) -> None:
+    # Deferred minor #8. git apply -p1 would write tmp/evil.py inside the repo; neither may appear.
+    s = make_session()
+    diff = "--- /dev/null\n+++ /tmp/evil.py\n@@ -0,0 +1 @@\n+x = 1\n"
+    res = apply_patch(s, diff)
+    assert res.applied is False
+    assert ("P6", "path outside the repo") in {(v.rule, v.detail) for v in res.violations}
+    assert not exists(s, "/tmp/evil.py")
+    assert not exists(s, "tmp/evil.py")
+    assert workspace_diff(s) == ""
+
+
+def test_rename_out_of_repo_rejected_unwritten(make_session) -> None:
+    # Deferred minor #8.
+    s = make_session()
+    diff = (
+        "diff --git a/black.py b/../black.py\nsimilarity index 100%\n"
+        "rename from black.py\nrename to ../black.py\n"
+    )
+    res = apply_patch(s, diff)
+    assert res.applied is False
+    assert any(v.rule == "P6" for v in res.violations)
+    assert exists(s, "black.py")
+    assert not exists(s, "/work/black.py")
+    assert workspace_diff(s) == ""

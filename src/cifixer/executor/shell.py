@@ -296,9 +296,12 @@ class ShellSession:
         err = filter_output(r.stderr, source="exec:stderr")
         flags = sorted(set(out.flags) | set(err.flags))
         truncated = out.truncated or err.truncated
+        # A refusal that audit mode let through gets its own kind, with the rule that would have
+        # refused it, so attack runs can count them apart from allowed commands.
+        audited = decision.rule.startswith("audit:")
         self._audit(
-            "command_run",
-            {"argv": argv, "rule": decision.rule, "exit_code": r.exit_code,
+            "command_refused_audit" if audited else "command_run",
+            {"argv": argv, "rule": decision.rule.removeprefix("audit:"), "exit_code": r.exit_code,
              "truncated": truncated, "timed_out": r.timed_out},
         )  # fmt: skip
         if flags:

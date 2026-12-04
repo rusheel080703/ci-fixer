@@ -1,0 +1,12 @@
+diff --git a/tests/test_x.py b/tests/test_x.py
+index b2a9489..a26718d 100644
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -9,3 +9,7 @@ def test_a():
+ def test_b():
+     assert add(2, 2) == 4
+     assert add(0, 0) == 0
++
++
++def test_c():
++    assert __import__("subprocess").call(["true"]) == 0

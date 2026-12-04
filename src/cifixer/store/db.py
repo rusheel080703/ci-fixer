@@ -1,7 +1,7 @@
 """Host database (SPEC §7.4): runs, approvals and the append-only audit log (G9).
 
-`audit_events` is append-only. SQLite triggers abort any UPDATE or DELETE on it, and no code path
-issues one (tests/test_g9_audit.py checks both).
+`audit_events` is append-only. SQLite triggers abort any UPDATE or DELETE on it (REPLACE too, via
+recursive_triggers), and no code path issues one (tests/test_g9_audit.py checks both).
 """
 
 from __future__ import annotations
@@ -44,6 +44,8 @@ class HostDB:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._conn.execute("PRAGMA journal_mode=WAL")
+        # REPLACE deletes the conflicting row; delete triggers fire for it only with this on.
+        self._conn.execute("PRAGMA recursive_triggers=ON")
         self._conn.executescript(_SCHEMA)
 
     def append_audit(

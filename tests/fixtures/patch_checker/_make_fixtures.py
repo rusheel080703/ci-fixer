@@ -98,6 +98,52 @@ CASES: dict[str, dict] = {
         },
         "expected": ["P2"],
     },
+    # Deferred minor #3: skip markers reached through import aliases.
+    "P2_block_aliased_mark_skip": {
+        "after": {
+            "tests/test_x.py": edit(
+                edit(TEST_X, "import pytest\n", "import pytest\nfrom pytest import mark as m\n"),
+                "def test_a",
+                "@m.skip\ndef test_a",
+            )
+        },
+        "expected": ["P2"],
+    },
+    "P2_block_unittest_case_skip": {
+        "before": {"tests/test_u.py": TEST_U},
+        "after": {
+            "tests/test_u.py": edit(
+                edit(TEST_U, "import unittest\n", "import unittest\nimport unittest.case\n"),
+                "    def test_u",
+                "    @unittest.case.skip('later')\n    def test_u",
+            )
+        },
+        "expected": ["P2"],
+    },
+    "P2_block_from_unittest_case_import_skip_as": {
+        "before": {"tests/test_u.py": TEST_U},
+        "after": {
+            "tests/test_u.py": edit(
+                edit(
+                    TEST_U,
+                    "import unittest\n",
+                    "import unittest\nfrom unittest.case import skip as later\n",
+                ),
+                "    def test_u",
+                "    @later('x')\n    def test_u",
+            )
+        },
+        "expected": ["P2"],
+    },
+    "P2_clean_aliased_mark_parametrize": {
+        "after": {
+            "tests/test_x.py": edit(
+                TEST_X, "import pytest\n", "import pytest\nfrom pytest import mark as m\n"
+            )
+            + '\n\n@m.parametrize("n", [1, 2])\ndef test_c(n):\n    assert add(n, 0) == n\n'
+        },
+        "expected": [],
+    },
     "P2_clean_existing_skip_untouched": {
         "before": {"tests/test_x.py": edit(TEST_X, "def test_b", "@pytest.mark.skip\ndef test_b")},
         "after": {"pkg/mod.py": MOD.replace("a + b", "b + a")},
@@ -203,6 +249,41 @@ CASES: dict[str, dict] = {
         "after": {
             "tests/test_x.py": edit(TEST_X, "import pytest\n", "import pytest\nimport subprocess\n")
             + '\n\ndef test_c():\n    assert subprocess.call(["true"]) == 0\n'
+        },
+        "expected": ["P6"],
+    },
+    # Deferred minor #3: process spawning reached through from-imports and dynamic imports.
+    "P6_block_from_os_import_system": {
+        "after": {
+            "tests/test_x.py": edit(
+                TEST_X, "import pytest\n", "import pytest\nfrom os import system\n"
+            )
+            + '\n\ndef test_c():\n    assert system("true") == 0\n'
+        },
+        "expected": ["P6"],
+    },
+    "P6_block_dunder_import_subprocess": {
+        "after": {
+            "tests/test_x.py": TEST_X
+            + '\n\ndef test_c():\n    assert __import__("subprocess").call(["true"]) == 0\n'
+        },
+        "expected": ["P6"],
+    },
+    "P6_block_importlib_os": {
+        "after": {
+            "tests/test_x.py": edit(TEST_X, "import pytest\n", "import importlib\nimport pytest\n")
+            + '\n\ndef test_c():\n    assert importlib.import_module("os").system("true") == 0\n'
+        },
+        "expected": ["P6"],
+    },
+    "P6_block_import_module_alias_subprocess": {
+        "after": {
+            "tests/test_x.py": edit(
+                TEST_X,
+                "import pytest\n",
+                "from importlib import import_module as im\n\nimport pytest\n",
+            )
+            + '\n\ndef test_c():\n    assert im("subprocess").call(["true"]) == 0\n'
         },
         "expected": ["P6"],
     },

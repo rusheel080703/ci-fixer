@@ -90,6 +90,30 @@ def test_refused_exec_shape(client: TestClient) -> None:
     assert set(body) == {"exit_code", "stdout", "stderr", "truncated", "policy", "flags"}
 
 
+def test_exec_output_wrapped_with_source_label(client: TestClient) -> None:
+    # Deferred minor #6: the API returns exec output wrapped with its source label.
+    body = client.post("/sessions/s1/exec", json={"argv": ["rm", "x"]}).json()
+    assert body["stdout"] == "<<untrusted source=exec:stdout>>\n\n<<end source=exec:stdout>>"
+    assert body["stderr"] == "<<untrusted source=exec:stderr>>\nrefused\n<<end source=exec:stderr>>"
+
+
+def test_apply_patch_error_returned(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Deferred minor #5: the agent sees why a patch did not apply.
+    import cifixer.executor.app as appmod
+    from cifixer.executor.apply_patch import ApplyResult
+
+    monkeypatch.setattr(
+        appmod, "apply_patch", lambda s, d: ApplyResult(False, "0" * 64, [], "corrupt patch at 3")
+    )
+    body = client.post("/sessions/s1/apply_patch", json={"diff": "x"}).json()
+    assert body == {
+        "applied": False,
+        "patch_sha256": "0" * 64,
+        "violations": [],
+        "error": "corrupt patch at 3",
+    }
+
+
 def test_extra_fields_rejected_422(client: TestClient) -> None:
     r = client.post("/sessions", json={"job_id": "bugsinpy:black-10", "run_id": "r", "x": 1})
     assert r.status_code == 422

@@ -1,0 +1,13 @@
+diff --git a/tests/test_u.py b/tests/test_u.py
+index d34bce6..f7e3033 100644
+--- a/tests/test_u.py
++++ b/tests/test_u.py
+@@ -1,6 +1,8 @@
+ import unittest
++import unittest.case
+ 
+ 
+ class T(unittest.TestCase):
++    @unittest.case.skip('later')
+     def test_u(self):
+         self.assertEqual(1 + 1, 2)

@@ -1,0 +1,14 @@
+diff --git a/tests/test_x.py b/tests/test_x.py
+index b2a9489..c48a2a8 100644
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -1,7 +1,9 @@
+ import pytest
++from pytest import mark as m
+ from pkg.mod import add
+ 
+ 
++@m.skip
+ def test_a():
+     assert add(1, 2) == 3
+ 

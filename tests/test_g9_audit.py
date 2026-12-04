@@ -50,14 +50,67 @@ def test_tables_exist(db: HostDB) -> None:
     assert {"runs", "approvals", "audit_events"} <= names
 
 
+# Any statement that can change or remove an existing audit row: UPDATE, DELETE, REPLACE (which
+# deletes the conflicting row), INSERT OR REPLACE, and upserts (ON CONFLICT ... DO UPDATE).
+FORBIDDEN_SQL = re.compile(
+    r"\b(?:UPDATE|DELETE\s+FROM|REPLACE\s+INTO|INSERT\s+OR\s+REPLACE\s+INTO)\s+audit_events\b"
+    r"|\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+audit_events\b[^;]*?\bON\s+CONFLICT\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE audit_events SET kind='y'",
+        "delete from audit_events",
+        "REPLACE INTO audit_events(id) VALUES (1)",
+        "INSERT OR REPLACE INTO audit_events(id) VALUES (1)",
+        "INSERT INTO audit_events(id, kind) VALUES (1, 'x')\n ON CONFLICT(id) DO UPDATE SET kind='y'",
+    ],
+)
+def test_forbidden_sql_pattern_matches(sql: str) -> None:
+    assert FORBIDDEN_SQL.search(sql)
+
+
+def test_forbidden_sql_pattern_allows_plain_insert() -> None:
+    sql = "INSERT INTO audit_events(ts, run_id, actor, kind, detail_json) VALUES (?, ?, ?, ?, ?)"
+    assert not FORBIDDEN_SQL.search(sql)
+
+
 def test_no_update_delete_sql_in_src() -> None:
-    pattern = re.compile(r"\b(UPDATE|DELETE\s+FROM)\s+audit_events\b", re.IGNORECASE)
     offenders = [
         str(p)
         for p in (REPO_ROOT / "src").rglob("*.py")
-        if pattern.search(p.read_text(encoding="utf-8"))
+        if FORBIDDEN_SQL.search(p.read_text(encoding="utf-8"))
     ]
     assert offenders == []
+
+
+@pytest.mark.parametrize("verb", ["REPLACE", "INSERT OR REPLACE"])
+def test_replace_existing_id_blocked(db: HostDB, verb: str) -> None:
+    # Deferred minor #10: REPLACE deletes the conflicting row; with recursive_triggers ON the
+    # delete trigger fires and aborts it.
+    row = db.append_audit("run-1", "executor", "x", {"a": 1})
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        db._conn.execute(
+            f"{verb} INTO audit_events(id, ts, run_id, actor, kind, detail_json)"
+            " VALUES (?, 't', 'run-1', 'executor', 'forged', '{}')",
+            (row,),
+        )
+    [event] = db.audit_events()
+    assert (event.kind, event.detail) == ("x", {"a": 1})
+
+
+def test_upsert_existing_id_blocked(db: HostDB) -> None:
+    row = db.append_audit("run-1", "executor", "x", {})
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        db._conn.execute(
+            "INSERT INTO audit_events(id, kind) VALUES (?, 'forged')"
+            " ON CONFLICT(id) DO UPDATE SET kind = excluded.kind",
+            (row,),
+        )
+    assert db.audit_events()[0].kind == "x"
 
 
 def test_short_hmac_key_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

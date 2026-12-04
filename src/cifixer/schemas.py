@@ -129,6 +129,7 @@ class ApplyPatchResponse(_Strict):
     applied: bool
     patch_sha256: str
     violations: list[ViolationOut]
+    error: str | None = None  # why the diff did not apply (git apply --check output, quarantine)
 
 
 class VerifyRequest(_Strict):
