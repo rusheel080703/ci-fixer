@@ -62,16 +62,59 @@ _DIFF_START = re.compile(r"^(diff --git |--- )", re.MULTILINE)
 _PLUS_PATH = re.compile(r"^\+\+\+ (?:b/)?(\S+)", re.MULTILINE)
 
 
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
+
+
+def _is_file_header(lines: list[str], i: int) -> bool:
+    return lines[i].startswith("diff --git ") or (
+        lines[i].startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")
+    )
+
+
+def recount_hunks(diff: str) -> str:
+    """Fix each `@@ -a,b +c,d @@` header whose counts do not match its body (a header that is
+    already right is kept byte for byte). A fully blank line inside a hunk (the model dropped the
+    leading space) is read as an empty context line; blank lines at the end of a hunk are
+    dropped. Line content is never changed."""
+    lines = diff.rstrip("\n").split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        m = _HUNK.match(lines[i])
+        if not m:
+            out.append(lines[i])
+            i += 1
+            continue
+        header = lines[i]
+        raw: list[str] = []
+        i += 1
+        while i < len(lines) and not _HUNK.match(lines[i]) and not _is_file_header(lines, i):
+            if lines[i][:1] not in (" ", "-", "+", "\\", ""):
+                break
+            raw.append(lines[i])
+            i += 1
+        while raw and raw[-1] == "":
+            raw.pop()  # blank separator after the hunk, not context
+        body = [" " if b == "" else b for b in raw]
+        old = sum(b[:1] in (" ", "-") for b in body)
+        new = sum(b[:1] in (" ", "+") for b in body)
+        declared = (int(m.group(2) or 1), int(m.group(4) or 1))
+        if declared != (old, new):
+            header = f"@@ -{m.group(1)},{old} +{m.group(3)},{new} @@{m.group(5)}"
+        out += [header, *body]
+    return "\n".join(out) + "\n"
+
+
 def extract_diff(text: str) -> str | None:
-    """The unified diff in `text`: one surrounding ``` fence removed, CRLF -> LF, ending with a
-    newline. None when the text holds no diff header."""
+    """The unified diff in `text`: one surrounding ``` fence removed, CRLF -> LF, hunk headers
+    recounted, ending with a newline. None when the text holds no diff header."""
     text = text.replace("\r\n", "\n")
     m = _FENCE.match(text)
     if m:
         text = m.group(1)
     if not _DIFF_START.search(text) or "+++ " not in text:
         return None
-    return text if text.endswith("\n") else text + "\n"
+    return recount_hunks(text)
 
 
 def diff_files(diffs: list[str]) -> list[str]:

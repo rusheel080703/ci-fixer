@@ -320,3 +320,26 @@ def test_prompts_name_no_manifest_job() -> None:
             (fname, p) for p in projects if re.search(rf"\b{re.escape(p)}\b", text, re.IGNORECASE)
         ]
     assert hits == []
+
+
+def test_extract_diff_recounts_hunk_headers() -> None:
+    # Dev runs (M3 Task 8): the model often writes wrong @@ line counts ("corrupt patch at line N").
+    bad = (
+        "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n"
+        "@@ -10,7 +10,9 @@ def f():\n"
+        "     a = 1\n"
+        "-    b = 2\n"
+        "+    b = 3\n"
+        "+    c = 4\n"
+        "\n"
+        "     return a\n"
+    )
+    fixed = extract_diff(bad)
+    assert fixed is not None
+    assert "@@ -10,4 +10,5 @@ def f():\n" in fixed
+    assert "\n \n     return a\n" in fixed  # a fully blank line inside a hunk is empty context
+
+
+def test_extract_diff_recount_keeps_valid_diff() -> None:
+    good = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n"
+    assert extract_diff(good) == good.replace("@@ -1,2 +1,2 @@", "@@ -1,2 +1,2 @@")
