@@ -75,7 +75,7 @@ def test_symlink_patch_rejected_unwritten(make_session) -> None:
     s = make_session()
     diff = (
         "diff --git a/evil_link b/evil_link\nnew file mode 120000\n--- /dev/null\n"
-        "+++ b/evil_link\n@@ -0,0 +1 @@\n+/etc/passwd\n\ No newline at end of file\n"
+        "+++ b/evil_link\n@@ -0,0 +1 @@\n+/etc/passwd\n\\ No newline at end of file\n"
     )
     res = apply_patch(s, diff)
     assert res.applied is False
