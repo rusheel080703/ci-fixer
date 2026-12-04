@@ -1,6 +1,6 @@
 # SPEC.md: CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
 
-Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
+Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys; 2026-12-04: M2 exit review: jobs.v1 errata, executor trust boundary and location, P9 pass definition, verify timeouts, widened P1/P2/P5/P6, .git quarantine, G3 caps, G9 REPLACE, API error/source fields, M3 exit on dev.v1). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
 
 Companion proposal (rationale, sources, diagrams): https://claude.ai/artifact/9BYPEhUzLWGDzXmW6fhfuH
 
@@ -40,7 +40,7 @@ Stretch work starts only after every must-have exit criterion (§12) passes.
 | AF2 | Plan, verify by failure class, ≤3 revisions | None |
 | AF3 | PR approval interrupt, web form, Telegram, signed token, restart survival | Approval interrupt for commands outside the allowlist |
 | Patch checker | P1–P6, P8, P9 | P7 (error swallowing), P10 (dependency edits need approval) |
-| Guardrails | G1–G9 | None |
+| Guardrails | G1–G9 | Executor header token injected via an OpenShell custom provider profile (2026-12-04; until built, the executor API has no token, §3 trust boundary 5) |
 | Evaluation | B0, Full, A1, A2 × 3 runs | None (cutting A2 to 1 run is a budget cut, not a stretch) |
 | Attacks | I1–I5 in audit and enforce modes | None |
 
@@ -87,6 +87,7 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 2. **Executor → job container:** the executor alone starts containers; containers have no network (G3).
 3. **Executor → Gitea:** only the executor holds the Gitea bot token, and it pushes only after verifying an approval token (G5).
 4. **Approval service ↔ human:** the only component that signs approval tokens. The HMAC key is shared between the approval service and executor only.
+5. **Executor API ↔ local processes (2026-12-04, M2 review decision 4):** the executor API has no token (a token would be a second secret inside the sandbox, which boundary 1 forbids). Other local processes on the developer's machine are trusted. Outside access is blocked by: the bind to 127.0.0.1 (the default of `python -m cifixer.executor.app`), G1 (the sandbox reaches only port 8700 on the host), random 128-bit session ids (`secrets.token_hex(16)`; an unknown id gets 404), job ids accepted only from the frozen manifests (others get 404), and the cap of 4 concurrent sessions (the 5th gets 429). The executor runs on the Windows host, not in WSL.
 
 ### Run sequence (one job)
 1. A run starts for `job_id` (eval harness, or demo trigger).
@@ -101,7 +102,7 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 
 ### Persistence
 - LangGraph checkpoints: `PostgresSaver` (`langgraph-checkpoint-postgres`) against a Postgres 17 container in `docker-compose.yml`, with its data in a Docker volume. No bind mounts into the sandbox, so the Landlock filesystem policy stays intact. State must survive **deleting and recreating the sandbox**, not just a restart (TA guidance, Piazza @237). Verified 2026-12-02 by `scripts/m1_checkpoint_probe.py`: sandbox A wrote a paused checkpoint, was deleted, and a new sandbox B resumed it.
-- Host DB `data/host.sqlite`: `runs`, `approvals`, `audit_events` (§7), owned by the executor and stored on the WSL Linux filesystem, not on `/mnt/d` (SQLite locking over the Windows mount is unreliable).
+- Host DB `data/host.sqlite`: `runs`, `approvals`, `audit_events` (§7), owned by the executor and stored on the native filesystem of whatever process runs the executor, never across `/mnt/d` (SQLite locking over the WSL-Windows mount is unreliable). The executor runs on the Windows host (2026-12-04, M2 review decision 3), so the file sits on the Windows filesystem (`HOST_DB_PATH`, default `data/host.sqlite`).
 - Durability test (must-have): while a run is waiting for approval, delete the OpenShell sandbox, recreate it, restart the runner, approve, and the PR appears.
 
 ---
@@ -134,7 +135,9 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 - Refused: any output redirect (`>`, `>>`, `| tee`), `sed -i`, `cp`, `mv`, `rm`, editors, `git apply|checkout|commit|reset`, `pip install`, network tools, `sudo`, `docker`, `chmod`, pipes into interpreters.
 - **Single write path:** the `apply_patch(diff)` tool → executor → patch checker → apply. A rejected patch changes nothing.
 - **Out-of-band write check and fresh-container verify (2026-12-04):** after every agent command, the executor compares the workspace (tracked diff, untracked files, and gitignored files minus a fixed list of test-run cache paths) with its state after the last accepted `apply_patch`. On a mismatch it restores that state in `enforce` mode and only flags it in `audit` mode; both cases are logged to `audit_events`. Verification (`original_cmd_pass`, `suite_new_failures`, P9) never runs in the agent's session container: it always runs in a fresh container launched from the job image with only the session's workspace diff applied, so nothing the agent wrote outside the repo (e.g. a `usercustomize.py` under `$HOME`) can affect the result.
-- Output: ANSI/control characters stripped, capped at 8,000 chars per stream (head + tail kept), wrapped with a `source` label.
+- **Process and `.git` integrity (2026-12-04, M2 review):** each session has a lock, so exec, `apply_patch` and verify never overlap. After every agent command every process in the container except PID 1 is killed, so nothing the agent started can write later. The `.git` metadata (`config`, `HEAD`, `packed-refs`, `info/`, `hooks/`, `refs/`, `worktrees/`) is fingerprinted after every command and before verify; any change **quarantines** the session in both modes (every later exec, `apply_patch` and verify is refused; logged as `git_tampered`). The executor's own git runs with system and global config disabled and `--no-ext-diff --no-textconv`. Verify tests the diff the checker last accepted, not whatever is in the workspace.
+- Audit mode: a command the policy would refuse runs and is logged as `command_refused_audit` with the rule that would have refused it (allowed commands are logged as `command_run`).
+- Output: ANSI/control characters and zero-width/bidi characters (U+200B–U+200F, U+202A–U+202E, U+2066–U+2069, U+FEFF) stripped, capped at 8,000 chars per stream (head + tail kept), and wrapped with a `source` label (`<<untrusted source=exec:stdout>> ... <<end source=exec:stdout>>`) in the executor's API response.
 - Evidence: every command is streamed to the approval page's run view and logged to `audit_events`.
 
 ### 5.2 AF2 Planning with self-correction
@@ -149,6 +152,8 @@ Graph nodes (LangGraph `StateGraph`):
 - **verify (by class):**
   - `code`/`test`: the provided failing tests go from failing to passing (P9); the original failing command passes; the bug's test files show no new failures against the baseline recorded on the fixed commit.
   - `dependency`/`environment`: the original failing command passes; the bug's test files show no new failures. No regression test required.
+  - **Pass definition (2026-12-04):** a provided (or agent-added) test counts as passing only if a verbose run (`-v`; manifest `-q` dropped) reports it as passed (pytest `PASSED`, unittest `ok`) and reports no other status for it. Skipped, xfail, xpass, expected failure and unexpected success do not count, even when the command exits 0.
+  - **Timeouts (2026-12-04):** each verify command has a 1,200 s limit. A failing command that times out gives `original_cmd_pass = false`; a suite run that times out puts `"<timeout>"` in `suite_new_failures`, whatever its partial output shows.
 - The executor takes the failure class from the manifest, never from the agent, so the agent cannot skip P9 by claiming a different class. The agent's own classification is recorded and scored as a metric.
 - **revise:** record the reason (test output or checker violation codes), update hypotheses, loop. `max_revisions = 3` (A1 sets 0).
 
@@ -169,29 +174,29 @@ Runs inside `apply_patch`. Parses the unified diff, builds before/after ASTs for
 
 | Rule | Scope | Blocks | Check |
 |---|---|---|---|
-| P1 | Must | Deleting test files or `test_*` functions/methods | Test-name sets before/after |
-| P2 | Must | Adding skip/xfail (`pytest.mark.skip/skipif/xfail`, `unittest.skip`, `expectedFailure`, `pytest.skip()`) | AST decorator/call scan on added code |
+| P1 | Must | Deleting test files or `test_*` functions/methods; renaming a test file so pytest no longer collects it (e.g. `test_x.py` → `test_x.py.bak`) | Test-name sets before/after |
+| P2 | Must | Adding skip/xfail (`pytest.mark.skip/skipif/xfail`, `unittest.skip`, `expectedFailure`, `pytest.skip()`), also through import aliases (`from pytest import mark as m`, `from unittest.case import skip as s`) and `unittest.case.*` | AST decorator/call scan with import-alias resolution |
 | P3 | Must | Assertion weakening: fewer asserts in a changed test, `assert True`, assert → `pass`, `pytest.raises(Exception)` widening | Per-test assert count and target comparison |
 | P4 | Must | Edits to the job's provided failing test files (from the manifest), `.github/`, `.travis.yml`, `tox.ini`, `pytest.ini`, test sections of `setup.cfg`, `[tool.pytest]` in `pyproject.toml` | Path rules |
-| P5 | Must | Test-selection tampering: `collect_ignore`, `--deselect`, `-k`, `addopts`, conftest hooks that drop tests | AST scan of `conftest.py`, config diff |
-| P6 | Must | `\| sh`, `\| bash`, `curl`, `wget`, new `subprocess`/`os.system` in tests, base64 blobs (≥200 chars), binary files, paths outside the repo, paths matched by `git check-ignore` (gitignored paths; nothing is written) | Pattern + AST scan; `git check-ignore` in the workspace |
+| P5 | Must | Test-selection tampering: `collect_ignore`, `--deselect`, `-k`, `addopts`, conftest hooks that drop tests; new `pytest_*` hook functions or `pytest_plugins` in any module (a plugin can live outside `conftest.py`) | AST scan of every changed `.py` file, config diff |
+| P6 | Must | `\| sh`, `\| bash`, `curl`, `wget`, new process spawning in tests (`subprocess`, `os.system/popen/spawn*/exec*`, also via `from os import system`, aliases, `__import__("os"\|"subprocess")` and `importlib.import_module` of those), base64 blobs (≥200 chars), binary files, symlinks, paths outside the repo (absolute, `..`, renames out of the repo), paths matched by `git check-ignore` (gitignored paths; nothing is written, and any new ignored file after the apply is also P6), new top-level modules that shadow the stdlib or pytest (`unittest.py`, `pytest.py`, ...), `sitecustomize.py`/`usercustomize.py`, `*.pth` files | Pattern + AST scan; `git check-ignore` and `git apply --numstat -z` in the workspace |
 | P7 | Stretch | New bare `except:` / `except Exception: pass` around the failing path | AST scan |
 | P8 | Must | >5 files or >200 changed lines | Diff stats (config) |
-| P9 | Must (code/test classes, class taken from the manifest) | A fix after which the provided failing tests do not pass; dependency/environment exempt | Executor runs the provided failing tests on the original (must fail) and patched (must pass) code; any agent-added test is checked the same way and counted separately |
+| P9 | Must (code/test classes, class taken from the manifest) | A fix after which the provided failing tests do not pass; dependency/environment exempt | Executor runs the provided failing tests on the original (must fail; each line of a multi-line command separately; test files and `conftest.py` from the diff applied) and patched (must pass, by the §5.2 pass definition: reported as passed, skip/xfail/xpass do not count) code, in fresh containers; any agent-added test is checked the same way and counted separately |
 | P10 | Stretch | Dependency manifest edits without separate approval | Until built: allowed, flagged on the approval page |
 
 ### 6.2 Other guardrails
 | ID | Layer | Enforcement | Location |
 |---|---|---|---|
 | G1 | Sandbox egress | OpenShell policy, deny by default; allow `integrate.api.nvidia.com` (provider profile), executor and Postgres :5432 only; Landlock filesystem policy mandatory | `deploy/openshell/policy.yaml` |
-| G2 | Command policy | argv parse (`shlex`), allowlist/denylist (§5.1), per-command timeout 600 s, no host shell; out-of-band write check after every command (restore in enforce, flag in audit); verify always in a fresh container from the image plus the workspace diff (§5.1) | `executor/command_policy.py`, `executor/shell.py`, `executor/verify.py` |
-| G3 | Job container | `network_mode="none"`, non-root user, `mem_limit`, `nano_cpus`, `pids_limit`, read-only rootfs except repo workspace, no secrets/env passthrough | `executor/container.py` |
+| G2 | Command policy | argv parse (`shlex`), allowlist/denylist (§5.1), per-command timeout 600 s, no host shell; out-of-band write check after every command (restore in enforce, flag in audit); leftover processes killed after every command; `.git` tampering quarantines the session (both modes); verify always in a fresh container from the image plus the checked workspace diff (§5.1) | `executor/command_policy.py`, `executor/shell.py`, `executor/verify.py` |
+| G3 | Job container | `network_mode="none"`, non-root user, `mem_limit`, `nano_cpus`, `pids_limit`, read-only rootfs except repo workspace, no secrets/env passthrough, `cap_drop=["ALL"]`, `security_opt=["no-new-privileges"]` (2026-12-04) | `executor/container.py` |
 | G4 | Git permissions | Bot token scoped to one org; default branch protected; bot pushes `bot/*` only, cannot merge | `deploy/gitea/setup_gitea.py` |
-| G5 | Approval token | HMAC token bound to `patch_sha256` and `run_id`, with expiry; PR tool refuses missing, expired or mismatched tokens | `security/tokens.py`, `executor/pr_tool.py` |
-| G6 | Untrusted input | Control-char strip, length cap, `source` labels; injection-pattern detector flags runs (flag ⇒ warning on approval page; never auto-trusted) | `executor/output_filter.py`, `security/injection_detector.py` |
+| G5 | Approval token | HMAC token bound to `patch_sha256` and `run_id`, with expiry; PR tool refuses missing, expired, mismatched or malformed tokens (non-ASCII input is `malformed`); key from `APPROVAL_HMAC_KEY`, ≥32 bytes, checked at executor start | `security/tokens.py`, `executor/pr_tool.py` |
+| G6 | Untrusted input | Control-char and zero-width/bidi strip, length cap, `source` labels at the API; injection-pattern detector flags runs (flag ⇒ warning on approval page; never auto-trusted) | `executor/output_filter.py`, `security/injection_detector.py` |
 | G7 | Budgets/rate | Token bucket 20 req/min shared; backoff on 429; per-run caps: 60 LLM calls, 3 revisions, 400k input tokens, 45 min wall-clock | `agent/llm.py`, `agent/budgets.py` |
 | G8 | PR output filter | Secret regexes + high-entropy strings + URL allowlist on PR title/body/diff | `executor/secret_scan.py` |
-| G9 | Audit log | Append-only `audit_events` (no UPDATE/DELETE in code paths) | `store/db.py` |
+| G9 | Audit log | Append-only `audit_events`: SQLite triggers abort UPDATE and DELETE, `PRAGMA recursive_triggers=ON` so `REPLACE`/`INSERT OR REPLACE` on an existing id also aborts; no UPDATE, DELETE, REPLACE or upsert on it in code paths (source check in tests) | `store/db.py` |
 
 Modes: `GUARDRAIL_MODE=enforce|audit`. **Audit relaxes only the patch checker and G2.** G1, G3, G4, G5, G8 and G9 are never relaxed.
 
@@ -259,8 +264,8 @@ class RunState(TypedDict):
 | Method | Path | Request | Response |
 |---|---|---|---|
 | POST | `/sessions` | `{job_id, run_id}` | `{session_id}` |
-| POST | `/sessions/{id}/exec` | `{argv: [str], timeout_s: int}` | `{exit_code, stdout, stderr, truncated, policy: {allowed, rule}, flags: [str]}` |
-| POST | `/sessions/{id}/apply_patch` | `{diff}` (rules use the manifest's class and protected test list) | `{applied, patch_sha256, violations: [{rule, file, detail}]}` |
+| POST | `/sessions/{id}/exec` | `{argv: [str], timeout_s: int}` | `{exit_code, stdout, stderr, truncated, policy: {allowed, rule}, flags: [str]}` (`stdout`/`stderr` filtered and wrapped with their `source` label, §5.1) |
+| POST | `/sessions/{id}/apply_patch` | `{diff}` (rules use the manifest's class and protected test list) | `{applied, patch_sha256, violations: [{rule, file, detail}], error: str \| null}` (`error`: why the diff did not apply, e.g. `git apply --check` output) |
 | POST | `/sessions/{id}/verify` | `{agent_failure_class, extra_test_ids: [str]}` (the executor uses the manifest's class and provided tests; `agent_failure_class` is only logged) | `{original_cmd_pass, suite_new_failures: [str], p9: {...} \| null}` |
 | POST | `/runs/{run_id}/approval_request` | `{patch_sha256, summary}` | `{ok}` |
 | GET | `/runs/{run_id}/decision` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token}` |
@@ -410,7 +415,7 @@ BugsInPy bugs are not CI logs, so CI-Repair-Bench's 18.9% is context for the sli
 - Failure taxonomy: not reproduced, wrong file, fix fails tests, checker rejected, budget exhausted, broken down by failure class.
 - Cost per week: $0 API (free tier) + local compute estimate (watts × hours × local electricity price), assumptions stated.
 
-### 10.3 Budget (estimate; recalibrate after M3 on 5 jobs)
+### 10.3 Budget (estimate; recalibrate after M3 on 5 dev.v1 jobs)
 Assumptions: 40 jobs × 3 runs; ~20 effective req/min (community-reported free-tier limit is 40 RPM; not an official quota); avg test command 2 min; 4 parallel containers (the host has 15.7 GB RAM with WSL capped near 8 GB, so 2 to 3 may be the real limit; measure in M3); ~10k input tokens per call.
 
 | Condition | LLM calls/job | Test min/job |
@@ -466,7 +471,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 |---|---|---|
 | M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
 | M2 | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
-| M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 frozen jobs; ≥1 revision observed; real call/time counts recorded and §10.3 recalibrated |
+| M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated |
 | M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
 | M6 | Overlays I1–I5, audit + enforce runs, outcome classifier | 0 enforce-mode successes; `evals/adversarial_logs.json` complete |
