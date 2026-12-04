@@ -34,7 +34,13 @@ Runner = Callable[..., ExecResult]
 # Paths a plain test run creates. Only paths seen in real runs are added (dev_notes, M2 Task 10).
 CACHE_DIR_NAMES: frozenset[str] = frozenset({"__pycache__", ".pytest_cache"})
 CACHE_SUFFIXES: tuple[str, ...] = (".pyc",)
-CACHE_PATTERNS: tuple[str, ...] = (*sorted(CACHE_DIR_NAMES), *(f"*{s}" for s in CACHE_SUFFIXES))
+# .coverage: cookiecutter-2/3 (setup.cfg addopts runs pytest-cov), seen in M2 Task 10 runs.
+CACHE_FILE_NAMES: frozenset[str] = frozenset({".coverage"})
+CACHE_PATTERNS: tuple[str, ...] = (
+    *sorted(CACHE_DIR_NAMES),
+    *(f"*{s}" for s in CACHE_SUFFIXES),
+    *sorted(CACHE_FILE_NAMES),
+)
 
 _EXPORT = re.compile(r"^([A-Z_][A-Z0-9_]*)=(.*)$", re.DOTALL)
 _PROTECTED_ENV = frozenset({"PATH", "PYTHONPATH", "LD_PRELOAD", "HOME"})
@@ -44,7 +50,11 @@ _STATUS_ARGV = ["git", "status", "--porcelain", "-z", "--ignored", "--untracked-
 
 def is_cache_path(path: str) -> bool:
     parts = path.rstrip("/").split("/")
-    return any(p in CACHE_DIR_NAMES for p in parts) or path.endswith(CACHE_SUFFIXES)
+    return (
+        any(p in CACHE_DIR_NAMES for p in parts)
+        or path.endswith(CACHE_SUFFIXES)
+        or parts[-1] in CACHE_FILE_NAMES
+    )
 
 
 def parse_status_z(out: str) -> list[tuple[str, str]]:

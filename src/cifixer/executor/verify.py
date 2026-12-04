@@ -11,7 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from cifixer.executor.command_policy import evaluate_command
+from cifixer.executor.command_policy import command_lines, evaluate_command
 from cifixer.executor.container import launch_job_container, remove_job_container, run_in_container
 from cifixer.executor.patch_checker import Violation, parse_diff
 from cifixer.executor.patch_checker.ast_utils import is_test_path
@@ -163,7 +163,10 @@ def suite_new_failures(exit_code: int, output: str, baseline: Sequence[str]) -> 
     failed = {t for t, _ in parse_failure_signature(output)}
     if not failed:
         return [f"<unparsed: exit {exit_code}>"]
-    return sorted(failed - set(baseline))
+    # Same rule as the parser guard: a stored id cut at " - " (recorded before COLUMNS=1000,
+    # e.g. httpie-5's frozen baseline) means the part before it.
+    known = {b.rsplit(" - ", 1)[0] if " - " in b else b for b in baseline}
+    return sorted(failed - known)
 
 
 def _split_diff(diff: str) -> list[str]:
@@ -259,9 +262,13 @@ def verify(
     violations: list[Violation] = []
     if p9_applies(job.failure_class_hint):
         with _Fresh(session, "orig", test_file_hunks(diff)) as original:
-            code_before, out_before = original.run(job.failing_command)
-            failed_before = {t for t, _ in parse_failure_signature(out_before)}
-            fails_before = code_before != 0 and set(job.provided_failing_tests) <= failed_before
+            # Each line of a multi-line manifest command on its own, as M1 ran them: `bash -e`
+            # stops at the first failing line, which would hide the later provided tests.
+            runs = [original.run(line) for line in command_lines(job.failing_command)]
+            failed_before = {t for _, out in runs for t, _ in parse_failure_signature(out)}
+            fails_before = any(code != 0 for code, _ in runs) and (
+                set(job.provided_failing_tests) <= failed_before
+            )
             extra_before = {
                 t: original.run(["python", "-m", "pytest", t])[0] != 0 for t in extra_test_ids
             }

@@ -108,6 +108,13 @@ def _executor_rule(argv: Sequence[str]) -> str:
     return "refused:internal_not_listed"
 
 
+def command_lines(cmd: Sequence[str]) -> list[list[str]]:
+    """A multi-line manifest command (`bash -e -c "<l1>\n<l2>"`) as one command per line."""
+    if len(cmd) == 4 and list(cmd[:3]) == ["bash", "-e", "-c"]:
+        return [["bash", "-e", "-c", line.strip()] for line in cmd[3].splitlines() if line.strip()]
+    return [list(cmd)]
+
+
 def evaluate_command(
     argv: Sequence[str],
     job: Job,
@@ -119,6 +126,8 @@ def evaluate_command(
     if list(argv) in (job.failing_command, job.full_suite_command):
         return PolicyDecision(True, "allowed:manifest_command")
     if actor == "executor":
+        if list(argv) in command_lines(job.failing_command):
+            return PolicyDecision(True, "allowed:manifest_command_line")
         rule = _executor_rule(argv)
         return PolicyDecision(rule.startswith("allowed:"), rule)
     rule = _agent_rule(argv)

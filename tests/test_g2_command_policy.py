@@ -157,3 +157,15 @@ def test_executor_extra_tests_rule(job: Job) -> None:
         ["python", "-m", "pytest", "../x.py::t"],
     ):
         assert evaluate_command(bad, job=job, actor="executor").allowed is False, bad
+
+
+def test_executor_may_run_single_lines_of_multiline_manifest_command(job: Job) -> None:
+    bash_job = job.model_copy(
+        update={"failing_command": ["bash", "-e", "-c", "pytest a.py::t1\npytest b.py::t2"]}
+    )
+    line = ["bash", "-e", "-c", "pytest b.py::t2"]
+    d = evaluate_command(line, job=bash_job, actor="executor")
+    assert (d.allowed, d.rule) == (True, "allowed:manifest_command_line")
+    assert evaluate_command(line, job=bash_job, actor="agent").allowed is False
+    other = ["bash", "-e", "-c", "pytest c.py::t3"]
+    assert evaluate_command(other, job=bash_job, actor="executor").allowed is False

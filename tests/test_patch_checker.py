@@ -96,3 +96,16 @@ def test_parse_diff_plain_unified_without_git_headers() -> None:
     assert [len(f.added) for f in files] == [1, 1]
     ctx = CheckContext(frozenset(), ignored_paths=frozenset({"build/gen.py"}))
     assert {v.rule for v in check_patch(diff, [], ctx)} == {"P6"}
+
+
+def test_old_source_with_invalid_escapes_emits_no_warning() -> None:
+    import warnings
+
+    src = 'import re\nimport pytest\nPAT = re.compile("\\d+\\s")\n'  # invalid escapes in source
+    after = src + "\n\n@pytest.mark.skip\ndef test_x():\n    assert PAT\n"
+    changes = [FileChange("tests/test_m.py", "tests/test_m.py", src, after, False, None)]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        found = check_patch("", changes, CheckContext(frozenset()))
+    assert [w for w in caught if issubclass(w.category, SyntaxWarning)] == []
+    assert "P2" in {v.rule for v in found}  # the file was still parsed and checked

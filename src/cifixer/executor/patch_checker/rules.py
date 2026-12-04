@@ -9,6 +9,7 @@ from __future__ import annotations
 import configparser
 import re
 import tomllib
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -161,7 +162,10 @@ def _tree(src: str | None) -> au.ast.Module | None:
     if src is None:
         return None
     try:
-        return au.parse(src)
+        # Old project code has invalid escapes ("\d" in plain strings): SyntaxWarning noise only.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            return au.parse(src)
     except SyntaxError:
         return None
 

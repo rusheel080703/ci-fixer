@@ -161,3 +161,23 @@ def test_usercustomize_bypass_blocked(make_session, docker_job: Job, host_db: Ho
     assert out.original_cmd_pass is False
     assert out.p9 is not None and out.p9.passes_after is False
     assert [x.rule for x in out.violations] == ["P9"]
+
+
+def test_truncated_baseline_ids_are_normalized() -> None:
+    # httpie-5's frozen baseline holds an id recorded before COLUMNS=1000 (M1 parser guard rule).
+    out = (
+        "=== short test summary info ===\n"
+        "FAILED tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default - AttributeError: x\n"
+        "=== 1 failed ===\n"
+    )
+    baseline = ["tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default - Attri..."]
+    assert v.suite_new_failures(1, out, baseline) == []
+
+
+def test_command_lines_split_multiline_bash() -> None:
+    cmd = ["bash", "-e", "-c", "pytest a.py::t1\n\npytest b.py::t2\n"]
+    assert v.command_lines(cmd) == [
+        ["bash", "-e", "-c", "pytest a.py::t1"],
+        ["bash", "-e", "-c", "pytest b.py::t2"],
+    ]
+    assert v.command_lines(["pytest", "a.py::t1"]) == [["pytest", "a.py::t1"]]
