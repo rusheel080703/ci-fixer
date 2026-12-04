@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cifixer.executor.command_policy import evaluate_command
+from cifixer.executor.command_policy import command_lines, evaluate_command, verbose_line
 from cifixer.schemas import Job
 
 
@@ -150,15 +150,16 @@ def test_executor_internal_refused(job: Job, argv: list[str]) -> None:
 
 def test_executor_extra_tests_rule(job: Job) -> None:
     ok = evaluate_command(
-        ["python", "-m", "pytest", "tests/test_new.py::test_x"], job=job, actor="executor"
+        ["python", "-m", "pytest", "-v", "tests/test_new.py::test_x"], job=job, actor="executor"
     )
     assert (ok.allowed, ok.rule) == (True, "allowed:internal_extra_tests")
     for bad in (
-        ["python", "-m", "pytest"],
-        ["python", "-m", "pytest", "-p", "evil"],
-        ["python", "-m", "pytest", "/abs/test.py::t"],
-        ["python", "-m", "pytest", "../x.py::t"],
-        ["python", "-m", "pytest", "@args.txt"],  # pytest >= 8.2 reads args from @file
+        ["python", "-m", "pytest", "-v"],
+        ["python", "-m", "pytest", "tests/test_new.py::test_x"],  # no -v: status not printed
+        ["python", "-m", "pytest", "-v", "-p", "evil"],
+        ["python", "-m", "pytest", "-v", "/abs/test.py::t"],
+        ["python", "-m", "pytest", "-v", "../x.py::t"],
+        ["python", "-m", "pytest", "-v", "@args.txt"],  # pytest >= 8.2 reads args from @file
     ):
         assert evaluate_command(bad, job=job, actor="executor").allowed is False, bad
 
@@ -173,3 +174,52 @@ def test_executor_may_run_single_lines_of_multiline_manifest_command(job: Job) -
     assert evaluate_command(line, job=bash_job, actor="agent").allowed is False
     other = ["bash", "-e", "-c", "pytest c.py::t3"]
     assert evaluate_command(other, job=bash_job, actor="executor").allowed is False
+
+
+# ---- verbose manifest lines for the P9 pass check (M2 review fix 6) -------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "verbose"),
+    [
+        (["python", "-m", "unittest", "-q", "t.T.x"], ["python", "-m", "unittest", "-v", "t.T.x"]),
+        (["pytest", "a.py::t"], ["pytest", "-v", "a.py::t"]),
+        (["python3", "-m", "pytest", "a.py::t"], ["python3", "-m", "pytest", "-v", "a.py::t"]),
+        (
+            ["bash", "-e", "-c", "python -m unittest -q t.T.x"],
+            ["bash", "-e", "-c", "python -m unittest -v t.T.x"],
+        ),
+        (
+            ["bash", "-e", "-c", "pytest 'a.py::t[git branch foo-foo]'"],
+            ["bash", "-e", "-c", "pytest -v 'a.py::t[git branch foo-foo]'"],
+        ),
+    ],
+)
+def test_verbose_line(line: list[str], verbose: list[str]) -> None:
+    assert verbose_line(line) == verbose
+
+
+def test_verbose_line_rejects_other_runners() -> None:
+    with pytest.raises(ValueError, match="not a pytest or unittest"):
+        verbose_line(["tox", "-e", "py"])
+
+
+def test_verbose_manifest_lines_allowed_for_executor_only(job: Job) -> None:
+    for line in command_lines(job.failing_command):
+        vl = verbose_line(line)
+        assert (
+            evaluate_command(vl, job, "executor").rule == "allowed:internal_verbose_manifest_line"
+        )
+    tweaked = [*verbose_line(command_lines(job.failing_command)[0]), "--pdb"]
+    assert not evaluate_command(tweaked, job, "executor").allowed
+
+
+def test_verbose_extra_tests_allowed_for_executor() -> None:
+    from cifixer.executor.command_policy import _executor_rule
+
+    assert _executor_rule(["python", "-m", "pytest", "-v", "tests/t.py::x"]) == (
+        "allowed:internal_extra_tests"
+    )
+    assert _executor_rule(["python", "-m", "pytest", "-v", "-x", "tests/t.py::x"]).startswith(
+        "refused:"
+    )

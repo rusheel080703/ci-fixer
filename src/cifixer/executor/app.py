@@ -1,22 +1,24 @@
 """Executor service (SPEC §3, §7.3), port 8700. The endpoints are thin: SessionManager, ShellSession,
 apply_patch and verify hold the logic, so the 70-job validation and the tests call the same code.
 
-Run: uvicorn --factory cifixer.executor.app:build --host 127.0.0.1 --port 8700
-(loopback only: OpenShell sandboxes reach it through Docker Desktop's host gateway as
-host.openshell.internal:8700, verified 2026-12-04. The API has no authentication yet; see
-docs/dev_notes.md, M2 review I5.)
+Run: python -m cifixer.executor.app (binds 127.0.0.1:8700; OpenShell sandboxes reach it through
+Docker Desktop's host gateway as host.openshell.internal:8700, verified 2026-12-04).
+No token (SPEC §3 trust boundaries, M2 review decision 4): other local processes are trusted;
+outside access is blocked by the loopback bind, G1, random 128-bit session ids, manifest-only job
+ids and the 4-session cap.
 The approval/decision/open_pr endpoints are added in M4.
 """
 
 from __future__ import annotations
 
 import json
+import secrets
 import threading
-import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
+import uvicorn
 from fastapi import FastAPI, HTTPException
 
 from cifixer.config import REPO_ROOT, Settings, load_settings
@@ -69,6 +71,8 @@ class Manager(Protocol):
     def delete(self, session_id: str) -> None: ...
 
 
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8700
 MAX_SESSIONS = 4  # SPEC §10.3: 4 parallel containers at most on this host
 
 
@@ -89,7 +93,7 @@ class SessionManager:
         with self._lock:
             if len(self._sessions) >= MAX_SESSIONS:
                 raise SessionLimitError(f"{MAX_SESSIONS} sessions already open")
-        session_id = uuid.uuid4().hex
+        session_id = secrets.token_hex(16)  # 128 random bits
         container = launch_job_container(job, session_id, self.db, run_id)
         mode = "audit" if self.settings.guardrail_mode == "audit" else "enforce"
         session = ShellSession(container, job, self.db, run_id, mode)
@@ -191,3 +195,11 @@ def build() -> FastAPI:
     settings.hmac_key_bytes()
     db = HostDB(settings.host_db_path)
     return create_app(settings, db, load_jobs(MANIFESTS))
+
+
+def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
+    uvicorn.run("cifixer.executor.app:build", factory=True, host=host, port=port)
+
+
+if __name__ == "__main__":
+    serve()

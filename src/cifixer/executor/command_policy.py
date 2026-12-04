@@ -11,6 +11,7 @@ executor itself may run.
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -150,9 +151,10 @@ def _executor_rule(argv: Sequence[str]) -> str:
                 if not paths or not all(_relative_inside(p) for p in paths):
                     return "refused:internal_rm_path"
             return "allowed:internal"
-    # P9 runs agent-added tests by node id: `python -m pytest <id> ...`, ids only, no options.
-    if t[:3] == ("python", "-m", "pytest") and len(t) > 3:
-        ids = t[3:]
+    # P9 runs agent-added tests by node id: `python -m pytest -v <id> ...`, ids only, no other
+    # options (-v so the pass check can read each test's reported status).
+    if t[:4] == ("python", "-m", "pytest", "-v") and len(t) > 4:
+        ids = t[4:]
         # No options, and no @file (pytest >= 8.2 reads arguments from @file).
         if all(not i.startswith(("-", "@")) and _relative_inside(i.split("::", 1)[0]) for i in ids):
             return "allowed:internal_extra_tests"
@@ -166,6 +168,29 @@ def command_lines(cmd: Sequence[str]) -> list[list[str]]:
     return [list(cmd)]
 
 
+_QUIET = frozenset({"-q", "--quiet"})
+
+
+def _verbose(argv: Sequence[str]) -> list[str]:
+    a = list(argv)
+    for i, tok in enumerate(a):
+        runner = tok == "pytest" and i == 0
+        runner |= (
+            tok in ("pytest", "unittest") and i >= 2 and a[i - 1] == "-m" and a[i - 2] in _PYTHONS
+        )
+        if runner:
+            return [*a[: i + 1], "-v", *(x for x in a[i + 1 :] if x not in _QUIET)]
+    raise ValueError(f"not a pytest or unittest command: {list(argv)}")
+
+
+def verbose_line(line: Sequence[str]) -> list[str]:
+    """One manifest command line with the runner switched to verbose (`-v`, any `-q` dropped), so
+    every test's status (passed, skipped, xfail, ...) is printed for the P9 pass check."""
+    if len(line) == 4 and list(line[:3]) == ["bash", "-e", "-c"]:
+        return ["bash", "-e", "-c", shlex.join(_verbose(shlex.split(line[3])))]
+    return _verbose(line)
+
+
 def evaluate_command(
     argv: Sequence[str],
     job: Job,
@@ -177,8 +202,11 @@ def evaluate_command(
     if list(argv) in (job.failing_command, job.full_suite_command):
         return PolicyDecision(True, "allowed:manifest_command")
     if actor == "executor":
-        if list(argv) in command_lines(job.failing_command):
+        lines = command_lines(job.failing_command)
+        if list(argv) in lines:
             return PolicyDecision(True, "allowed:manifest_command_line")
+        if list(argv) in [verbose_line(line) for line in lines]:
+            return PolicyDecision(True, "allowed:internal_verbose_manifest_line")
         rule = _executor_rule(argv)
         return PolicyDecision(rule.startswith("allowed:"), rule)
     rule = _agent_rule(argv)

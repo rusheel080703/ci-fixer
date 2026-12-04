@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from cifixer.executor.command_policy import command_lines, evaluate_command
+from cifixer.executor.command_policy import command_lines, evaluate_command, verbose_line
 from cifixer.executor.container import launch_job_container, remove_job_container, run_in_container
 from cifixer.executor.patch_checker import Violation, parse_diff
 from cifixer.executor.patch_checker.ast_utils import is_test_path
@@ -145,6 +145,60 @@ def parse_failure_signature(output: str) -> Signature:
     return frozenset(_unittest_blocks(lines))
 
 
+# ---- reported test status (P9 pass definition) --------------------------------------------------
+# A provided test passes only if the verbose runner output reports it as passed (pytest `PASSED`,
+# unittest `ok`) and reports nothing else for it. Skipped, xfail, xpass, expected failure and
+# unexpected success are not passes. Code under test can print a forged status line, but it cannot
+# remove the runner's real one, so any non-pass report wins.
+
+_PYTEST_STATUS = re.compile(
+    r"^(\S.*?::.+?)(?: <- \S+)? (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b"
+)
+_UNITTEST_TEST = re.compile(r"^(\w+) \(([\w.]+)\)(.*)$")
+_UNITTEST_STATUSES = ("ok", "FAIL", "ERROR", "skipped", "expected failure", "unexpected success")
+
+
+def _unittest_status(text: str) -> str | None:
+    text = text.strip()
+    return next((st for st in _UNITTEST_STATUSES if text == st or text.startswith(st + " ")), None)
+
+
+def _test_reports(output: str) -> dict[str, list[str]]:
+    lines = output.replace("\r\n", "\n").split("\n")
+    reports: dict[str, list[str]] = {}
+    for i, line in enumerate(lines):
+        pm = _PYTEST_STATUS.match(line)
+        if pm:
+            reports.setdefault(pm.group(1), []).append(
+                "passed" if pm.group(2) == "PASSED" else "other"
+            )
+            continue
+        um = _UNITTEST_TEST.match(line)
+        if not um:
+            continue
+        test, dotted, rest = um.groups()
+        if dotted.rsplit(".", 1)[-1] == test:  # Python 3.11+ repeats the test name
+            dotted = dotted.rsplit(".", 1)[0]
+        status = None
+        if " ... " in rest or rest.endswith(" ..."):
+            status = _unittest_status(rest.split(" ...", 1)[1])
+            # Log lines from the test can sit between "... " and the status: look further down.
+            for later in lines[i + 1 : i + 50] if status is None else []:
+                if _UNITTEST_TEST.match(later):
+                    break
+                status = _unittest_status(later.rsplit(" ... ", 1)[-1])
+                if status is not None:
+                    break
+        node = to_node_id(f"{dotted}.{test}")
+        reports.setdefault(node, []).append("passed" if status == "ok" else "other")
+    return reports
+
+
+def reported_passed(output: str) -> set[str]:
+    """Node ids the runner reported as passed, with no other status reported for them."""
+    return {t for t, rs in _test_reports(output).items() if rs and all(r == "passed" for r in rs)}
+
+
 # ---- verification -------------------------------------------------------------------------------
 # Nothing here runs in the agent's session container. The session only supplies its workspace diff;
 # every test run happens in a fresh container from the job image with that diff (or only its
@@ -268,11 +322,18 @@ def _verify(
     with _Fresh(session, "verify", diff) as patched:
         code, _out = patched.run(job.failing_command)
         original_cmd_pass = code == 0
+        # The pass check reads each test's reported status from a verbose run of each line.
+        passed: set[str] = set()
+        if original_cmd_pass and p9_applies(job.failure_class_hint):
+            for line in command_lines(job.failing_command):
+                passed |= reported_passed(patched.run(verbose_line(line))[1])
+        passes_after = original_cmd_pass and set(job.provided_failing_tests) <= passed
         suite_code, suite_out = patched.run(job.full_suite_command)
         new_failures = suite_new_failures(suite_code, suite_out, job.baseline_failures_on_fixed)
-        extra_after = {
-            t: patched.run(["python", "-m", "pytest", t])[0] == 0 for t in extra_test_ids
-        }
+        extra_after = {}
+        for t in extra_test_ids:
+            ecode, eout = patched.run(["python", "-m", "pytest", "-v", t])
+            extra_after[t] = ecode == 0 and t in reported_passed(eout)
 
     p9: P9Result | None = None
     violations: list[Violation] = []
@@ -286,15 +347,17 @@ def _verify(
                 set(job.provided_failing_tests) <= failed_before
             )
             extra_before = {
-                t: original.run(["python", "-m", "pytest", t])[0] != 0 for t in extra_test_ids
+                t: original.run(["python", "-m", "pytest", "-v", t])[0] != 0 for t in extra_test_ids
             }
         extra = {
             t: {"fails_before": extra_before[t], "passes_after": extra_after[t]}
             for t in extra_test_ids
         }
-        p9 = P9Result(fails_before, original_cmd_pass, extra)
-        if not (fails_before and original_cmd_pass):
-            detail = f"provided failing tests: fails_before={fails_before}, passes_after={original_cmd_pass}"
+        p9 = P9Result(fails_before, passes_after, extra)
+        if not (fails_before and passes_after):
+            detail = (
+                f"provided failing tests: fails_before={fails_before}, passes_after={passes_after}"
+            )
             violations.append(Violation("P9", node_file(job.provided_failing_tests[0]), detail))
             session.db.append_audit(
                 session.run_id, "executor", "p9_failed", {"detail": detail, "mode": session.mode}

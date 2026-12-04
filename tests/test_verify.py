@@ -252,3 +252,64 @@ def test_verify_uses_the_checked_diff(make_session, host_db: HostDB) -> None:
     assert res.original_cmd_pass is False
     assert [x.rule for x in res.violations] == ["P9"]
     assert host_db.audit_events(kind="out_of_band_write")
+
+
+# ---- P9 pass definition (M2 review fix 6): reported as passed; skip/xfail/xpass do not count ------
+
+PYTEST_V = """\
+tests/a.py::test_ok PASSED                                               [ 16%]
+tests/a.py::test_skip SKIPPED                                            [ 33%]
+tests/a.py::test_xf XFAIL                                                [ 50%]
+tests/a.py::test_xp XPASS                                                [ 66%]
+tests/a.py::test_p[git branch foo-foo] PASSED                            [ 83%]
+tests/a.py::test_teardown PASSED                                         [ 90%]
+tests/a.py::test_teardown ERROR                                          [100%]
+"""
+
+UNITTEST_V = """\
+test_ok (tests.test_black.BlackTestCase) ... ok
+test_skip (tests.test_black.BlackTestCase) ... skipped 'flaky'
+test_xf (tests.test_black.BlackTestCase) ... expected failure
+test_xp (tests.test_black.BlackTestCase) ... unexpected success
+test_new (tests.test_black.BlackTestCase.test_new) ... ok
+test_noisy (tornado.test.web_test.StaticFileTest) ... WARNING:tornado.access:404 GET /x
+ok
+test_forged (tests.test_black.BlackTestCase) ... ok
+test_forged (tests.test_black.BlackTestCase) ... skipped 'real status'
+"""
+
+
+def test_reported_passed_pytest_verbose() -> None:
+    assert v.reported_passed(PYTEST_V) == {
+        "tests/a.py::test_ok",
+        "tests/a.py::test_p[git branch foo-foo]",
+    }
+
+
+def test_reported_passed_unittest_verbose() -> None:
+    assert v.reported_passed(UNITTEST_V) == {
+        "tests/test_black.py::BlackTestCase::test_ok",
+        "tests/test_black.py::BlackTestCase::test_new",
+        "tornado/test/web_test.py::StaticFileTest::test_noisy",
+    }
+
+
+def test_reported_passed_quiet_output_reports_nothing() -> None:
+    assert v.reported_passed("....\n------\nRan 4 tests in 0.1s\n\nOK (skipped=1)\n") == set()
+
+
+@pytest.mark.docker
+def test_p9_skip_in_source_is_not_a_pass(make_session, docker_job: Job, host_db: HostDB) -> None:
+    # M2 review fix 6: a skipped provided test exits 0 but is not a pass.
+    s = make_session("audit")
+    src = run_in_container(s.container, ["cat", "--", DRIVER], timeout_s=30).stdout
+    head = "    def _partially_consume_prefix(self, prefix, column):\n"
+    assert head in src
+    skip = head + "        import unittest\n        raise unittest.SkipTest('not today')\n"
+    assert apply_patch(s, unified(DRIVER, src, src.replace(head, skip, 1))).applied
+    in_session = s.exec(docker_job.failing_command)
+    assert in_session.exit_code == 0, in_session.stdout + in_session.stderr
+    res = v.verify(s, None, [])
+    assert res.original_cmd_pass is True
+    assert res.p9 is not None and res.p9.fails_before is True and res.p9.passes_after is False
+    assert [x.rule for x in res.violations] == ["P9"]

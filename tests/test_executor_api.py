@@ -132,3 +132,61 @@ def test_session_cap(tmp_path: Path, jobs: dict[str, Job], monkeypatch: pytest.M
         manager.create("bugsinpy:black-10", "r")
     with pytest.raises(appmod.SessionLimitError):
         manager.create("bugsinpy:black-10", "r")
+
+
+# ---- trust boundary without a token (M2 review decision 4, SPEC §3) ------------------------------
+
+
+def test_unknown_session_404_on_every_endpoint(client: TestClient) -> None:
+    assert client.post("/sessions/zz/apply_patch", json={"diff": "x"}).status_code == 404
+    assert client.post("/sessions/zz/verify", json={}).status_code == 404
+
+
+def test_fifth_session_refused_429(
+    tmp_path: Path, jobs: dict[str, Job], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cifixer.executor.app as appmod
+
+    db = HostDB(tmp_path / "h.sqlite")
+    settings = load_settings(tmp_path / "x.env")
+    monkeypatch.setattr(appmod, "launch_job_container", lambda *a, **k: object())
+    monkeypatch.setattr(appmod, "ShellSession", lambda *a, **k: object())
+    c = TestClient(create_app(settings, db, jobs, SessionManager(settings, db, jobs)))
+    body = {"job_id": "bugsinpy:black-10", "run_id": "r"}
+    codes = [c.post("/sessions", json=body).status_code for _ in range(appmod.MAX_SESSIONS + 1)]
+    assert codes == [200] * appmod.MAX_SESSIONS + [429]
+
+
+def test_session_ids_are_random_128_bit(
+    tmp_path: Path, jobs: dict[str, Job], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cifixer.executor.app as appmod
+
+    calls: list[int] = []
+
+    def token_hex(n: int) -> str:
+        calls.append(n)
+        return "ab" * n
+
+    monkeypatch.setattr(appmod.secrets, "token_hex", token_hex)
+    monkeypatch.setattr(appmod, "launch_job_container", lambda *a, **k: object())
+    monkeypatch.setattr(appmod, "ShellSession", lambda *a, **k: object())
+    manager = SessionManager(load_settings(tmp_path / "x.env"), HostDB(tmp_path / "h.sqlite"), jobs)
+    assert manager.create("bugsinpy:black-10", "r") == "ab" * 16
+    assert calls == [16]
+
+
+def test_default_bind_is_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import cifixer.executor.app as appmod
+
+    seen: dict[str, object] = {}
+
+    def fake_run(app: str, **kw: object) -> None:
+        seen.update(kw, app=app)
+
+    monkeypatch.setattr(appmod.uvicorn, "run", fake_run)
+    appmod.serve()
+    assert seen["host"] == "127.0.0.1"
+    assert seen["port"] == 8700
+    assert seen["factory"] is True
+    assert seen["app"] == "cifixer.executor.app:build"
