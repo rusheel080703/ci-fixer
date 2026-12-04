@@ -126,3 +126,13 @@ def test_a1_sets_max_revisions_0(tmp_path: Path, settings: Settings) -> None:
     start = read_trace(tmp_path / "traces" / "r-test.jsonl")[0]
     assert (start.condition, start.max_revisions) == ("A1", 0)
     assert summary.stop_reason == "max_revisions"
+
+
+def test_git_sha_from_file_in_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # OpenShell does not pass image ENV into the sandbox, so the image stores the sha in a file.
+    import cifixer.agent.runner as runner
+
+    monkeypatch.delenv("CIFIXER_GIT_SHA", raising=False)
+    monkeypatch.setattr(runner, "REPO_ROOT", tmp_path)
+    (tmp_path / "GIT_SHA").write_text("abc123\n", encoding="utf-8")
+    assert runner._git_sha() == "abc123"

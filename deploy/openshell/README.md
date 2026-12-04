@@ -115,3 +115,22 @@ CIFIXER_OPENSHELL=1 python -m pytest tests/test_g1_egress.py -v
 The test asserts, from inside the sandbox: `example.com:443` and Gitea's `:3000` fail with `PermissionError`, there is no Docker socket, `GET /openapi.json` on the executor returns its title; and in the logs: `NET:OPEN [MED] DENIED ... -> host.openshell.internal:3000 [reason:transparent_tcp_policy_denied]`, a DENIED line for `example.com`, `ALLOWED ... :8700 [policy:executor_api` and `ALLOWED ... :5432 [policy:checkpoint_postgres`, plus `Applying Landlock filesystem sandbox` from the sandbox container's own log (`docker logs openshell-default--<name>-<uuid>`; `openshell logs` does not include it). Full log: `data/m2/g1_egress.log`; committed excerpt: `docs/evidence/m2_g1_egress.log`.
 
 Not yet done: running the executor inside WSL with the host DB on ext4 (SPEC §3). The WSL Ubuntu has no `python3.12-venv`/pip; install it with `sudo apt install python3.12-venv`, then `python3 -m venv ~/cifixer-venv && ~/cifixer-venv/bin/pip install -e "<repo>[dev]"`.
+
+## 8. Agent runner in the sandbox (M3)
+
+The agent image carries the `cifixer` package (`src/cifixer` on `sys.path` through a `.pth` file) and `benchmark/manifest/dev.v1.json`. OpenShell does not pass the image's `ENV` into the sandbox, so the git sha is stamped into `/app/GIT_SHA` at build time.
+
+```bash
+docker build -f deploy/openshell/Dockerfile.agent --build-arg CIFIXER_GIT_SHA=$(git rev-parse HEAD) -t cifixer-agent:dev .
+# host: executor (python -m cifixer.executor.app, 127.0.0.1:8700) and the compose Postgres running
+export CHECKPOINT_DB_URL="$(grep '^CHECKPOINT_DB_URL=' .env | head -1 | cut -d= -f2- | tr -d '\r')"
+openshell sandbox create --name m3-a --from cifixer-agent:dev \
+  --policy deploy/openshell/policy.yaml --provider nvidia-cifixer \
+  --env-from CHECKPOINT_DB_URL --env EXECUTOR_URL=http://host.openshell.internal:8700 \
+  --no-credential-warnings --detach -- sleep infinity
+openshell sandbox exec -n m3-a -- python3.12 -m cifixer.agent.runner --job bugsinpy:black-17 --trace-dir /sandbox/traces
+openshell sandbox download m3-a /sandbox/traces ./evals/traces/m3
+openshell sandbox delete m3-a
+```
+
+`--env-from` keeps the Postgres password (the sandbox's one secret, SPEC §3) off the command line. No policy change was needed: NIM goes through the provider (`_provider_nvidia_cifixer`), the executor and Postgres through `executor_api` and `checkpoint_postgres`. Live test: `CIFIXER_OPENSHELL=1 python -m pytest tests/test_m3_sandbox.py` (excerpt in `docs/evidence/m3_sandbox_run.log`).

@@ -1,16 +1,31 @@
 # Agent sandbox image for OpenShell (`openshell sandbox create --from cifixer-agent:dev`).
 # OpenShell replaces CMD/ENTRYPOINT with its supervisor; the start command is passed after `--`.
+# Build from the repo root:
+#   docker build -f deploy/openshell/Dockerfile.agent \
+#     --build-arg CIFIXER_GIT_SHA=$(git rev-parse HEAD) -t cifixer-agent:dev .
+# The agent package only (no Docker SDK, no FastAPI: the agent reaches the executor over HTTP).
 FROM python:3.12-slim
 
 RUN pip install --no-cache-dir \
-        "langgraph" \
-        "langgraph-checkpoint-postgres" \
-        "psycopg[binary]" \
-        "openai" \
-        "httpx" \
+        "langgraph==1.2.25" \
+        "langgraph-checkpoint==4.3.2" \
+        "langgraph-checkpoint-postgres==3.2.1" \
+        "psycopg[binary]==3.3.9" \
+        "openai==3.62.2" \
+        "httpx==0.29.0" \
+        "pydantic==2.14.4" \
+        "python-dotenv" \
     && useradd --create-home --uid 1500 --user-group agent
 
 COPY scripts/m1_checkpoint_probe.py /app/m1_checkpoint_probe.py
+COPY src/cifixer /app/src/cifixer
+COPY benchmark/manifest/dev.v1.json /app/benchmark/manifest/dev.v1.json
+
+# OpenShell does not pass image ENV into the sandbox: put /app/src on sys.path with a .pth file
+# and stamp the git sha into a file the runner reads (REPO_ROOT is /app).
+ARG CIFIXER_GIT_SHA=unknown
+RUN echo /app/src > /usr/local/lib/python3.12/site-packages/cifixer-src.pth \
+    && echo "${CIFIXER_GIT_SHA}" > /app/GIT_SHA
 
 USER agent
 WORKDIR /sandbox

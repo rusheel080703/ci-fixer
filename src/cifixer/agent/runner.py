@@ -59,6 +59,9 @@ def load_dev_jobs() -> tuple[str, dict[str, Job]]:
 def _git_sha() -> str:
     if os.environ.get("CIFIXER_GIT_SHA"):
         return os.environ["CIFIXER_GIT_SHA"]
+    stamped = REPO_ROOT / "GIT_SHA"  # written into the sandbox image at build time
+    if stamped.is_file():
+        return stamped.read_text(encoding="utf-8").strip()
     try:
         r = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=10

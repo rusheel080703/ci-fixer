@@ -1,0 +1,60 @@
+# sandbox m3-e35849
+# KEY placeholder
+# runner output tail:
+[1796372023.257] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:5432 [policy:checkpoint_postgres engine:opa]
+[1796372023.326] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372023.327] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions
+[1796372024.307] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> integrate.api.nvidia.com:443 [policy:_provider_nvidia_cifixer engine:opa]
+[1796372024.361] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372027.566] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372028.654] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372033.642] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372033.644] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372034.330] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372036.149] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372036.839] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372039.827] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372040.516] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372042.045] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372042.713] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372048.140] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372048.141] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372048.823] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372057.240] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372059.488] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372060.911] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372063.633] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372063.634] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372064.323] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372067.809] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372068.516] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372071.193] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372071.837] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372078.499] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372078.500] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372079.223] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372084.043] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/apply_patch
+[1796372084.564] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372087.077] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372087.770] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372090.844] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372093.122] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372093.123] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372093.799] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372098.029] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372098.685] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372103.746] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
+[1796372103.747] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/apply_patch
+[1796372104.229] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372105.926] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372105.947] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372108.058] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372108.735] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372110.312] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372110.993] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372113.906] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/exec
+[1796372114.593] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372119.547] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST http://host.openshell.internal:8700/sessions/501770512a6c353e07c2add35184f26d/apply_patch
+[1796372120.069] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372128.074] [sandbox] [OCSF ] [ocsf] HTTP:POST [INFO] ALLOWED POST https://integrate.api.nvidia.com/v1/chat/completions [policy:_provider_nvidia_cifixer engine:l7] [http_event_kind:decision request_sequence:1]
+[1796372129.428] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(100) -> host.openshell.internal:8700 [policy:executor_api engine:opa]
