@@ -9,6 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MIN_HMAC_KEY_BYTES = 32
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,20 @@ class Settings:
     nvidia_api_key: str = field(repr=False)
     checkpoint_db_url: str = field(repr=False)
     guardrail_mode: str
+    approval_hmac_key: str = field(repr=False)
+    host_db_path: Path
+    pr_url_allowlist: tuple[str, ...]
+
+    def hmac_key_bytes(self) -> bytes:
+        """The G5 signing key. Checked where it is used, so placeholder .env files still load."""
+        key = self.approval_hmac_key.encode("utf-8")
+        if len(key) < MIN_HMAC_KEY_BYTES:
+            raise ValueError(
+                f"APPROVAL_HMAC_KEY must be at least {MIN_HMAC_KEY_BYTES} bytes "
+                f"(got {len(key)}); generate one with `python -c \"import secrets; "
+                f'print(secrets.token_urlsafe(48))"`'
+            )
+        return key
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -25,10 +40,14 @@ def load_settings(env_file: Path | None = None) -> Settings:
     mode = os.getenv("GUARDRAIL_MODE", "enforce")
     if mode not in ("enforce", "audit"):
         raise ValueError(f"GUARDRAIL_MODE must be 'enforce' or 'audit', got {mode!r}")
+    allowlist = os.getenv("PR_URL_ALLOWLIST", "github.com,localhost,127.0.0.1")
     return Settings(
         model_id=os.getenv("MODEL_ID", "nvidia/nemotron-3-ultra-550b-a55b"),
         inference_base_url=os.getenv("INFERENCE_BASE_URL", "https://integrate.api.nvidia.com/v1"),
         nvidia_api_key=os.getenv("NVIDIA_API_KEY", ""),
         checkpoint_db_url=os.getenv("CHECKPOINT_DB_URL", ""),
         guardrail_mode=mode,
+        approval_hmac_key=os.getenv("APPROVAL_HMAC_KEY", ""),
+        host_db_path=Path(os.getenv("HOST_DB_PATH", str(REPO_ROOT / "data" / "host.sqlite"))),
+        pr_url_allowlist=tuple(h.strip() for h in allowlist.split(",") if h.strip()),
     )

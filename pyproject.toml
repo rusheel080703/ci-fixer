@@ -28,6 +28,7 @@ dev = [
     "pytest",
     "ruff",
     "pypdf",
+    "pyyaml",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -48,3 +49,7 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "docker: needs Docker Desktop and the job images (skipped otherwise)",
+    "openshell: needs OpenShell in WSL; runs only with CIFIXER_OPENSHELL=1",
+]
