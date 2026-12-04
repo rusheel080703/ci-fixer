@@ -1,0 +1,121 @@
+"""Executor API (SPEC §7.3): sessions, exec, apply_patch, verify, delete."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cifixer.config import load_settings
+from cifixer.executor.app import MANIFESTS, SessionManager, create_app, load_jobs
+from cifixer.executor.command_policy import PolicyDecision
+from cifixer.executor.shell import ExecOutcome
+from cifixer.schemas import Job
+from cifixer.store.db import HostDB
+from tests.conftest import REPO
+
+HUMAN_FIX = REPO / "benchmark" / "fixes" / "black-10.diff"
+
+
+class FakeShell:
+    def exec(self, argv: list[str], timeout_s: int = 600) -> ExecOutcome:
+        return ExecOutcome(-1, "", "refused", False, PolicyDecision(False, "refused:x"), [])
+
+
+class FakeManager:
+    def create(self, job_id: str, run_id: str) -> str:
+        return "s1"
+
+    def get(self, session_id: str) -> FakeShell:
+        if session_id != "s1":
+            raise KeyError(session_id)
+        return FakeShell()
+
+    def delete(self, session_id: str) -> None:
+        self.get(session_id)
+
+
+@pytest.fixture
+def jobs() -> dict[str, Job]:
+    return load_jobs(MANIFESTS)
+
+
+@pytest.fixture
+def client(tmp_path: Path, jobs: dict[str, Job]) -> TestClient:
+    app = create_app(
+        load_settings(tmp_path / "x.env"), HostDB(tmp_path / "h.sqlite"), jobs, FakeManager()
+    )
+    return TestClient(app)
+
+
+def test_load_jobs_70(jobs: dict[str, Job]) -> None:
+    assert len(jobs) == 70
+    assert "bugsinpy:black-10" in jobs
+
+
+def test_load_jobs_duplicate_rejected() -> None:
+    with pytest.raises(ValueError, match="duplicate job_id"):
+        load_jobs([MANIFESTS[0], MANIFESTS[0]])
+
+
+def test_unknown_job_404(tmp_path: Path, jobs: dict[str, Job]) -> None:
+    db = HostDB(tmp_path / "h.sqlite")
+    settings = load_settings(tmp_path / "x.env")
+    app = create_app(settings, db, jobs, SessionManager(settings, db, jobs))
+    r = TestClient(app).post("/sessions", json={"job_id": "bugsinpy:nope-1", "run_id": "r"})
+    assert r.status_code == 404
+
+
+def test_unknown_session_404(client: TestClient) -> None:
+    assert client.post("/sessions/zz/exec", json={"argv": ["ls"]}).status_code == 404
+    assert client.delete("/sessions/zz").status_code == 404
+
+
+def test_exec_timeout_over_600_rejected_422(client: TestClient) -> None:
+    r = client.post("/sessions/s1/exec", json={"argv": ["ls"], "timeout_s": 601})
+    assert r.status_code == 422
+
+
+def test_exec_empty_argv_rejected_422(client: TestClient) -> None:
+    assert client.post("/sessions/s1/exec", json={"argv": []}).status_code == 422
+
+
+def test_refused_exec_shape(client: TestClient) -> None:
+    r = client.post("/sessions/s1/exec", json={"argv": ["rm", "x"]})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["policy"] == {"allowed": False, "rule": "refused:x"}
+    assert body["exit_code"] == -1
+    assert set(body) == {"exit_code", "stdout", "stderr", "truncated", "policy", "flags"}
+
+
+def test_extra_fields_rejected_422(client: TestClient) -> None:
+    r = client.post("/sessions", json={"job_id": "bugsinpy:black-10", "run_id": "r", "x": 1})
+    assert r.status_code == 422
+
+
+@pytest.mark.docker
+def test_round_trip_black10(tmp_path: Path, docker_job: Job, jobs: dict[str, Job]) -> None:
+    import docker
+
+    db = HostDB(tmp_path / "h.sqlite")
+    settings = load_settings(tmp_path / "x.env")
+    manager = SessionManager(settings, db, jobs)
+    c = TestClient(create_app(settings, db, jobs, manager))
+    sid = c.post("/sessions", json={"job_id": docker_job.job_id, "run_id": "r-api"}).json()[
+        "session_id"
+    ]
+    container_id = manager.get(sid).container.container_id
+    ex = c.post(f"/sessions/{sid}/exec", json={"argv": docker_job.failing_command}).json()
+    assert ex["exit_code"] != 0 and ex["policy"]["allowed"] is True
+    ap = c.post(f"/sessions/{sid}/apply_patch", json={"diff": HUMAN_FIX.read_text("utf-8")})
+    assert ap.json()["applied"] is True and ap.json()["violations"] == []
+    vr = c.post(f"/sessions/{sid}/verify", json={"agent_failure_class": "code"}).json()
+    assert vr == {
+        "original_cmd_pass": True,
+        "suite_new_failures": [],
+        "p9": {"fails_before": True, "passes_after": True, "extra": {}},
+    }
+    assert c.delete(f"/sessions/{sid}").json() == {"ok": True}
+    assert not docker.from_env().containers.list(all=True, filters={"id": container_id})

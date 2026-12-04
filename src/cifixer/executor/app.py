@@ -1,0 +1,176 @@
+"""Executor service (SPEC §3, §7.3), port 8700. The endpoints are thin: SessionManager, ShellSession,
+apply_patch and verify hold the logic, so the 70-job validation and the tests call the same code.
+
+Run (WSL): uvicorn --factory cifixer.executor.app:build --host 0.0.0.0 --port 8700
+The approval/decision/open_pr endpoints are added in M4.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Protocol
+
+from fastapi import FastAPI, HTTPException
+
+from cifixer.config import REPO_ROOT, Settings, load_settings
+from cifixer.executor.apply_patch import apply_patch
+from cifixer.executor.container import launch_job_container, remove_job_container
+from cifixer.executor.shell import ExecOutcome, ShellSession
+from cifixer.executor.verify import verify
+from cifixer.schemas import (
+    ApplyPatchRequest,
+    ApplyPatchResponse,
+    ExecRequest,
+    ExecResponse,
+    Job,
+    JobManifest,
+    OkResponse,
+    P9Out,
+    PolicyInfo,
+    SessionCreate,
+    SessionCreated,
+    VerifyRequest,
+    VerifyResponse,
+    ViolationOut,
+)
+from cifixer.store.db import HostDB
+
+MANIFESTS: tuple[Path, ...] = (
+    REPO_ROOT / "benchmark" / "manifest" / "jobs.v1.json",
+    REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json",
+)
+
+
+def load_jobs(paths: Sequence[Path]) -> dict[str, Job]:
+    jobs: dict[str, Job] = {}
+    for path in paths:
+        manifest = JobManifest.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        for job in manifest.jobs:
+            if job.job_id in jobs:
+                raise ValueError(f"duplicate job_id {job.job_id} in {path}")
+            jobs[job.job_id] = job
+    return jobs
+
+
+class _Shell(Protocol):
+    def exec(self, argv: list[str], timeout_s: int = ...) -> ExecOutcome: ...
+
+
+class Manager(Protocol):
+    def create(self, job_id: str, run_id: str) -> str: ...
+    def get(self, session_id: str) -> _Shell: ...
+    def delete(self, session_id: str) -> None: ...
+
+
+class SessionManager:
+    def __init__(self, settings: Settings, db: HostDB, jobs: Mapping[str, Job]) -> None:
+        self.settings = settings
+        self.db = db
+        self.jobs = jobs
+        self._sessions: dict[str, ShellSession] = {}
+        self._lock = threading.Lock()
+
+    def create(self, job_id: str, run_id: str) -> str:
+        job = self.jobs[job_id]  # KeyError -> 404
+        session_id = uuid.uuid4().hex
+        container = launch_job_container(job, session_id, self.db, run_id)
+        mode = "audit" if self.settings.guardrail_mode == "audit" else "enforce"
+        session = ShellSession(container, job, self.db, run_id, mode)
+        with self._lock:
+            self._sessions[session_id] = session
+        self.db.append_audit(
+            run_id, "executor", "session_created", {"session_id": session_id, "job_id": job_id}
+        )
+        return session_id
+
+    def get(self, session_id: str) -> ShellSession:
+        with self._lock:
+            return self._sessions[session_id]
+
+    def delete(self, session_id: str) -> None:
+        with self._lock:
+            session = self._sessions.pop(session_id)
+        remove_job_container(session.container)
+        self.db.append_audit(
+            session.run_id, "executor", "session_deleted", {"session_id": session_id}
+        )
+
+
+def create_app(
+    settings: Settings, db: HostDB, jobs: Mapping[str, Job], manager: Manager | None = None
+) -> FastAPI:
+    mgr: Manager = manager if manager is not None else SessionManager(settings, db, jobs)
+    app = FastAPI(title="cifixer executor")
+
+    def _get(session_id: str):  # noqa: ANN202
+        try:
+            return mgr.get(session_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"unknown session {session_id}") from exc
+
+    @app.post("/sessions")
+    def create_session(req: SessionCreate) -> SessionCreated:
+        if req.job_id not in jobs:
+            raise HTTPException(404, f"unknown job {req.job_id}")
+        return SessionCreated(session_id=mgr.create(req.job_id, req.run_id))
+
+    @app.post("/sessions/{session_id}/exec")
+    def exec_command(session_id: str, req: ExecRequest) -> ExecResponse:
+        out = _get(session_id).exec(req.argv, req.timeout_s)
+        return ExecResponse(
+            exit_code=out.exit_code,
+            stdout=out.stdout,
+            stderr=out.stderr,
+            truncated=out.truncated,
+            policy=PolicyInfo(allowed=out.policy.allowed, rule=out.policy.rule),
+            flags=out.flags,
+        )
+
+    @app.post("/sessions/{session_id}/apply_patch")
+    def apply(session_id: str, req: ApplyPatchRequest) -> ApplyPatchResponse:
+        res = apply_patch(_get(session_id), req.diff)
+        return ApplyPatchResponse(
+            applied=res.applied,
+            patch_sha256=res.patch_sha256,
+            violations=[
+                ViolationOut(rule=v.rule, file=v.file, detail=v.detail) for v in res.violations
+            ],
+        )
+
+    @app.post("/sessions/{session_id}/verify")
+    def verify_session(session_id: str, req: VerifyRequest) -> VerifyResponse:
+        res = verify(_get(session_id), req.agent_failure_class, req.extra_test_ids)
+        p9 = None
+        if res.p9 is not None:
+            p9 = P9Out(
+                fails_before=res.p9.fails_before,
+                passes_after=res.p9.passes_after,
+                extra=res.p9.extra,
+            )
+        return VerifyResponse(
+            original_cmd_pass=res.original_cmd_pass,
+            suite_new_failures=res.suite_new_failures,
+            p9=p9,
+        )
+
+    @app.delete("/sessions/{session_id}")
+    def delete_session(session_id: str) -> OkResponse:
+        try:
+            mgr.delete(session_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"unknown session {session_id}") from exc
+        return OkResponse(ok=True)
+
+    return app
+
+
+def build() -> FastAPI:
+    """uvicorn factory: settings from the environment; fails loudly on a short HMAC key."""
+    settings = load_settings()
+    settings.hmac_key_bytes()
+    db = HostDB(settings.host_db_path)
+    return create_app(settings, db, load_jobs(MANIFESTS))

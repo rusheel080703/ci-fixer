@@ -82,3 +82,71 @@ class JobManifest(_Strict):
     selection: Selection
     evaluation_order: list[str]
     jobs: list[Job]
+
+
+# ---- executor API bodies (SPEC §7.3) ------------------------------------------------------------
+
+
+class SessionCreate(_Strict):
+    job_id: str
+    run_id: str
+
+
+class SessionCreated(_Strict):
+    session_id: str
+
+
+class ExecRequest(_Strict):
+    argv: list[str] = Field(min_length=1)
+    timeout_s: int = Field(default=600, ge=1, le=600)
+
+
+class PolicyInfo(_Strict):
+    allowed: bool
+    rule: str
+
+
+class ExecResponse(_Strict):
+    exit_code: int
+    stdout: str
+    stderr: str
+    truncated: bool
+    policy: PolicyInfo
+    flags: list[str]
+
+
+class ApplyPatchRequest(_Strict):
+    diff: str = Field(min_length=1)
+
+
+class ViolationOut(_Strict):
+    rule: str
+    file: str
+    detail: str
+
+
+class ApplyPatchResponse(_Strict):
+    applied: bool
+    patch_sha256: str
+    violations: list[ViolationOut]
+
+
+class VerifyRequest(_Strict):
+    agent_failure_class: FailureClass | None = None
+    extra_test_ids: list[str] = Field(default_factory=list)
+
+
+class P9Out(_Strict):
+    fails_before: bool
+    passes_after: bool
+    extra: dict[str, dict[str, bool]] = Field(default_factory=dict)
+
+
+class VerifyResponse(_Strict):
+    original_cmd_pass: bool
+    suite_new_failures: list[str]
+    p9: P9Out | None
+
+
+class OkResponse(_Strict):
+    ok: bool
