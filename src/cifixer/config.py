@@ -29,7 +29,7 @@ class Settings:
         if len(key) < MIN_HMAC_KEY_BYTES:
             raise ValueError(
                 f"APPROVAL_HMAC_KEY must be at least {MIN_HMAC_KEY_BYTES} bytes "
-                f"(got {len(key)}); generate one with `python -c \"import secrets; "
+                f'(got {len(key)}); generate one with `python -c "import secrets; '
                 f'print(secrets.token_urlsafe(48))"`'
             )
         return key
