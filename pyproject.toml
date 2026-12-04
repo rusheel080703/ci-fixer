@@ -52,4 +52,6 @@ pythonpath = ["."]
 markers = [
     "docker: needs Docker Desktop and the job images (skipped otherwise)",
     "openshell: needs OpenShell in WSL; runs only with CIFIXER_OPENSHELL=1",
+    "postgres: needs the compose Postgres (checkpoints-db); skipped otherwise",
+    "live: needs a running executor, Docker and NIM; runs only with CIFIXER_LIVE=1",
 ]

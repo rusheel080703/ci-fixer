@@ -6,7 +6,8 @@ docs/assignment/
 
 # Runtime state and large outputs
 data/
-evals/traces/
+evals/traces/*
+!evals/traces/m3/
 
 # BugsInPy clone and project mirrors (M1)
 benchmark/vendor/

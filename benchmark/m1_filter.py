@@ -38,7 +38,8 @@ from benchmark.m1_metadata_count import (
     update_funnel_section,
 )
 from cifixer.executor.container import exec_argv
-from cifixer.executor.verify import (  # noqa: F401 - re-exported for tests and callers
+from cifixer.schemas import FailureSignature, Filters, HumanFix, Job, JobManifest, Selection
+from cifixer.testoutput import (  # noqa: F401 - re-exported for tests and callers
     _E_LINE,
     _EXC,
     _LOCATION,
@@ -56,7 +57,6 @@ from cifixer.executor.verify import (  # noqa: F401 - re-exported for tests and 
     parse_failure_signature,
     to_node_id,
 )
-from cifixer.schemas import FailureSignature, Filters, HumanFix, Job, JobManifest, Selection
 
 FILTER_LOG = DATA_DIR / "filter.jsonl"
 OUTPUT_TAIL_CHARS = 4000

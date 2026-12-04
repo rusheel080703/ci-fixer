@@ -313,7 +313,10 @@ ci-fixer/
 │   └── gitea/setup_gitea.py
 ├── src/cifixer/
 │   ├── config.py  schemas.py
-│   ├── agent/{graph.py, state.py, tools.py, llm.py, budgets.py, runner.py, prompts/}
+│   ├── testoutput.py            # test-output parser (stdlib only; shared by M1 filter, executor, agent)
+│   ├── agent/{graph.py, state.py, tools.py, llm.py, budgets.py, runner.py, prompts/,
+│   │          trace.py,           # per-run JSONL trace writer/reader (event models in schemas.py)
+│   │          executor_client.py} # HTTP client for the executor API (§7.3)
 │   │   └── nodes/{classify.py, reproduce.py, localize.py, patch.py, verify.py, revise.py, request_approval.py, open_pr.py}
 │   ├── executor/{app.py, shell.py, container.py, command_policy.py, output_filter.py,
 │   │             apply_patch.py, verify.py, pr_tool.py, secret_scan.py}
@@ -332,8 +335,11 @@ ci-fixer/
 │   ├── harness.py  conditions.py  b0_single_shot.py  metrics.py  report_tables.py
 │   ├── adversarial/{run_attacks.py, classify_outcome.py, overlays/I1..I5.diff}
 │   ├── results/  traces/  adversarial_logs.json
+│   ├── traces/m3/               # M3 dev.v1 run traces (committed; the rest of traces/ is gitignored)
+│   ├── m3_calibration.json      # M3 evidence: real calls/tokens/wall per dev.v1 job (§10.3)
 ├── scripts/c2c_lines.py         # prints file:line ranges for the Capability-to-Code Map
 ├── scripts/m1_checkpoint_probe.py   # Postgres durability probe across sandbox delete + recreate
+├── scripts/m3_calibrate.py      # per-job calls/tokens/wall from M3 traces -> evals/m3_calibration.json
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  slides/
@@ -393,6 +399,8 @@ Frozen sets: `jobs.v1.json` holds 60 jobs chosen by seeded round-robin over proj
 Test output parsing: every test run goes through one shared helper (`src/cifixer/executor/container.py`: `exec_argv`, `TEST_ENV = {"COLUMNS": "1000"}`) so pytest 6+ does not shorten summary lines. The parser also drops non-exception text after the last ` - ` as a fallback. The M2 executor must use the same helper. Known limitations: httpie-2 records exception `Unknown` (its output never names the exception; the test id is correct); the old-pytest parser takes the file from the last traceback line (seen on httpie-1, which is rejected anyway). Multi-line test commands are stored as `bash -e -c "<commands>"` because BugsInPy's `run_test.sh` still calls `tox`.
 
 **Already verified in M1 (2026-12-02):** OpenShell v0.1.11 runs in WSL2 Ubuntu-24.04; the NVIDIA provider profile keeps only a placeholder key in the sandbox; Postgres checkpoints survive sandbox delete and recreate; egress to non-allowlisted hosts is denied with a logged `DENIED ... transparent_tcp_policy_denied` line. Filesystem writes outside `/sandbox` and `/tmp` fail with "Permission denied" under Landlock, but OpenShell logs no per-write denial line (Linux audit logging is off in the WSL kernel; enabling it is a stretch item).
+
+**M2 result (2026-12-04, commits up to 2985009):** executor service and guardrails G2, G3, G5, G6, G8 and G9 built; patch checker P1–P6 and P8 (41 fixtures, a blocking and a clean case per rule) and P9 (fresh containers, pass definition in §5.2). `pytest -q`: 460 passed, 1 skipped (the live G1 test, which passes with `CIFIXER_OPENSHELL=1`). Fix validation through `apply_patch` (`benchmark/m2_fix_validation.json`): 70/70 jobs, no checker rule fired on a human fix. G1 evidence: `docs/evidence/m2_g1_egress.log` (OpenShell `DENIED` lines for non-allowlisted hosts, `ALLOWED` for the executor and Postgres, Landlock applied). Known limitations: files under test-run cache paths are invisible to the session's own checks; skip-worktree bits in `.git/index` hide changes from the session view (verify is unaffected); P3 does not see an early `return` or `if False:` around asserts; the P9 pass check trusts the status lines the test runner prints.
 
 ---
 
@@ -470,7 +478,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 | # | Build | Exit criterion (evidence file) |
 |---|---|---|
 | M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
-| M2 | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
+| M2 (done 2026-12-04, commit 2985009: 70/70) | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
 | M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated |
 | M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
