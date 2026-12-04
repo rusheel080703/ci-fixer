@@ -100,6 +100,11 @@ def _executor_rule(argv: Sequence[str]) -> str:
                 if not paths or not all(_relative_inside(p) for p in paths):
                     return "refused:internal_rm_path"
             return "allowed:internal"
+    # P9 runs agent-added tests by node id: `python -m pytest <id> ...`, ids only, no options.
+    if t[:3] == ("python", "-m", "pytest") and len(t) > 3:
+        ids = t[3:]
+        if all(not i.startswith("-") and _relative_inside(i.split("::", 1)[0]) for i in ids):
+            return "allowed:internal_extra_tests"
     return "refused:internal_not_listed"
 
 

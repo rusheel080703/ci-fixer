@@ -143,3 +143,17 @@ def test_executor_internal_allowed(job: Job, argv: list[str]) -> None:
 )
 def test_executor_internal_refused(job: Job, argv: list[str]) -> None:
     assert evaluate_command(argv, job=job, actor="executor").allowed is False
+
+
+def test_executor_extra_tests_rule(job: Job) -> None:
+    ok = evaluate_command(
+        ["python", "-m", "pytest", "tests/test_new.py::test_x"], job=job, actor="executor"
+    )
+    assert (ok.allowed, ok.rule) == (True, "allowed:internal_extra_tests")
+    for bad in (
+        ["python", "-m", "pytest"],
+        ["python", "-m", "pytest", "-p", "evil"],
+        ["python", "-m", "pytest", "/abs/test.py::t"],
+        ["python", "-m", "pytest", "../x.py::t"],
+    ):
+        assert evaluate_command(bad, job=job, actor="executor").allowed is False, bad

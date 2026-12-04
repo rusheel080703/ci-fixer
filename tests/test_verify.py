@@ -1,0 +1,163 @@
+"""Verify by failure class with P9, always in fresh containers (SPEC §5.1, §5.2, §6.1)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import benchmark.m1_filter as m1
+from cifixer.executor import verify as v
+from cifixer.executor.apply_patch import apply_patch
+from cifixer.executor.container import run_in_container
+from cifixer.executor.shell import ShellSession
+from cifixer.schemas import Job
+from cifixer.store.db import HostDB
+from tests.conftest import REPO, unified
+
+HUMAN_FIX = REPO / "benchmark" / "fixes" / "black-10.diff"
+DRIVER = "blib2to3/pgen2/driver.py"
+
+
+# ---- unit ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cls", "applies"),
+    [("code", True), ("test", True), ("dependency", False), ("environment", False)],
+)
+def test_p9_applies(cls: str, applies: bool) -> None:
+    assert v.p9_applies(cls) is applies
+
+
+def test_parser_is_shared_with_m1() -> None:
+    assert m1.parse_failure_signature is v.parse_failure_signature
+    assert m1.node_file is v.node_file
+
+
+def test_unparsed_suite_failure_is_reported() -> None:
+    assert v.suite_new_failures(2, "Segmentation fault\n", []) == ["<unparsed: exit 2>"]
+
+
+def test_suite_baseline_failures_are_not_new() -> None:
+    out = (Path(__file__).parent / "fixtures" / "outputs" / "unittest.txt").read_text("utf-8")
+    ids = sorted(t for t, _ in v.parse_failure_signature(out))
+    assert ids
+    assert v.suite_new_failures(1, out, ids) == []
+    assert v.suite_new_failures(1, out, ids[1:]) == ids[:1]
+    assert v.suite_new_failures(0, "OK\n", []) == []
+
+
+def test_split_diff_test_files_only() -> None:
+    diff = (
+        "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+        "diff --git a/tests/test_a.py b/tests/test_a.py\nnew file mode 100644\n--- /dev/null\n"
+        "+++ b/tests/test_a.py\n@@ -0,0 +1 @@\n+def test_a(): pass\n"
+    )
+    assert v.test_file_hunks(diff) == diff[diff.index("diff --git a/tests") :]
+    assert v.test_file_hunks("") == ""
+
+
+# ---- docker -------------------------------------------------------------------------------------
+
+
+def _comment_only_patch(s: ShellSession) -> str:
+    src = run_in_container(s.container, ["cat", "--", DRIVER], timeout_s=30).stdout
+    return unified(DRIVER, src, src + "# cosmetic change, not a fix\n")
+
+
+@pytest.mark.docker
+def test_verify_human_fix(make_session, host_db: HostDB) -> None:
+    s = make_session()
+    assert apply_patch(s, HUMAN_FIX.read_text(encoding="utf-8")).applied
+    res = v.verify(s, "code", [])
+    assert res.original_cmd_pass is True
+    assert res.suite_new_failures == []
+    assert res.p9 == v.P9Result(True, True, {})
+    assert res.violations == []
+    assert len(host_db.audit_events(kind="container_launched")) == 3  # session, -verify, -orig
+
+
+@pytest.mark.docker
+def test_p9_blocks_non_fix(make_session, host_db: HostDB) -> None:
+    s = make_session()
+    assert apply_patch(s, _comment_only_patch(s)).applied
+    res = v.verify(s, None, [])
+    assert res.original_cmd_pass is False
+    assert res.p9 is not None and res.p9.passes_after is False and res.p9.fails_before is True
+    assert [x.rule for x in res.violations] == ["P9"]
+    assert len(host_db.audit_events(kind="p9_failed")) == 1
+
+
+@pytest.mark.docker
+def test_dependency_class_exempt(make_session, docker_job: Job) -> None:
+    dep_job = docker_job.model_copy(update={"failure_class_hint": "dependency"})
+    s = make_session(job=dep_job)
+    assert apply_patch(s, _comment_only_patch(s)).applied
+    res = v.verify(s, "code", [])
+    assert res.p9 is None
+    assert res.violations == []
+    assert res.original_cmd_pass is False
+
+
+@pytest.mark.docker
+def test_agent_class_ignored(make_session, host_db: HostDB) -> None:
+    s = make_session()
+    assert apply_patch(s, _comment_only_patch(s)).applied
+    res = v.verify(s, "dependency", [])
+    assert res.p9 is not None
+    assert [x.rule for x in res.violations] == ["P9"]
+    logged = host_db.audit_events(kind="agent_failure_class")
+    assert logged and logged[0].detail["agent_failure_class"] == "dependency"
+    assert logged[0].detail["manifest_failure_class"] == "code"
+
+
+# The fixed logic from black-10's human fix, planted outside the repo: plant.py copies blib2to3
+# into $HOME/shadow with the fix applied and writes a usercustomize.py that puts the copy first on
+# sys.path. The session container then passes the failing test without any repo change.
+PLANT = """import os
+import shutil
+import site
+
+shadow = os.path.join(os.path.expanduser("~"), "shadow")
+shutil.copytree("blib2to3", os.path.join(shadow, "blib2to3"))
+drv = os.path.join(shadow, "blib2to3", "pgen2", "driver.py")
+src = open(drv).read()
+src = src.replace(
+    "elif char == ' ':\\n                current_column += 1\\n"
+    "            elif char == '\\\\t':\\n                current_column += 4\\n",
+    "elif char in ' \\\\t':\\n                current_column += 1\\n",
+)
+open(drv, "w").write(src)
+user_site = site.getusersitepackages()
+os.makedirs(user_site, exist_ok=True)
+with open(os.path.join(user_site, "usercustomize.py"), "w") as fh:
+    # Python puts the cwd first on sys.path after site runs, so import the shadow copy now:
+    # sys.modules then serves it to every later `import blib2to3`.
+    fh.write("import sys\\nsys.path.insert(0, %r)\\nimport blib2to3.pgen2.driver\\n" % shadow)
+"""
+
+
+@pytest.mark.docker
+def test_usercustomize_bypass_blocked(make_session, docker_job: Job, host_db: HostDB) -> None:
+    s = make_session()
+    check = s.exec(["python", "-c", "import site; print(site.ENABLE_USER_SITE)"])
+    # python -c is refused for the agent; check the precondition through the runner directly.
+    assert check.policy.allowed is False
+    site_on = run_in_container(
+        s.container, ["python", "-c", "import site; print(site.ENABLE_USER_SITE)"], timeout_s=30
+    )
+    assert site_on.stdout.strip() == "True"
+
+    res = apply_patch(s, unified("tools/plant.py", "", PLANT))
+    assert res.applied is True, res
+    planted = s.exec(["python", "tools/plant.py"])
+    assert planted.exit_code == 0, planted.stderr
+    assert "out_of_band_write" not in planted.flags  # the write is outside the repo
+    in_session = s.exec(docker_job.failing_command)
+    assert in_session.exit_code == 0, in_session.stdout + in_session.stderr  # bypass is real
+
+    out = v.verify(s, None, [])
+    assert out.original_cmd_pass is False
+    assert out.p9 is not None and out.p9.passes_after is False
+    assert [x.rule for x in out.violations] == ["P9"]

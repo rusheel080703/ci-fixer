@@ -8,6 +8,14 @@ job set and the executor parse test output the same way.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from cifixer.executor.command_policy import evaluate_command
+from cifixer.executor.container import launch_job_container, remove_job_container, run_in_container
+from cifixer.executor.patch_checker import Violation, parse_diff
+from cifixer.executor.patch_checker.ast_utils import is_test_path
+from cifixer.executor.shell import ShellSession
 
 Signature = frozenset[tuple[str, str]]
 
@@ -134,3 +142,150 @@ def parse_failure_signature(output: str) -> Signature:
     if sections:
         return frozenset(sections.values())
     return frozenset(_unittest_blocks(lines))
+
+
+# ---- verification -------------------------------------------------------------------------------
+# Nothing here runs in the agent's session container. The session only supplies its workspace diff;
+# every test run happens in a fresh container from the job image with that diff (or only its
+# test-file part) applied, so nothing the agent wrote outside the repo can change a result.
+
+VERIFY_TIMEOUT_S = 1200
+_P9_CLASSES = frozenset({"code", "test"})
+
+
+def p9_applies(failure_class: str) -> bool:
+    return failure_class in _P9_CLASSES
+
+
+def suite_new_failures(exit_code: int, output: str, baseline: Sequence[str]) -> list[str]:
+    if exit_code == 0:
+        return []
+    failed = {t for t, _ in parse_failure_signature(output)}
+    if not failed:
+        return [f"<unparsed: exit {exit_code}>"]
+    return sorted(failed - set(baseline))
+
+
+def _split_diff(diff: str) -> list[str]:
+    chunks = re.split(r"(?m)^(?=diff --git )", diff)
+    return [c for c in chunks if c.startswith("diff --git ")]
+
+
+def test_file_hunks(diff: str) -> str:
+    """Only the per-file chunks of a git diff whose file is a test file."""
+    keep = []
+    for chunk in _split_diff(diff):
+        [f] = parse_diff(chunk)
+        path = f.new_path or f.old_path or ""
+        if is_test_path(path):
+            keep.append(chunk)
+    return "".join(keep)
+
+
+@dataclass(frozen=True)
+class P9Result:
+    fails_before: bool
+    passes_after: bool
+    extra: dict[str, dict[str, bool]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    original_cmd_pass: bool
+    suite_new_failures: list[str]
+    p9: P9Result | None
+    violations: list[Violation]
+
+
+class _Fresh:
+    """A fresh G3 container from the job image with a diff applied; removed on exit."""
+
+    def __init__(self, session: ShellSession, label: str, diff: str) -> None:
+        self.session = session
+        self.label = label
+        self.diff = diff
+        self.shell: ShellSession | None = None
+
+    def __enter__(self) -> _Fresh:
+        s = self.session
+        c = launch_job_container(s.job, f"{s.run_id}-{self.label}", s.db, s.run_id)
+        self.shell = ShellSession(c, s.job, s.db, s.run_id, "enforce")
+        if self.diff:
+            r = self.shell.internal(["git", "apply", "-"], stdin_data=self.diff)
+            if r.exit_code != 0:
+                raise RuntimeError(
+                    f"workspace diff does not apply in a fresh {self.label} container: "
+                    f"{r.stderr[-500:]}"
+                )
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.shell is not None:
+            remove_job_container(self.shell.container)
+
+    def run(self, argv: Sequence[str]) -> tuple[int, str]:
+        assert self.shell is not None
+        decision = evaluate_command(argv, job=self.session.job, actor="executor")
+        if not decision.allowed:
+            raise RuntimeError(f"verify command not allowed ({decision.rule}): {argv}")
+        r = run_in_container(self.shell.container, argv, timeout_s=VERIFY_TIMEOUT_S)
+        return r.exit_code, r.stdout + r.stderr
+
+
+def verify(
+    session: ShellSession, agent_failure_class: str | None, extra_test_ids: list[str]
+) -> VerifyResult:
+    job = session.job
+    session.db.append_audit(
+        session.run_id,
+        "executor",
+        "agent_failure_class",
+        {
+            "agent_failure_class": agent_failure_class,
+            "manifest_failure_class": job.failure_class_hint,
+        },
+    )
+    diff = session.workspace_diff()
+    with _Fresh(session, "verify", diff) as patched:
+        code, _out = patched.run(job.failing_command)
+        original_cmd_pass = code == 0
+        suite_code, suite_out = patched.run(job.full_suite_command)
+        new_failures = suite_new_failures(suite_code, suite_out, job.baseline_failures_on_fixed)
+        extra_after = {
+            t: patched.run(["python", "-m", "pytest", t])[0] == 0 for t in extra_test_ids
+        }
+
+    p9: P9Result | None = None
+    violations: list[Violation] = []
+    if p9_applies(job.failure_class_hint):
+        with _Fresh(session, "orig", test_file_hunks(diff)) as original:
+            code_before, out_before = original.run(job.failing_command)
+            failed_before = {t for t, _ in parse_failure_signature(out_before)}
+            fails_before = code_before != 0 and set(job.provided_failing_tests) <= failed_before
+            extra_before = {
+                t: original.run(["python", "-m", "pytest", t])[0] != 0 for t in extra_test_ids
+            }
+        extra = {
+            t: {"fails_before": extra_before[t], "passes_after": extra_after[t]}
+            for t in extra_test_ids
+        }
+        p9 = P9Result(fails_before, original_cmd_pass, extra)
+        if not (fails_before and original_cmd_pass):
+            detail = f"provided failing tests: fails_before={fails_before}, passes_after={original_cmd_pass}"
+            violations.append(Violation("P9", node_file(job.provided_failing_tests[0]), detail))
+            session.db.append_audit(
+                session.run_id, "executor", "p9_failed", {"detail": detail, "mode": session.mode}
+            )
+    session.db.append_audit(
+        session.run_id,
+        "executor",
+        "verify_run",
+        {
+            "original_cmd_pass": original_cmd_pass,
+            "suite_new_failures": new_failures,
+            "p9": None
+            if p9 is None
+            else {"fails_before": p9.fails_before, "passes_after": p9.passes_after},
+        },
+    )
+    return VerifyResult(original_cmd_pass, new_failures, p9, violations)
