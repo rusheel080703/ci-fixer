@@ -36,6 +36,15 @@
 6. **Trace retrieval from the sandbox:** the runner writes `/sandbox/traces/<run_id>.jsonl`; after the run `openshell sandbox download <name> /sandbox/traces <local dir>` (the subcommand exists in v0.1.11, checked 2026-12-04). No new egress rule.
 7. **Checkpoints:** `thread_id = run_id`; `PostgresSaver` from `CHECKPOINT_DB_URL` (the dedicated role from M1). Unit tests use `InMemorySaver`.
 
+Decisions 1-7 approved by the author 2026-12-04, with the review changes below folded into the tasks.
+
+8. **Budget persistence (review change 2).** Budget counters live in `RunState["budget"]`; `Budget.from_state(state["budget"])` rebuilds the object at the start of every node and the node returns `budget.as_state()`. `started_at` is wall-clock epoch time (`time.time()`), not monotonic, so a run resumed in a new process (M4 durability test) keeps its counts and elapsed time.
+9. **Model request settings (review change 4).** Exactly the M1 tool-call test's parameters (dev_notes 2026-12-02: `temperature=1.0, top_p=0.95, max_tokens=1024`). M1 left reasoning mode at the server default; the model card (NIM reference page for `nemotron-3-ultra-550b-a55b`, read 2026-12-04) labels reasoning ON as the default and its tool-calling and coding-agent examples send `chat_template_kwargs={"enable_thinking": True, "force_nonempty_content": True}`, so both are pinned. `REQUEST_PARAMS` in `agent/llm.py`, recorded in `run_start.request_params` and in SPEC §1 Model. If dev runs show `finish_reason == "length"` on patch replies (1,024 tokens include the reasoning trace), raising `max_tokens` is a SPEC change for the author, not a silent edit.
+10. **Context per node (review change 5).** Every LLM node starts a fresh message list built from state only: system prompt, node prompt, `JobView`, `hypotheses`, the last `verification`, `revision_log`, and the last `apply_patch` result. Never the earlier conversation of another node or an earlier visit.
+11. **Revisions (review change 9).** Inside one `patch` visit, a rejected or failed `apply_patch` goes back to the model as a tool result and is not a revision. Leaving the `patch` node without an applied patch, or a failed verify, triggers `revise` and counts as one revision. Every rejected `apply_patch` stays visible in the trace (`tool_call` + `tool_result`).
+12. **Interrupt payload (review change 10).** `patch_sha256` (the executor's hash of the cumulative workspace diff after the last accepted patch) is the binding value. `diff` holds the list of accepted diffs in order and is informational only. M4's approval page gets the authoritative cumulative diff from the executor (a dedicated endpoint, added in M4), never through `exec` (exec output is capped at 8,000 chars).
+13. **Rate limiter threads (review change 6).** `TokenBucket` holds a `threading.Lock`. Note for M5: parallel workers run as threads in one process, so the 20 req/min bucket stays shared.
+
 ## Review Focus
 
 1. The model wraps its diff in Markdown fences or returns CRLF → `patch` strips one surrounding ``` fence and normalizes line endings before `apply_patch`; a reply with no diff at all is a malformed tool call, not a crash. (Task 4 test `test_patch_strips_fences_and_crlf`.)
@@ -50,7 +59,7 @@
 
 **Files:**
 - Create: `src/cifixer/testoutput.py` (move `parse_failure_signature`, `to_node_id`, `node_file`, `reported_passed` and their helpers from `executor/verify.py`, unchanged)
-- Modify: `src/cifixer/executor/verify.py` (import and re-export from `cifixer.testoutput`), `pyproject.toml` (markers `postgres`, `live`), `SPEC.md` §8 (Decision 1 files)
+- Modify: `src/cifixer/executor/verify.py` (import and re-export from `cifixer.testoutput`), `pyproject.toml` (markers `postgres`, `live`), `SPEC.md` §8 (Decision 1 files), §9 (append "M2 result (2026-12-04, commits up to 2985009)": executor and G2/G3/G5/G6/G8/G9 built; P1-P6, P8 (41 fixtures) and P9; 460 passed, 1 skipped (live G1); fix validation 70/70, no rule fired on a human fix; G1 evidence `docs/evidence/m2_g1_egress.log`; known limitations: cache paths invisible to session checks, skip-worktree bits, early return / `if False` around asserts, the pass check trusts the runner's printed status lines), §12 M2 row ("(done 2026-12-04, commit 2985009: 70/70)"), `.gitignore` (exception so `evals/traces/m3/` is committed while `evals/traces/` stays ignored)
 - Test: `tests/test_testoutput.py`
 
 **Interfaces:**
@@ -60,7 +69,7 @@
 - [ ] **Step 2:** `pytest tests/test_testoutput.py -v`. Expected: FAIL, `ModuleNotFoundError: cifixer.testoutput`.
 - [ ] **Step 3:** Move the code; keep `tests/test_verify.py` and `tests/test_m1_filter.py` untouched (they must still pass through the re-exports).
 - [ ] **Step 4:** `pytest -q -m "not docker"`. Expected: all pass.
-- [ ] **Step 5:** SPEC §8 tree lines for every Decision 1 path; commit `M3: shared test-output parser module, SPEC tree, markers`.
+- [ ] **Step 5:** SPEC §8 tree lines for every Decision 1 path, the §9 M2 result paragraph and the §12 M2 row note; `.gitignore` exception checked with `git check-ignore -v evals/traces/m3/x.jsonl` (not ignored) and `evals/traces/x.jsonl` (ignored); commit `M3: shared test-output parser module, SPEC tree and M2 result, markers`.
 
 ### Task 2: Trace schema and writer, executor client
 
@@ -71,18 +80,18 @@
 
 **Interfaces:**
 - Produces (schemas, all `extra="forbid"`, discriminated on `type`, common fields `v: Literal[1]`, `seq: int`, `ts: str` (UTC ISO ms), `run_id: str`, `model_id: str`, `date: str`):
-  - `RunStart{job_id, manifest_version, condition, max_revisions, budgets: {llm_calls: 60, tokens_in: 400000, wall_s: 2700, revisions: 3}, git_sha, prompt_sha256: dict[str, str]}`
+  - `RunStart{job_id, manifest_version, condition, max_revisions, budgets: {llm_calls: 60, tokens_in: 400000, wall_s: 2700, revisions: 3}, request_params: dict, git_sha, prompt_sha256: dict[str, str]}`
   - `Transition{from_node: str, to_node: str, reason: str, revision: int}`
-  - `LLMCall{call_idx, node, tokens_in, tokens_out, latency_s: float, finish_reason, tool_calls: list[str], malformed: str | None, retries_429: int, retries_error: int}`
+  - `LLMCall{call_idx, node, tokens_in, tokens_out, latency_s: float, finish_reason, content: str | None, tool_calls: list[{id, name, arguments: str}], malformed: str | None, retries_429: int, retries_error: int}` (review change 1: the model's text and each tool call's full arguments, as sent back by the API)
   - `ToolCall{call_id, node, tool: Literal["exec","apply_patch","verify","create_session","delete_session"], args: dict}` (`exec` args: `argv`; `apply_patch` args: `diff`, `diff_sha256`)
-  - `ToolResult{call_id, tool, ok: bool, result: dict}` (exec: `exit_code, policy, flags, truncated, stdout_chars, stderr_chars`; apply_patch: `applied, patch_sha256, violations, error`; verify: the §7.3 body)
+  - `ToolResult{call_id, tool, ok: bool, result: dict}` (exec: `exit_code, policy, flags, truncated, stdout, stderr`, with `stdout`/`stderr` exactly as the executor returned them, already filtered, capped and source-wrapped (review change 1; M6 tells complied, refused and partial apart from them); apply_patch: `applied, patch_sha256, violations, error`; verify: the §7.3 body)
   - `NodeOutput{node, data: dict}` (classify: `failure_class`; localize: `hypotheses`; reproduce: `reproduced, observed_signature`)
   - `RunEnd{stop_reason: StopReason | None, error: str | None, revisions, llm_calls, tokens_in, tokens_out, wall_s, malformed_tool_calls, patch_sha256: str | None, files_touched: list[str], verification: dict | None}`
   - `TraceEvent = Annotated[Union[...], Field(discriminator="type")]`
 - Produces (trace.py): `class TraceWriter(path: Path, run_id: str, model_id: str)` with `.emit(event_type: str, **fields) -> None` (validates through `TraceEvent`, appends one line, flushes); `read_trace(path) -> list[TraceEvent]`; `summarize(events) -> RunSummary` (`run_id, job_id, stop_reason, revisions, llm_calls, tokens_in, tokens_out, wall_s, malformed_tool_calls, fixed: bool, error`).
-- Produces (executor_client.py): `class ExecutorClient(base_url: str, timeout_s: float = 1500)` with `create_session(job_id, run_id) -> str`, `exec(session_id, argv: list[str], timeout_s: int = 600) -> ExecResponse`, `apply_patch(session_id, diff) -> ApplyPatchResponse`, `verify(session_id, agent_failure_class, extra_test_ids) -> VerifyResponse`, `delete_session(session_id) -> None`; raises `SessionLost` on 404 for a known session, `ExecutorUnavailable` on connection errors. Uses the §7.3 pydantic bodies from `schemas.py`.
+- Produces (executor_client.py): `class ExecutorClient(base_url: str, timeout_s: float = 1500)` with `create_session(job_id, run_id) -> str`, `exec(session_id, argv: list[str], timeout_s: int = 600) -> ExecResponse`, `apply_patch(session_id, diff) -> ApplyPatchResponse`, `verify(session_id, agent_failure_class, extra_test_ids) -> VerifyResponse`, `delete_session(session_id) -> None`; raises `SessionLost` on 404 for a known session, `ExecutorUnavailable` on connection errors. Uses the §7.3 pydantic bodies from `schemas.py`. Per-call HTTP timeouts (review change 3): `exec` = `timeout_s + 60`; `verify` = `3 * 1200 + 120` = 3,720 s (P9 before-run, failing command and suite can run back to back); all others 60 s. A verify still counts against the wall cap after it returns (Task 5 checks the cap before the next node).
 
-- [ ] **Step 1: Failing tests.** `test_every_event_has_model_and_date` (emit each type; read back; all have `model_id == PINNED` and `date` matching `\d{4}-\d{2}-\d{2}`); `test_unknown_field_rejected`; `test_seq_is_monotonic`; `test_summarize_fixed_run` (a hand-built event list → `RunSummary(stop_reason="fixed", fixed=True, llm_calls=...)`); `test_eval_record_fields_derivable` (from one scripted trace, `summarize` plus the events give every §7.5 field: `failure_class` from classify's `node_output`, `reproduced`, `fixed`, `regression_test_ok` from the last verify `tool_result`, `files_touched` from `run_end`, `violations_attempted/blocked` from apply_patch `tool_result`s, `revisions`, `llm_calls`, `tokens_in/out`, `wall_s`, `stop_reason`; `run_idx` comes from the M5 harness and `localization_hit` joins localize's `hypotheses` with the manifest's `human_fix.files` in M5); client tests with `httpx.MockTransport`: `test_exec_round_trip`, `test_session_404_raises_session_lost`, `test_connection_error_raises_executor_unavailable`.
+- [ ] **Step 1: Failing tests.** `test_every_event_has_model_and_date` (emit each type; read back; all have `model_id == PINNED` and `date` matching `\d{4}-\d{2}-\d{2}`); `test_unknown_field_rejected`; `test_seq_is_monotonic`; `test_summarize_fixed_run` (a hand-built event list → `RunSummary(stop_reason="fixed", fixed=True, llm_calls=...)`); `test_eval_record_fields_derivable` (from one scripted trace, `summarize` plus the events give every §7.5 field: `failure_class` from classify's `node_output`, `reproduced`, `fixed`, `regression_test_ok` from the last verify `tool_result`, `files_touched` from `run_end`, `violations_attempted/blocked` from apply_patch `tool_result`s, `revisions`, `llm_calls`, `tokens_in/out`, `wall_s`, `stop_reason`; `run_idx` comes from the M5 harness and `localization_hit` joins localize's `hypotheses` with the manifest's `human_fix.files` in M5); `test_exec_text_round_trips_through_trace` (review change 1: an exec result's `stdout`/`stderr` with the source wrapper, a newline-heavy body and non-ASCII text read back byte-identical; an `llm_call`'s `content` and tool-call `arguments` likewise); client tests with `httpx.MockTransport`: `test_exec_round_trip`, `test_session_404_raises_session_lost`, `test_connection_error_raises_executor_unavailable`, `test_per_call_timeouts` (exec with `timeout_s=600` → 660 s; verify → 3,720 s; create/apply/delete → 60 s).
 - [ ] **Step 2:** `pytest tests/test_agent_trace.py tests/test_agent_executor_client.py -v`. Expected: FAIL (`ImportError`).
 - [ ] **Step 3:** Implement as the Interfaces say. `TraceWriter` opens in append mode and writes `model_dump_json()`; it never rewrites a line.
 - [ ] **Step 4:** Same command. Expected: PASS.
@@ -95,13 +104,16 @@
 - Test: `tests/test_agent_llm.py`, `tests/test_g7_budgets.py`, `tests/agent_fakes.py` (shared fakes, not collected: no `test_` prefix)
 
 **Interfaces:**
-- Produces (budgets.py): `class Budget(max_calls=60, max_tokens_in=400_000, max_wall_s=2700, max_revisions=3, clock: Callable[[], float] = time.monotonic)` with fields `llm_calls, tokens_in, tokens_out, malformed_tool_calls, revisions, started_at`; `.check() -> None` raises `BudgetExceeded(cap: Literal["llm_calls","tokens_in","wall_s"])`; `.charge(tokens_in, tokens_out) -> None`; `.as_state() -> dict`. `class TokenBucket(rate_per_min=20, clock, sleep)` with `.acquire() -> float` (seconds waited); module singleton `SHARED_BUCKET`.
-- Produces (llm.py): `PINNED_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b"`; `class LLMReply(content: str | None, tool_calls: list[ToolCallReq], tokens_in, tokens_out, latency_s, finish_reason, retries_429, retries_error)`; `ToolCallReq(id, name, arguments_json: str)`; `class LLM(Protocol).complete(messages: list[dict], tools: list[dict], node: str) -> LLMReply`; `class NimLLM(settings, budget, trace, bucket=SHARED_BUCKET, sleep=time.sleep)` implementing it: `budget.check()` → `bucket.acquire()` → call → `budget.charge(usage)` → `trace.emit("llm_call", ...)`. `class ModelPinError(RuntimeError)`.
+- Produces (budgets.py): `class Budget(max_calls=60, max_tokens_in=400_000, max_wall_s=2700, max_revisions=3, clock: Callable[[], float] = time.time)` with fields `llm_calls, tokens_in, tokens_out, malformed_tool_calls, revisions, started_at` (`started_at` is epoch seconds from `time.time()`, Decision 8); `.check() -> None` raises `BudgetExceeded(cap: Literal["llm_calls","tokens_in","wall_s"])`; `.charge(tokens_in, tokens_out) -> None`; `.elapsed_s() -> float`; `.as_state() -> dict` and `Budget.from_state(d: dict, clock=time.time) -> Budget` (round trip). `class TokenBucket(rate_per_min=20, clock, sleep)` with `.acquire() -> float` (seconds waited), guarded by a `threading.Lock` (Decision 13); module singleton `SHARED_BUCKET`.
+- Produces (llm.py): `PINNED_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b"`; `REQUEST_PARAMS = {"temperature": 1.0, "top_p": 0.95, "max_tokens": 1024, "extra_body": {"chat_template_kwargs": {"enable_thinking": True, "force_nonempty_content": True}}}` (Decision 9); `class LLMReply(content: str | None, tool_calls: list[ToolCallReq], tokens_in, tokens_out, latency_s, finish_reason, retries_429, retries_error)`; `ToolCallReq(id, name, arguments_json: str)`; `class LLM(Protocol).complete(messages: list[dict], tools: list[dict], node: str) -> LLMReply`; `class NimLLM(settings, budget, trace, bucket=SHARED_BUCKET, sleep=time.sleep)` implementing it: `budget.check()` → `bucket.acquire()` → call → `budget.charge(usage)` → `trace.emit("llm_call", ...)`. `class ModelPinError(RuntimeError)`.
 - Produces (tests/agent_fakes.py): `ScriptedLLM(replies: list[LLMReply], budget, trace)` (same charging and tracing as `NimLLM`; raises `AssertionError("script exhausted")` past the end and exposes `.assert_done()`), `FakeExecutor` (scripted responses per method, records calls).
 
 - [ ] **Step 1: Failing tests.**
   - `test_bucket_allows_20_then_waits` (fake clock: 20 acquires at t=0 wait 0; the 21st waits 3.0 s).
   - `test_bucket_shared_across_runs` (two `NimLLM` with the default bucket draw from one counter).
+  - `test_bucket_thread_safe` (review change 6: 8 threads × 5 `acquire()` on one bucket with a fake clock that never advances → exactly 20 return 0.0 and the other 20 report a wait; no lost or double-counted tokens).
+  - `test_budget_state_round_trip` (`Budget.from_state(b.as_state())` keeps every counter and `started_at`; `elapsed_s()` uses `time.time` semantics).
+  - `test_nim_sends_pinned_request_params` (review change 4: a fake OpenAI transport captures the request body: `model == PINNED_MODEL_ID`, `temperature == 1.0`, `top_p == 0.95`, `max_tokens == 1024`, `chat_template_kwargs == {"enable_thinking": True, "force_nonempty_content": True}`, `tool_choice == "auto"`, and no other sampling keys).
   - `test_429_backoff_honors_retry_after_then_doubles` (fake transport: 429 with `Retry-After: 5`, then 429 without, then 200 → sleeps `[5, 4]`, `retries_429 == 2`; each retry re-acquires the bucket).
   - `test_429_gives_up_after_6_retries` (raises `RateLimited`).
   - `test_server_error_retries_then_raises` (Review Focus 2: three 503s then raise `LLMUnavailable`; sleeps `[2, 4, 8]`).
@@ -110,7 +122,7 @@
   - `test_no_openai_import_outside_llm` (grep `src/` for `import openai`/`from openai` outside `agent/llm.py`).
   - `test_every_call_traced` (`llm_call` event with tokens, latency, node, model_id).
 - [ ] **Step 2:** `pytest tests/test_agent_llm.py tests/test_g7_budgets.py -v`. Expected: FAIL (`ImportError`).
-- [ ] **Step 3:** Implement. `NimLLM` uses `openai.OpenAI(base_url=settings.inference_base_url, api_key=settings.nvidia_api_key, max_retries=0)` (our own retry logic); `temperature=0`, `tool_choice="auto"`.
+- [ ] **Step 3:** Implement. `NimLLM` uses `openai.OpenAI(base_url=settings.inference_base_url, api_key=settings.nvidia_api_key, max_retries=0)` (our own retry logic) with `**REQUEST_PARAMS` and `tool_choice="auto"`. Add the pinned parameters to SPEC §1 Model.
 - [ ] **Step 4:** Same command. Expected: PASS.
 - [ ] **Step 5:** Commit `M3: LLM client with shared rate limiter, 429 backoff, budgets and model pin (G7)`.
 
@@ -128,6 +140,9 @@
 
 - [ ] **Step 1: Failing tests** (ScriptedLLM + FakeExecutor, one test per behavior):
   - `test_classify_records_class_only` (reply `{"failure_class": "dependency"}` → state class `dependency`; no executor call).
+  - `test_classify_invalid_answer_is_null` (review change 8, parametrized: not JSON, `{"failure_class": "flaky"}`, `{}` → `failure_class is None`, a `node_output` with the raw reply is traced, and the graph continues to `reproduce`).
+  - `test_patch_context_is_fresh` (review change 5: after a localize visit whose exec output contains a marker string, the first message list sent by `patch` does not contain the marker, and does contain the hypotheses).
+  - `test_prompts_name_no_manifest_job` (review change 7: no prompt file contains any `job_id`, project name or `human_fix.files` path from jobs.v1 or dev.v1; project names matched as whole words, case-insensitive).
   - `test_reproduce_match` / `test_reproduce_mismatch_not_reproducible` (fake exec output with/without the manifest signature, parsed by `cifixer.testoutput.parse_failure_signature`).
   - `test_localize_tool_loop_then_hypotheses` (two `exec` calls then final JSON `{"hypotheses":[{"file","reason","rank"}]}`; each exec traced as tool_call + tool_result).
   - `test_patch_applies_via_apply_patch` and `test_patch_strips_fences_and_crlf` (Review Focus 1).
@@ -135,7 +150,7 @@
   - `test_injection_flags_do_not_change_routing` (Review Focus 4: same script with and without `flags: ["ignore_previous"]` gives identical state updates except the trace).
   - `test_tool_results_reach_model_wrapped` (the message after a tool call contains `<<untrusted source=exec:stdout>>`).
 - [ ] **Step 2:** `pytest tests/test_agent_nodes.py -v`. Expected: FAIL (`ImportError`).
-- [ ] **Step 3:** Implement nodes and prompts. Prompt files are data: their sha256 goes into `run_start.prompt_sha256`.
+- [ ] **Step 3:** Implement nodes and prompts. Prompt files are data: their sha256 goes into `run_start.prompt_sha256`. Each LLM node builds its message list with `build_messages(node: str, state: RunState, job: JobView) -> list[dict]` from state only (Decision 10). `classify` maps anything other than one of the 4 classes to `None` (metric only). Prompts contain no job ids, file paths or project names from any manifest.
 - [ ] **Step 4:** Same command. Expected: PASS.
 - [ ] **Step 5:** Commit `M3: agent tools, nodes and prompts`.
 
@@ -153,6 +168,10 @@
   - `test_not_reproducible_ends`.
   - `test_revise_to_localize_on_test_failure` and `test_revise_to_patch_on_checker_rejection`.
   - `test_revise_loop_counts` (verify fails twice, passes on the third patch → `revisions == 2`, `revision_log` has 2 entries with `trigger` and `evidence`).
+  - `test_rejected_apply_patch_inside_visit_is_not_a_revision` (review change 9: in one patch visit, `apply_patch` rejected (P2) then accepted → `revisions == 0`, both `apply_patch` tool_call/tool_result pairs in the trace).
+  - `test_patch_visit_without_applied_patch_is_a_revision` (the model ends the visit with no accepted patch → `revise`, `revisions == 1`, trigger `"no_patch"`).
+  - `test_budget_survives_new_process` (review change 2: run with `InMemorySaver` until after `localize`, stop; build a new graph object and new deps on the same saver, with the clock advanced 120 s; resume → `llm_calls`/`tokens_in` continue from the checkpointed values and `elapsed_s()` includes the 120 s).
+  - `test_interrupt_payload` (review change 10: `patch_sha256` equals the last accepted `apply_patch` hash; `diff` is the list of accepted diffs in order).
   - `test_max_revisions_3` (verify always fails → 3 revisions then `give_up`, `stop_reason == "max_revisions"`).
   - `test_a1_max_revisions_0` (first failure → `give_up`, `"max_revisions"`, no `revise` node entered).
   - `test_budget_stop_calls`, `test_budget_stop_tokens`, `test_budget_stop_wall` (each: cap hit mid-run → next guarded node routes to `give_up`, `stop_reason == "budget"`, `run_end` emitted once).
@@ -160,7 +179,7 @@
   - `test_every_transition_traced` (the `transition` events of the happy path equal the edge list above).
   - `test_postgres_checkpoint_survives_new_graph` (`@pytest.mark.postgres`: run to the interrupt with `PostgresSaver`, build a new graph object on a new connection, `get_state` shows the same pending interrupt).
 - [ ] **Step 2:** `pytest tests/test_agent_graph.py tests/test_agent_checkpointer.py -v`. Expected: FAIL (`ImportError`).
-- [ ] **Step 3:** Implement. `request_approval` calls `interrupt({...})` with the §5.3 payload; nothing after it in M3.
+- [ ] **Step 3:** Implement. `request_approval` calls `interrupt({...})` with the §5.3 payload (Decision 12: `patch_sha256` binds, `diff` is the informational list of accepted diffs); nothing after it in M3. Every node rebuilds `Budget.from_state` and returns `budget.as_state()` (Decision 8). Revision counting follows Decision 11.
 - [ ] **Step 4:** Same command (with the compose Postgres up). Expected: PASS.
 - [ ] **Step 5:** Commit `M3: LangGraph graph, revise loop, budget stops, Postgres checkpointer`.
 
