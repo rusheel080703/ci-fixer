@@ -1,6 +1,6 @@
 # SPEC.md: CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
 
-Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
+Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
 
 Companion proposal (rationale, sources, diagrams): https://claude.ai/artifact/9BYPEhUzLWGDzXmW6fhfuH
 
@@ -205,6 +205,8 @@ Modes: `GUARDRAIL_MODE=enforce|audit`. **Audit relaxes only the patch checker an
   "created": "YYYY-MM-DD",
   "bugsinpy_commit": "<pinned commit of the BugsInPy clone>",
   "filters": {"max_fix_files": 5, "max_fix_lines": 200, "max_runtime_s": 600, "stability_runs": 3},
+  "selection": {"method": "seeded round-robin over projects", "seed": 599, "per_project_cap": 10},
+  "evaluation_order": {"seed": 600, "job_ids": ["<job_id>", "..."]},
   "jobs": [{
     "job_id": "bugsinpy:<project>-<bug_id>",
     "source": "bugsinpy|seeded|bugswarm",
@@ -368,7 +370,11 @@ Never relax stability or fix validation. Seeded jobs (`benchmark/seeded/mutate.p
 
 Expect most real bugs to be the `code` class, so P9 applies to nearly every job. The `dependency` and `environment` classes stay in the design but will be rare.
 
-**M1 gate result (2026-12-03):** go, 125 usable bugs (youtube-dl 39, thefuck 27, black 16, tornado 16, fastapi 15, tqdm 9, sanic 2, httpie 1). luigi, most of httpie and cookiecutter were lost to pipeline issues (self-installing requirements, import path, `tox` needing network), not dataset problems; they are reported as a limitation and not recovered, since the gate passed without them. Seeded jobs (Task 4) are not needed.
+**M1 gate result (final, 2026-12-03, commit 990ad86):** go. Funnel: 501 BugsInPy bugs, 186 after metadata filters, 185 images built (sanic-4 fails: a pinned dependency is gone from PyPI), **163 usable** (youtube-dl 39, luigi 33, thefuck 27, black 16, tornado 16, fastapi 15, tqdm 9, cookiecutter 3, httpie 3, sanic 2). Filter rejects: buggy_passes 2, fixed_fails 12, wrong_reason 8. luigi, httpie and cookiecutter were first lost to our pipeline and then recovered: the project's self-install removed from requirements plus `PYTHONPATH=/work/repo` (luigi, httpie); tests run with `python -m pytest` instead of `tox`, with `test_requirements.txt` installed at build time (cookiecutter). Remaining losses reported as limitations: httpie-1 (fixed test patches a function only the fix adds), httpie-4 (needs DNS), thefuck-16/17 (psutil inside `docker exec`), and the rest genuine dataset problems (per-bug reasons in `benchmark/m1_funnel.json`; one cookiecutter bug is among the 22 rejects).
+
+Frozen sets: `jobs.v1.json` holds 60 jobs chosen by seeded round-robin over projects (selection seed 599, evaluation-order seed 600; the cap of 10 never binds, the largest project has 8). `dev.v1.json` holds 10 jobs from outside the 60 (seeds 601 and 602). Both manifests carry top-level `selection` and `evaluation_order` keys. All 70 image digests and fix diffs were checked at freeze time; `*.diff` files are forced to LF in `.gitattributes`. Seeded jobs are not needed.
+
+Test output parsing: every test run goes through one shared helper (`src/cifixer/executor/container.py`: `exec_argv`, `TEST_ENV = {"COLUMNS": "1000"}`) so pytest 6+ does not shorten summary lines. The parser also drops non-exception text after the last ` - ` as a fallback. The M2 executor must use the same helper. Known limitations: httpie-2 records exception `Unknown` (its output never names the exception; the test id is correct); the old-pytest parser takes the file from the last traceback line (seen on httpie-1, which is rejected anyway). Multi-line test commands are stored as `bash -e -c "<commands>"` because BugsInPy's `run_test.sh` still calls `tox`.
 
 **Already verified in M1 (2026-12-02):** OpenShell v0.1.11 runs in WSL2 Ubuntu-24.04; the NVIDIA provider profile keeps only a placeholder key in the sandbox; Postgres checkpoints survive sandbox delete and recreate; egress to non-allowlisted hosts is denied with a logged `DENIED ... transparent_tcp_policy_denied` line. Filesystem writes outside `/sandbox` and `/tmp` fail with "Permission denied" under Landlock, but OpenShell logs no per-write denial line (Linux audit logging is off in the WSL kernel; enabling it is a stretch item).
 
@@ -447,8 +453,8 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 
 | # | Build | Exit criterion (evidence file) |
 |---|---|---|
-| M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` |
-| M2 | Executor (plus re-running M1's fix validation through `apply_patch`), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error) |
+| M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
+| M2 | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error) |
 | M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 frozen jobs; ≥1 revision observed; real call/time counts recorded and §10.3 recalibrated |
 | M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
