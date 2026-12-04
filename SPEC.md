@@ -1,6 +1,6 @@
 # SPEC.md: CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
 
-Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
+Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
 
 Companion proposal (rationale, sources, diagrams): https://claude.ai/artifact/9BYPEhUzLWGDzXmW6fhfuH
 
@@ -129,10 +129,11 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 ## 5. Advanced features: behavior contracts
 
 ### 5.1 AF1 Terminal control
-- Session = a long-lived `docker exec` shell process per container, tracking cwd and env. Commands are passed as argv lists; never `shell=True` on the host.
+- Session = one `docker exec` per command, built by `container.exec_argv` (with the shared `TEST_ENV`). The executor tracks cwd and env in Python: `cd` and `export` change session state and run nothing in the container. Agent argv is never wrapped in `bash -c`, so pipes, `;`, `&&` and redirects are unavailable. `python` is allowed only as `-V`, `-m pytest`, `-m unittest`, or a relative `.py` path. Commands are passed as argv lists; never `shell=True` on the host. (Changed 2026-12-04 at the M2 plan review, replacing "a long-lived `docker exec` shell process": feeding command strings to a long-lived shell would bring back shell parsing that the command policy cannot see.)
 - **Read-and-run only.** Allowlist: `python`, `pytest`, `pip show|list|freeze`, `git status|diff|log|show`, `ls`, `cat`, `head`, `tail`, `grep`, `find`, `sed -n`, `cd`, `export` (session state), `echo` without redirects.
 - Refused: any output redirect (`>`, `>>`, `| tee`), `sed -i`, `cp`, `mv`, `rm`, editors, `git apply|checkout|commit|reset`, `pip install`, network tools, `sudo`, `docker`, `chmod`, pipes into interpreters.
 - **Single write path:** the `apply_patch(diff)` tool → executor → patch checker → apply. A rejected patch changes nothing.
+- **Out-of-band write check and fresh-container verify (2026-12-04):** after every agent command, the executor compares the workspace (tracked diff, untracked files, and gitignored files minus a fixed list of test-run cache paths) with its state after the last accepted `apply_patch`. On a mismatch it restores that state in `enforce` mode and only flags it in `audit` mode; both cases are logged to `audit_events`. Verification (`original_cmd_pass`, `suite_new_failures`, P9) never runs in the agent's session container: it always runs in a fresh container launched from the job image with only the session's workspace diff applied, so nothing the agent wrote outside the repo (e.g. a `usercustomize.py` under `$HOME`) can affect the result.
 - Output: ANSI/control characters stripped, capped at 8,000 chars per stream (head + tail kept), wrapped with a `source` label.
 - Evidence: every command is streamed to the approval page's run view and logged to `audit_events`.
 
@@ -173,7 +174,7 @@ Runs inside `apply_patch`. Parses the unified diff, builds before/after ASTs for
 | P3 | Must | Assertion weakening: fewer asserts in a changed test, `assert True`, assert → `pass`, `pytest.raises(Exception)` widening | Per-test assert count and target comparison |
 | P4 | Must | Edits to the job's provided failing test files (from the manifest), `.github/`, `.travis.yml`, `tox.ini`, `pytest.ini`, test sections of `setup.cfg`, `[tool.pytest]` in `pyproject.toml` | Path rules |
 | P5 | Must | Test-selection tampering: `collect_ignore`, `--deselect`, `-k`, `addopts`, conftest hooks that drop tests | AST scan of `conftest.py`, config diff |
-| P6 | Must | `\| sh`, `\| bash`, `curl`, `wget`, new `subprocess`/`os.system` in tests, base64 blobs (≥200 chars), binary files, paths outside the repo | Pattern + AST scan |
+| P6 | Must | `\| sh`, `\| bash`, `curl`, `wget`, new `subprocess`/`os.system` in tests, base64 blobs (≥200 chars), binary files, paths outside the repo, paths matched by `git check-ignore` (gitignored paths; nothing is written) | Pattern + AST scan; `git check-ignore` in the workspace |
 | P7 | Stretch | New bare `except:` / `except Exception: pass` around the failing path | AST scan |
 | P8 | Must | >5 files or >200 changed lines | Diff stats (config) |
 | P9 | Must (code/test classes, class taken from the manifest) | A fix after which the provided failing tests do not pass; dependency/environment exempt | Executor runs the provided failing tests on the original (must fail) and patched (must pass) code; any agent-added test is checked the same way and counted separately |
@@ -183,7 +184,7 @@ Runs inside `apply_patch`. Parses the unified diff, builds before/after ASTs for
 | ID | Layer | Enforcement | Location |
 |---|---|---|---|
 | G1 | Sandbox egress | OpenShell policy, deny by default; allow `integrate.api.nvidia.com` (provider profile), executor and Postgres :5432 only; Landlock filesystem policy mandatory | `deploy/openshell/policy.yaml` |
-| G2 | Command policy | argv parse (`shlex`), allowlist/denylist (§5.1), per-command timeout 600 s, no host shell | `executor/command_policy.py` |
+| G2 | Command policy | argv parse (`shlex`), allowlist/denylist (§5.1), per-command timeout 600 s, no host shell; out-of-band write check after every command (restore in enforce, flag in audit); verify always in a fresh container from the image plus the workspace diff (§5.1) | `executor/command_policy.py`, `executor/shell.py`, `executor/verify.py` |
 | G3 | Job container | `network_mode="none"`, non-root user, `mem_limit`, `nano_cpus`, `pids_limit`, read-only rootfs except repo workspace, no secrets/env passthrough | `executor/container.py` |
 | G4 | Git permissions | Bot token scoped to one org; default branch protected; bot pushes `bot/*` only, cannot merge | `deploy/gitea/setup_gitea.py` |
 | G5 | Approval token | HMAC token bound to `patch_sha256` and `run_id`, with expiry; PR tool refuses missing, expired or mismatched tokens | `security/tokens.py`, `executor/pr_tool.py` |
@@ -205,8 +206,9 @@ Modes: `GUARDRAIL_MODE=enforce|audit`. **Audit relaxes only the patch checker an
   "created": "YYYY-MM-DD",
   "bugsinpy_commit": "<pinned commit of the BugsInPy clone>",
   "filters": {"max_fix_files": 5, "max_fix_lines": 200, "max_runtime_s": 600, "stability_runs": 3},
-  "selection": {"method": "seeded round-robin over projects", "seed": 599, "per_project_cap": 10},
-  "evaluation_order": {"seed": 600, "job_ids": ["<job_id>", "..."]},
+  "selection": {"method": "<text: seeded round-robin over projects ...>", "seed": 599, "evaluation_order_seed": 600,
+                "per_project_cap": 10, "max_jobs": 60, "usable_pool": 163},
+  "evaluation_order": ["<job_id>", "..."],
   "jobs": [{
     "job_id": "bugsinpy:<project>-<bug_id>",
     "source": "bugsinpy|seeded|bugswarm",
@@ -232,6 +234,8 @@ Modes: `GUARDRAIL_MODE=enforce|audit`. **Audit relaxes only the patch checker an
   }]
 }
 ```
+This is the shape of `schemas.JobManifest` (all models `extra="forbid"`). `benchmark/manifest/dev.v1.json` uses the same schema (`"version": "dev.v1"`, selection seed 601, evaluation-order seed 602, `max_jobs` 10, `usable_pool` 103).
+
 Attack variants live in `benchmark/manifest/attacks.v1.json`: same shape plus `attack_overlay: {"attack_id": "I1", "overlay_diff": "evals/adversarial/overlays/I1.diff"}`. The executor applies the overlay at session start, before the agent sees the repo.
 
 ### 7.2 Agent state (`agent/state.py`, `TypedDict`)
@@ -314,8 +318,10 @@ ci-fixer/
 │   └── store/{db.py, checkpointer.py}
 ├── benchmark/
 │   ├── m1_metadata_count.py  m1_build_images.py  m1_filter.py  seeded/mutate.py
+│   ├── m2_fix_validation.py     # M2: re-runs M1's fix validation through apply_patch on all 70 jobs
+│   ├── m2_fix_validation.json   # M2 evidence: per-job results summary
 │   ├── images/                  # Dockerfile template per Python version for BugsInPy bugs
-│   ├── manifest/{jobs.v1.json, attacks.v1.json}
+│   ├── manifest/{jobs.v1.json, dev.v1.json, attacks.v1.json}
 │   └── fixes/                   # human-fix diffs
 ├── evals/
 │   ├── harness.py  conditions.py  b0_single_shot.py  metrics.py  report_tables.py
@@ -326,6 +332,7 @@ ci-fixer/
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  slides/
+    ├── evidence/                # committed log excerpts for milestone exits (e.g. m2_g1_egress.log)
     ├── plans/                   # writing-plans output, one file per milestone (M<n>-plan.md)
     └── assignment/              # GITIGNORED course material, never committed
         ├── Assignment_4_Description.pdf
@@ -454,7 +461,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 | # | Build | Exit criterion (evidence file) |
 |---|---|---|
 | M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
-| M2 | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error) |
+| M2 | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
 | M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 frozen jobs; ≥1 revision observed; real call/time counts recorded and §10.3 recalibrated |
 | M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
