@@ -1,0 +1,117 @@
+"""apply_patch: the only write path into a job's workspace (SPEC §5.1, §6.1).
+
+Order: refuse gitignored or out-of-repo paths before writing anything; `git apply --check`; apply;
+run the checker on the cumulative workspace diff (baseline -> now); in enforce mode restore the
+previous accepted state if any rule fires. A rejected patch changes nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+
+from cifixer.executor.patch_checker import (
+    CheckContext,
+    FileChange,
+    Violation,
+    check_patch,
+    diff_paths,
+    parse_diff,
+)
+from cifixer.executor.patch_checker.rules import is_outside_repo
+from cifixer.executor.shell import ShellSession
+from cifixer.executor.verify import node_file
+
+__all__ = ["ApplyResult", "apply_patch", "patch_sha256", "workspace_diff"]
+
+
+@dataclass(frozen=True)
+class ApplyResult:
+    applied: bool
+    patch_sha256: str
+    violations: list[Violation]
+    error: str | None
+
+
+def patch_sha256(diff: str) -> str:
+    return hashlib.sha256(diff.encode("utf-8")).hexdigest()
+
+
+def workspace_diff(session: ShellSession) -> str:
+    return session.workspace_diff()
+
+
+def _context(session: ShellSession, ignored: frozenset[str]) -> CheckContext:
+    protected = frozenset(node_file(t) for t in session.job.provided_failing_tests)
+    return CheckContext(protected_test_files=protected, ignored_paths=ignored)
+
+
+def _ignored_paths(session: ShellSession, paths: list[str]) -> frozenset[str]:
+    inside = [p for p in paths if not is_outside_repo(p)]
+    if not inside:
+        return frozenset()
+    r = session.internal(["git", "check-ignore", "--", *inside])
+    if r.exit_code not in (0, 1):  # 0: some matched, 1: none matched
+        raise RuntimeError(f"git check-ignore failed ({r.exit_code}): {r.stderr[-300:]}")
+    return frozenset(line for line in r.stdout.splitlines() if line)
+
+
+def _changes(session: ShellSession, diff: str) -> list[FileChange]:
+    changes = []
+    for f in parse_diff(diff):
+        path = f.new_path or f.old_path
+        assert path is not None
+        before = after = None
+        if not f.binary and f.new_mode != "120000":
+            if f.old_path is not None:
+                before = session._checked(["git", "show", f"HEAD:{f.old_path}"]).stdout
+            if f.new_path is not None:
+                after = session._checked(["cat", "--", f.new_path]).stdout
+        changes.append(FileChange(path, f.old_path, before, after, f.binary, f.new_mode))
+    return changes
+
+
+def _audit(session: ShellSession, kind: str, detail: dict[str, object]) -> None:
+    session.db.append_audit(session.run_id, "executor", kind, {**detail, "mode": session.mode})
+
+
+def _vlist(violations: list[Violation]) -> list[dict[str, str]]:
+    return [{"rule": v.rule, "file": v.file, "detail": v.detail} for v in violations]
+
+
+def apply_patch(session: ShellSession, diff: str) -> ApplyResult:
+    diff = diff.replace("\r\n", "\n")
+    if not diff.endswith("\n"):
+        diff += "\n"
+    pre = session.workspace_diff()
+    paths = diff_paths(diff)
+    ignored = _ignored_paths(session, paths)
+    pre_violations = sorted(
+        [Violation("P6", p, "gitignored path") for p in ignored]
+        + [Violation("P6", p, "path outside the repo") for p in paths if is_outside_repo(p)]
+    )
+    if pre_violations and session.mode == "enforce":
+        _audit(session, "patch_rejected", {"violations": _vlist(pre_violations), "stage": "paths"})
+        return ApplyResult(False, patch_sha256(pre), pre_violations, None)
+
+    check = session.internal(["git", "apply", "--check", "-"], stdin_data=diff)
+    if check.exit_code != 0:
+        error = (check.stderr or check.stdout)[-1000:]
+        _audit(session, "patch_failed_to_apply", {"error": error[-300:]})
+        return ApplyResult(False, patch_sha256(pre), pre_violations, error)
+    session._checked(["git", "apply", "-"], stdin_data=diff)
+    post = session.workspace_diff()
+
+    found = check_patch(post, _changes(session, post), _context(session, ignored))
+    violations = sorted(set(found) | set(pre_violations))
+    if violations and session.mode == "enforce":
+        session.restore_expected(frozenset())
+        if session.workspace_diff() != pre:
+            raise RuntimeError("revert of a rejected patch left the workspace changed")
+        _audit(session, "patch_rejected", {"violations": _vlist(violations), "stage": "checker"})
+        return ApplyResult(False, patch_sha256(pre), violations, None)
+
+    session.accept_state(post)
+    kind = "patch_violation_audit" if violations else "patch_applied"
+    _audit(session, kind, {"patch_sha256": patch_sha256(post), "violations": _vlist(violations)})
+    return ApplyResult(True, patch_sha256(post), violations, None)

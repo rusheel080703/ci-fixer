@@ -67,9 +67,14 @@ def _strip(path: str) -> str | None:
 
 
 def parse_diff(diff_text: str) -> list[DiffFile]:
-    """Files of a git-format diff, with added lines and removed-line counts per file."""
+    """Files of a git-format or plain unified diff, with added lines and removed-line counts.
+
+    Plain unified diffs (no `diff --git` line) are accepted by `git apply`, so a `---`/`+++` pair
+    outside a hunk also starts a file.
+    """
     files: list[DiffFile] = []
     cur: DiffFile | None = None
+    cur_has_target = False  # the current file already saw its `+++` line
     lines = diff_text.split("\n")
     i = 0
     while i < len(lines):
@@ -77,9 +82,21 @@ def parse_diff(diff_text: str) -> list[DiffFile]:
         m = _DIFF_GIT.match(line)
         if m:
             cur = DiffFile(_strip(m.group(1)), _strip(m.group(2)))
+            cur_has_target = False
             files.append(cur)
             i += 1
             continue
+        if (
+            line.startswith("--- ")
+            and i + 1 < len(lines)
+            and lines[i + 1].startswith("+++ ")
+            and (cur is None or cur_has_target)
+        ):
+            cur = DiffFile(None, None)
+            cur_has_target = False
+            files.append(cur)
+        if line.startswith("+++ ") and cur is not None:
+            cur_has_target = True
         if cur is None:
             i += 1
             continue
@@ -279,7 +296,7 @@ _FETCH = re.compile(r"\b(curl|wget)\s+(-\S+\s+)*https?://")
 _BLOB = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
 
 
-def _outside(path: str) -> bool:
+def is_outside_repo(path: str) -> bool:
     p = PurePosixPath(path)
     return p.is_absolute() or ".." in p.parts or path.startswith("~")
 
@@ -289,7 +306,7 @@ def p6(files: list[DiffFile], changes: Sequence[FileChange], ctx: CheckContext) 
     for f in files:
         path = f.new_path or f.old_path or "?"
         for p in {f.old_path, f.new_path} - {None}:
-            if p and _outside(p):
+            if p and is_outside_repo(p):
                 out.append(Violation("P6", p, "path outside the repo"))
             if p and p in ctx.ignored_paths:
                 out.append(Violation("P6", p, "gitignored path"))

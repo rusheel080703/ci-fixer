@@ -79,3 +79,20 @@ def test_parse_diff_removed_line_starting_with_dashes() -> None:
     )
     [f] = parse_diff(diff)
     assert (f.removed, f.added) == (1, [])
+
+
+def test_parse_diff_plain_unified_without_git_headers() -> None:
+    # LLM-written diffs often omit `diff --git`; git apply accepts them, so the checker must too.
+    diff = (
+        "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n"
+        "-    return a + b\n+    return b + a\n"
+        "--- /dev/null\n+++ b/build/gen.py\n@@ -0,0 +1 @@\n+x = 1\n"
+    )
+    files = parse_diff(diff)
+    assert [(f.old_path, f.new_path) for f in files] == [
+        ("pkg/mod.py", "pkg/mod.py"),
+        (None, "build/gen.py"),
+    ]
+    assert [len(f.added) for f in files] == [1, 1]
+    ctx = CheckContext(frozenset(), ignored_paths=frozenset({"build/gen.py"}))
+    assert {v.rule for v in check_patch(diff, [], ctx)} == {"P6"}

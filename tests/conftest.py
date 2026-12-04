@@ -58,3 +58,33 @@ def docker_job(job: Job) -> Job:
     if reason:
         pytest.skip(reason)
     return job
+
+
+@pytest.fixture
+def make_session(docker_job: Job, host_db: HostDB):  # noqa: ANN201 - factory fixture
+    """Factory: make_session(mode="enforce", job=None) -> ShellSession on a fresh G3 container."""
+    from cifixer.executor.container import launch_job_container, remove_job_container
+    from cifixer.executor.shell import ShellSession
+
+    made = []
+
+    def _make(mode: str = "enforce", job: Job | None = None) -> ShellSession:
+        j = job or docker_job
+        c = launch_job_container(j, f"t{len(made)}", host_db, run_id="run-t")
+        made.append(c)
+        return ShellSession(c, j, host_db, "run-t", mode)  # type: ignore[arg-type]
+
+    yield _make
+    for c in made:
+        remove_job_container(c)
+
+
+def unified(path: str, before: str, after: str) -> str:
+    """Plain unified diff (no `diff --git` header), the way an LLM usually writes one."""
+    import difflib
+
+    old = "/dev/null" if before == "" else f"a/{path}"
+    lines = difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True), old, f"b/{path}"
+    )
+    return "".join(lines)
