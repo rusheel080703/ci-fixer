@@ -7,9 +7,9 @@ if the budget forces a smaller set, the first 40 in `evaluation_order` are used)
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 FailureClass = Literal["code", "test", "dependency", "environment"]
 
@@ -151,3 +151,104 @@ class VerifyResponse(_Strict):
 
 class OkResponse(_Strict):
     ok: bool
+
+
+# ---- Agent run trace (M3; one JSONL file per run, read by M5 metrics and the M6 classifier) -------
+
+StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
+Condition = Literal["B0", "FULL", "A1", "A2"]
+ToolName = Literal["exec", "apply_patch", "verify", "create_session", "delete_session"]
+
+
+class _Event(_Strict):
+    v: Literal[1] = 1
+    seq: int
+    ts: str  # UTC ISO 8601, milliseconds
+    run_id: str
+    model_id: str
+    date: str  # UTC YYYY-MM-DD
+
+
+class RunStart(_Event):
+    type: Literal["run_start"] = "run_start"
+    job_id: str
+    manifest_version: str
+    condition: Condition
+    max_revisions: int
+    budgets: dict[str, int]
+    request_params: dict[str, Any]
+    git_sha: str
+    prompt_sha256: dict[str, str]
+
+
+class Transition(_Event):
+    type: Literal["transition"] = "transition"
+    from_node: str
+    to_node: str
+    reason: str
+    revision: int
+
+
+class TracedToolCall(_Strict):
+    id: str
+    name: str
+    arguments: str  # exactly as the model sent it (may be invalid JSON)
+
+
+class LLMCall(_Event):
+    type: Literal["llm_call"] = "llm_call"
+    call_idx: int
+    node: str
+    tokens_in: int
+    tokens_out: int
+    latency_s: float
+    finish_reason: str | None
+    content: str | None
+    tool_calls: list[TracedToolCall]
+    malformed: str | None = None
+    retries_429: int = 0
+    retries_error: int = 0
+
+
+class ToolCall(_Event):
+    type: Literal["tool_call"] = "tool_call"
+    call_id: str
+    node: str
+    tool: ToolName
+    args: dict[str, Any]
+
+
+class ToolResult(_Event):
+    type: Literal["tool_result"] = "tool_result"
+    call_id: str
+    tool: ToolName
+    ok: bool
+    result: dict[str, Any]  # exec: stdout/stderr exactly as the executor returned them
+
+
+class NodeOutput(_Event):
+    type: Literal["node_output"] = "node_output"
+    node: str
+    data: dict[str, Any]
+
+
+class RunEnd(_Event):
+    type: Literal["run_end"] = "run_end"
+    stop_reason: StopReason | None
+    error: str | None
+    revisions: int
+    llm_calls: int
+    tokens_in: int
+    tokens_out: int
+    wall_s: float
+    malformed_tool_calls: int
+    patch_sha256: str | None
+    files_touched: list[str]
+    verification: dict[str, Any] | None
+
+
+TraceEvent = Annotated[
+    RunStart | Transition | LLMCall | ToolCall | ToolResult | NodeOutput | RunEnd,
+    Field(discriminator="type"),
+]
+TRACE_EVENT: TypeAdapter[TraceEvent] = TypeAdapter(TraceEvent)
