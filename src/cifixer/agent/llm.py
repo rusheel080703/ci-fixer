@@ -1,5 +1,5 @@
 """The only LLM client (CLAUDE.md §2): pinned model and request parameters, the shared G7 token
-bucket, backoff on 429, bounded retries on server/connection errors, budget charge, trace.
+bucket (6/min by default, `LLM_RATE_PER_MIN`), backoff on 429, bounded retries on server/connection errors, budget charge, trace.
 
 Request parameters (SPEC §1): the M1 tool-call test's `temperature=1.0, top_p=0.95` (dev_notes
 2026-12-02) and `max_tokens=4096`, raised from M1's 1024 on 2026-12-04 (M3b): the reasoning trace
@@ -19,7 +19,7 @@ from typing import Any, Protocol
 import httpx
 import openai
 
-from cifixer.agent.budgets import SHARED_BUCKET, Budget, TokenBucket
+from cifixer.agent.budgets import Budget, TokenBucket, shared_bucket
 from cifixer.agent.trace import TraceWriter
 from cifixer.config import Settings
 
@@ -154,7 +154,7 @@ class NimLLM:
         self,
         settings: Settings,
         trace: TraceWriter,
-        bucket: TokenBucket = SHARED_BUCKET,
+        bucket: TokenBucket | None = None,
         sleep: Callable[[float], object] = time.sleep,
         http_client: httpx.Client | None = None,
     ) -> None:
@@ -165,7 +165,7 @@ class NimLLM:
             )
         self.model_id = settings.model_id
         self.trace = trace
-        self.bucket = bucket
+        self.bucket = bucket if bucket is not None else shared_bucket(settings.llm_rate_per_min)
         self.sleep = sleep
         self.client = openai.OpenAI(
             base_url=settings.inference_base_url,

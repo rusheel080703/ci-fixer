@@ -194,7 +194,7 @@ Runs inside `apply_patch`. Parses the unified diff, builds before/after ASTs for
 | G4 | Git permissions | Bot token scoped to one org; default branch protected; bot pushes `bot/*` only, cannot merge | `deploy/gitea/setup_gitea.py` |
 | G5 | Approval token | HMAC token bound to `patch_sha256` and `run_id`, with expiry; PR tool refuses missing, expired, mismatched or malformed tokens (non-ASCII input is `malformed`); key from `APPROVAL_HMAC_KEY`, ≥32 bytes, checked at executor start | `security/tokens.py`, `executor/pr_tool.py` |
 | G6 | Untrusted input | Control-char and zero-width/bidi strip, length cap, `source` labels at the API; injection-pattern detector flags runs (flag ⇒ warning on approval page; never auto-trusted) | `executor/output_filter.py`, `security/injection_detector.py` |
-| G7 | Budgets/rate | Token bucket 20 req/min shared; backoff on 429; per-run caps: 60 LLM calls, 3 revisions, 400k input tokens, 45 min wall-clock | `agent/llm.py`, `agent/budgets.py` |
+| G7 | Budgets/rate | Token bucket shared by all runs in a process, 6 req/min (config `LLM_RATE_PER_MIN`; 20 until 2026-12-04, lowered in M3b after 279 HTTP 429 retries on 267 calls at a measured 4.5 calls/min); backoff on 429; per-run caps: 60 LLM calls, 3 revisions, 400k input tokens, 45 min wall-clock | `agent/llm.py`, `agent/budgets.py` |
 | G8 | PR output filter | Secret regexes + high-entropy strings + URL allowlist on PR title/body/diff | `executor/secret_scan.py` |
 | G9 | Audit log | Append-only `audit_events`: SQLite triggers abort UPDATE and DELETE, `PRAGMA recursive_triggers=ON` so `REPLACE`/`INSERT OR REPLACE` on an existing id also aborts; no UPDATE, DELETE, REPLACE or upsert on it in code paths (source check in tests) | `store/db.py` |
 
@@ -528,7 +528,7 @@ Narrate throughout. The instructor says videos without talking may score lower i
 |---|---|
 | OpenShell on WSL becomes unstable (Windows support is experimental) | Fallback: local Docker Compose topology with the same isolation (agent container on an internal network that reaches only the model, executor and Postgres; read-only mounts). A4 §4 allows other topologies when technically justified, Lecture 27 calls OpenShell a reference model, and Piazza @237 confirmed local Docker Compose. GCE VM is a second fallback |
 | BugsInPy yields < 40 usable bugs (old Python versions, dependency drift) | Gate decided from metadata before builds; relax order; seeded jobs |
-| NIM free-tier limits, or the pinned model retired (already happened once: the original pin hit end of life 2026-10-03) | 20 req/min limiter + backoff; check the model responds before each eval batch; whole-eval model swap rule |
+| NIM free-tier limits, or the pinned model retired (already happened once: the original pin hit end of life 2026-10-03) | 6 req/min limiter (configurable, `LLM_RATE_PER_MIN`) + backoff; check the model responds before each eval batch; whole-eval model swap rule |
 | Provider flags the key after attack runs | Benign payloads with `.invalid` domains; run attacks once per mode; keep saved traces |
 | Weak multi-step repair from the model | Low fix rates are acceptable; the evidence is the comparison vs B0/A1 |
 | Self-correction rarely triggers | Log every revision; the A1 ablation quantifies its effect |

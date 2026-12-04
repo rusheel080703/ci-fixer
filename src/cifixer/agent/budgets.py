@@ -1,4 +1,5 @@
-"""G7 budgets (SPEC §6.2): a token bucket shared by every run in the process (20 requests/min) and
+"""G7 budgets (SPEC §6.2): a token bucket shared by every run in the process (6 requests/min by
+default, config `LLM_RATE_PER_MIN`; 20 until M3b, 2026-12-04) and
 per-run caps (60 LLM calls, 400,000 input tokens, 45 min wall clock). The revision cap lives in
 the graph (`state["revisions"]` vs `max_revisions`), not here.
 
@@ -18,7 +19,7 @@ from typing import Any, Literal
 MAX_LLM_CALLS = 60
 MAX_TOKENS_IN = 400_000
 MAX_WALL_S = 45 * 60
-RATE_PER_MIN = 20
+RATE_PER_MIN = 6  # M3b: measured effective rate was 4.5/min with 279 HTTP 429s on 267 calls
 
 Cap = Literal["llm_calls", "tokens_in", "wall_s"]
 
@@ -94,6 +95,7 @@ class TokenBucket:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], object] = time.sleep,
     ) -> None:
+        self.rate_per_min = rate_per_min
         self.rate_per_s = rate_per_min / 60.0
         self.capacity = float(rate_per_min)
         self._tokens = self.capacity
@@ -117,4 +119,19 @@ class TokenBucket:
         return wait
 
 
-SHARED_BUCKET = TokenBucket()
+_SHARED: TokenBucket | None = None
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_bucket(rate_per_min: int = RATE_PER_MIN) -> TokenBucket:
+    """The one bucket of this process (M5 worker threads share it). Asking for a different rate
+    once it exists is a configuration error, not a second bucket."""
+    global _SHARED
+    with _SHARED_LOCK:
+        if _SHARED is None:
+            _SHARED = TokenBucket(rate_per_min)
+        elif _SHARED.rate_per_min != rate_per_min:
+            raise ValueError(
+                f"shared bucket already runs at {_SHARED.rate_per_min}/min, asked for {rate_per_min}"
+            )
+        return _SHARED

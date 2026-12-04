@@ -77,6 +77,7 @@ def test_run_start_and_single_run_end(tmp_path: Path, settings: Settings) -> Non
     start, end = events[0], events[-1]
     assert start.job_id == JOB_ID and start.manifest_version == "dev.v1"
     assert start.request_params["temperature"] == 1.0
+    assert start.budgets["rate_per_min"] == 6
     assert set(start.prompt_sha256) >= {"system.md", "patch.md"}
     assert end.stop_reason == "fixed" and end.error is None
     assert end.patch_sha256 == "f" * 64

@@ -1,4 +1,4 @@
-"""G7: shared token bucket (20 req/min) and per-run caps (SPEC §6.2)."""
+"""G7: shared token bucket (6 req/min by default since M3b) and per-run caps (SPEC §6.2)."""
 
 from __future__ import annotations
 
@@ -116,3 +116,45 @@ def test_budget_default_clock_is_wall_time() -> None:
 
     b = Budget.new()
     assert abs(b.started_at - time.time()) < 5  # epoch seconds, not a monotonic counter
+
+
+# ---- M3b: 6 req/min from config, one bucket per process ----------------------------------------
+
+
+def test_settings_rate_default_6(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    from cifixer.config import load_settings
+
+    monkeypatch.delenv("LLM_RATE_PER_MIN", raising=False)
+    assert load_settings(tmp_path / "none.env").llm_rate_per_min == 6
+    for bad in ("0", "41", "six"):
+        monkeypatch.setenv("LLM_RATE_PER_MIN", bad)
+        with pytest.raises(ValueError, match="LLM_RATE_PER_MIN"):
+            load_settings(tmp_path / "none.env")
+
+
+@pytest.fixture
+def fresh_shared_bucket(monkeypatch):  # noqa: ANN001, ANN201
+    import cifixer.agent.budgets as budgets
+
+    monkeypatch.setattr(budgets, "_SHARED", None)
+    return budgets
+
+
+def test_shared_bucket_is_one_per_process(fresh_shared_bucket) -> None:  # noqa: ANN001
+    b = fresh_shared_bucket.shared_bucket(6)
+    assert fresh_shared_bucket.shared_bucket(6) is b
+    with pytest.raises(ValueError, match="6"):
+        fresh_shared_bucket.shared_bucket(7)
+
+
+def test_bucket_6_per_min_spacing() -> None:
+    b = TokenBucket(rate_per_min=6, clock=FakeClock(), sleep=lambda s: None)
+    waits = [b.acquire() for _ in range(7)]
+    assert waits[:6] == [0.0] * 6
+    assert waits[6] == pytest.approx(10.0)
+
+
+def test_default_rate_is_6() -> None:
+    from cifixer.agent.budgets import RATE_PER_MIN
+
+    assert RATE_PER_MIN == 6

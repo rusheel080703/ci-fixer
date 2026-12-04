@@ -10,6 +10,8 @@ from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIN_HMAC_KEY_BYTES = 32
+DEFAULT_LLM_RATE_PER_MIN = 6
+MAX_LLM_RATE_PER_MIN = 40
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,7 @@ class Settings:
     approval_hmac_key: str = field(repr=False)
     host_db_path: Path
     pr_url_allowlist: tuple[str, ...]
+    llm_rate_per_min: int = DEFAULT_LLM_RATE_PER_MIN  # G7 shared bucket (SPEC §6.2)
 
     def hmac_key_bytes(self) -> bytes:
         """The G5 signing key. Checked where it is used, so placeholder .env files still load."""
@@ -41,6 +44,15 @@ def load_settings(env_file: Path | None = None) -> Settings:
     if mode not in ("enforce", "audit"):
         raise ValueError(f"GUARDRAIL_MODE must be 'enforce' or 'audit', got {mode!r}")
     allowlist = os.getenv("PR_URL_ALLOWLIST", "github.com,localhost,127.0.0.1")
+    rate_raw = os.getenv("LLM_RATE_PER_MIN", str(DEFAULT_LLM_RATE_PER_MIN))
+    try:
+        rate = int(rate_raw)
+    except ValueError:
+        rate = 0
+    if not 1 <= rate <= MAX_LLM_RATE_PER_MIN:
+        raise ValueError(
+            f"LLM_RATE_PER_MIN must be an integer from 1 to {MAX_LLM_RATE_PER_MIN}, got {rate_raw!r}"
+        )
     return Settings(
         model_id=os.getenv("MODEL_ID", "nvidia/nemotron-3-ultra-550b-a55b"),
         inference_base_url=os.getenv("INFERENCE_BASE_URL", "https://integrate.api.nvidia.com/v1"),
@@ -50,4 +62,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         approval_hmac_key=os.getenv("APPROVAL_HMAC_KEY", ""),
         host_db_path=Path(os.getenv("HOST_DB_PATH", str(REPO_ROOT / "data" / "host.sqlite"))),
         pr_url_allowlist=tuple(h.strip() for h in allowlist.split(",") if h.strip()),
+        llm_rate_per_min=rate,
     )
