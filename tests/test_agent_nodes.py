@@ -362,3 +362,98 @@ def test_patch_with_only_context_is_malformed(tmp_path: Path) -> None:
     assert update["last_trigger"] == "malformed"
     _, last = rig.llm.seen[-1]
     assert "changes nothing" in last[-1]["content"]
+
+
+# ---- M3b: patch tools (apply_edit, apply_patch, at most 2 exec reads) ---------------------------
+
+
+def test_patch_node_offers_three_tools(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+    rig = _patch_rig(tmp_path, [reply("nothing to do")])
+    orig = rig.llm.complete
+
+    def spy(messages, tools, node, budget):  # noqa: ANN001, ANN202
+        seen.append([t["function"]["name"] for t in tools])
+        return orig(messages, tools, node, budget)
+
+    rig.llm.complete = spy  # type: ignore[method-assign]
+    rig.run("patch")
+    assert seen == [["exec", "apply_edit", "apply_patch"]]
+
+
+def test_patch_third_exec_refused_not_run(tmp_path: Path) -> None:
+    edit = {"path": "pkg/mod.py", "old": "x = 1", "new": "x = 2"}
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["cat", "a.py"])]),
+            reply(None, [_call("exec", argv=["cat", "b.py"])]),
+            reply(None, [_call("exec", argv=["cat", "c.py"])]),
+            reply(None, [_call("apply_edit", **edit)]),
+            reply("fixed"),
+        ],
+        execs=[exec_out("a"), exec_out("b")],
+        edits=[applied("c" * 64)],
+    )
+    update = rig.run("patch")
+    reads = [c[1] for c in rig.executor.calls if c[0] == "exec"]
+    assert ["cat", "c.py"] not in reads
+    assert ["cat", "a.py"] in reads and ["cat", "b.py"] in reads
+    _, fourth = rig.llm.seen[3]
+    assert "allows 2 reads" in fourth[-1]["content"]
+    assert update["budget"]["malformed_tool_calls"] == 0
+    refused = [e for e in rig.events("tool_result") if e.result.get("refused")]
+    assert [e.result["refused"] for e in refused] == ["patch_exec_limit"]
+    assert update["patch_sha256"] == "c" * 64
+
+
+def test_accepted_edit_does_not_end_visit(tmp_path: Path) -> None:
+    e1 = {"path": "pkg/mod.py", "old": "x = 1", "new": "x = 2"}
+    e2 = {"path": "pkg/other.py", "old": "y = 1", "new": ""}
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("apply_edit", **e1)]),
+            reply(None, [_call("apply_edit", **e2)]),
+            reply("done"),
+        ],
+        edits=[applied("1" * 64), applied("2" * 64)],
+    )
+    update = rig.run("patch")
+    assert [c for c in rig.executor.calls if c[0] == "apply_edit"] == [
+        ("apply_edit", e1),
+        ("apply_edit", e2),
+    ]
+    assert update["patch_sha256"] == "2" * 64
+    assert update["last_trigger"] is None
+    assert [p["tool"] for p in update["patches"]] == ["apply_edit", "apply_edit"]
+    assert update["patches"][0]["edit"] == e1 and update["patches"][0]["diff"] is None
+
+
+def test_rejected_edit_then_accepted_patch(tmp_path: Path) -> None:
+    edit = {"path": "pkg/mod.py", "old": "missing", "new": "x"}
+    err = applied().model_copy(update={"applied": False, "error": "apply_edit: old text not found"})
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("apply_edit", **edit)]),
+            reply(None, [_call("apply_patch", diff=DIFF)]),
+        ],
+        edits=[err],
+        applies=[applied("b" * 64)],
+    )
+    update = rig.run("patch")
+    _, second = rig.llm.seen[1]
+    assert "old text not found" in second[-1]["content"]
+    assert [p["checker"]["ok"] for p in update["patches"]] == [False, True]
+    assert update["patch_sha256"] == "b" * 64 and update["last_trigger"] is None
+    assert rig.state["revisions"] == 0
+
+
+def test_edit_visit_without_accepted_change_is_apply_error(tmp_path: Path) -> None:
+    edit = {"path": "pkg/mod.py", "old": "missing", "new": "x"}
+    err = applied().model_copy(update={"applied": False, "error": "apply_edit: old text not found"})
+    rig = _patch_rig(
+        tmp_path, [reply(None, [_call("apply_edit", **edit)]), reply("give up")], edits=[err]
+    )
+    assert rig.run("patch")["last_trigger"] == "apply_error"

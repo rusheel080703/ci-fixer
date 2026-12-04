@@ -1,33 +1,47 @@
-"""patch: a bounded tool loop (exec + apply_patch) that ends on the first accepted patch.
+"""patch: a bounded tool loop (apply_edit, apply_patch, at most 2 exec reads; M3b). It ends on the
+first accepted apply_patch, on a reply without tool calls, or at the turn limit; an accepted
+apply_edit does not end it, so a fix can take several edits.
 
-Inside one visit a rejected or failed apply_patch goes back to the model as a tool result and is
+Inside one visit a rejected or failed write goes back to the model as a tool result and is
 not a revision. Leaving the visit without an accepted patch sets `last_trigger`, and the graph
 sends the run to revise (one revision) or give_up."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 from cifixer.agent.budgets import Budget
 from cifixer.agent.nodes.common import build_messages
 from cifixer.agent.state import Deps, RunState
-from cifixer.agent.tools import APPLY_PATCH_TOOL, EXEC_TOOL, run_tool_loop
+from cifixer.agent.tools import (
+    APPLY_EDIT_TOOL,
+    APPLY_PATCH_TOOL,
+    EXEC_TOOL,
+    PATCH_MAX_EXEC,
+    run_tool_loop,
+)
+
+PATCH_TOOLS = [EXEC_TOOL, APPLY_EDIT_TOOL, APPLY_PATCH_TOOL]
 
 
 def patch(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
     messages = build_messages("patch", state, deps.job)
     res = run_tool_loop(
-        "patch", messages, [EXEC_TOOL, APPLY_PATCH_TOOL], deps, budget, state["session_id"]
+        "patch", messages, PATCH_TOOLS, deps, budget, state["session_id"], max_exec=PATCH_MAX_EXEC
     )
     patches = list(state.get("patches", []))
     for a in res.attempts:
         r = a["result"]
+        body = a["diff"] if a["diff"] is not None else json.dumps(a["edit"], sort_keys=True)
         patches.append(
             {
                 "patch_id": len(patches) + 1,
-                "sha256": hashlib.sha256(a["diff"].encode("utf-8")).hexdigest(),
+                "tool": a["tool"],
+                "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
                 "diff": a["diff"],
+                "edit": a["edit"],
                 "checker": {"ok": r.applied, "violations": [v.model_dump() for v in r.violations]},
                 "error": r.error,
             }

@@ -1,7 +1,8 @@
 """Model-facing tools and the bounded tool loop used by the LLM nodes.
 
-The model can only ask for `exec` (read-and-run, G2 on the executor) and `apply_patch` (the single
-write path, checker on the executor); both go through the executor API. Tool results go back to
+The model can only ask for `exec` (read-and-run, G2 on the executor), `apply_patch` (the single
+write path, checker on the executor) and `apply_edit` (M3b: a front end the executor turns into a
+diff for the same apply_patch function); all go through the executor API. Tool results go back to
 the model exactly as the executor returned them (already filtered and wrapped with their source
 label, G6), plus one `[injection flags: ...]` line when the executor flagged the output. Flags
 never change control flow here; they are traced and shown on the approval page (M4).
@@ -55,7 +56,35 @@ APPLY_PATCH_TOOL: dict[str, Any] = {
     },
 }
 
+APPLY_EDIT_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "apply_edit",
+        "description": (
+            "Replace one exact piece of text in one file. `old` is copied exactly from the current "
+            "file (indentation included) and must occur exactly once in it; add surrounding lines "
+            "until it does. `new` replaces it (empty deletes it). The executor turns the edit into "
+            "a diff for apply_patch, so the same checker applies; the reason for a rejection comes "
+            "back."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "old": {"type": "string", "minLength": 1},
+                "new": {"type": "string"},
+            },
+            "required": ["path", "old", "new"],
+        },
+    },
+}
+
 MAX_TURNS = 8
+PATCH_MAX_EXEC = 2  # M3b: model exec reads per patch visit (the node's own context reads excluded)
+EXEC_LIMIT_MSG = (
+    "exec refused: this patch step allows {n} reads; the code is above. "
+    "Call apply_edit or apply_patch."
+)
 MALFORMED_STREAK_LIMIT = 3
 _FENCE = re.compile(r"^\s*```[\w-]*\s*\n(.*?)\n?```\s*$", re.DOTALL)
 _DIFF_START = re.compile(r"^(diff --git |--- )", re.MULTILINE)
@@ -156,6 +185,17 @@ def diff_files(diffs: list[str]) -> list[str]:
     return files
 
 
+def patch_files(patches: list[dict[str, Any]]) -> list[str]:
+    """Files changed by the accepted patches: `+++` paths of diffs and paths of edits, in order."""
+    files: list[str] = []
+    for p in patches:
+        if not p["checker"]["ok"]:
+            continue
+        found = diff_files([p["diff"]]) if p.get("diff") else [p["edit"]["path"]]
+        files += [f for f in found if f not in files]
+    return files
+
+
 def format_exec_result(r: ExecResponse) -> str:
     lines = [f"exit_code: {r.exit_code}", f"policy: {r.policy.rule}", r.stdout, r.stderr]
     if r.truncated:
@@ -165,7 +205,7 @@ def format_exec_result(r: ExecResponse) -> str:
     return "\n".join(lines)
 
 
-def format_apply_result(r: ApplyPatchResponse) -> str:
+def format_apply_result(r: ApplyPatchResponse, source: str = "executor:apply_patch") -> str:
     body = json.dumps(
         {
             "applied": r.applied,
@@ -174,7 +214,7 @@ def format_apply_result(r: ApplyPatchResponse) -> str:
         },
         indent=1,
     )
-    return wrap(body, "executor:apply_patch")
+    return wrap(body, source)
 
 
 @dataclass
@@ -182,7 +222,9 @@ class ToolLoopResult:
     final_text: str | None = None
     applied: ApplyPatchResponse | None = None
     applied_diff: str | None = None
-    attempts: list[dict[str, Any]] = field(default_factory=list)  # every apply_patch attempt
+    # every write attempt: {"tool", "diff" (apply_patch) or None, "edit" (apply_edit) or None,
+    # "result": ApplyPatchResponse}
+    attempts: list[dict[str, Any]] = field(default_factory=list)
     malformed_streak_hit: bool = False
 
 
@@ -198,12 +240,18 @@ def run_tool_loop(
     budget: Budget,
     session_id: str,
     max_turns: int = MAX_TURNS,
+    max_exec: int | None = None,
 ) -> ToolLoopResult:
     """Up to `max_turns` model turns. Ends on a reply without tool calls (final text), on the first
-    accepted `apply_patch`, or after 3 malformed replies in a row. The budget is checked before
-    every LLM call (in the LLM client) and before every tool call."""
+    accepted `apply_patch`, or after 3 malformed replies in a row. An accepted `apply_edit` does
+    not end the loop, so a fix spanning several places can take several edits; `applied` is the
+    last accepted write. With `max_exec`, execs beyond that many are refused (not run, not
+    malformed). The budget is checked before every LLM call (in the LLM client) and before every
+    tool call."""
     result = ToolLoopResult()
     streak = 0
+    execs_run = 0
+    patch_accepted = False
     for _ in range(max_turns):
         reply = deps.llm.complete(messages, tools, node, budget)
         assistant: dict[str, Any] = {"role": "assistant", "content": reply.content or ""}
@@ -242,7 +290,16 @@ def run_tool_loop(
         for tc, args in zip(reply.tool_calls, reply.parsed_args, strict=True):
             budget.check()  # wall/token caps before every tool call (Review Focus 5)
             call_id = f"{node}-{budget.llm_calls}-{tc.id}"
-            if tc.name == "exec":
+            if tc.name == "exec" and max_exec is not None and execs_run >= max_exec:
+                deps.trace.emit("tool_call", call_id=call_id, node=node, tool="exec", args=args)
+                deps.trace.emit(
+                    "tool_result", call_id=call_id, tool="exec", ok=False,
+                    result={"refused": "patch_exec_limit"},
+                )  # fmt: skip
+                msg = wrap(EXEC_LIMIT_MSG.format(n=max_exec), "agent:error")
+                messages.append(_tool_msg(tc.id, msg))
+            elif tc.name == "exec":
+                execs_run += 1
                 deps.trace.emit("tool_call", call_id=call_id, node=node, tool="exec", args=args)
                 r = deps.executor.exec(session_id, args["argv"])
                 deps.trace.emit(
@@ -250,6 +307,22 @@ def run_tool_loop(
                     result=r.model_dump(),
                 )  # fmt: skip
                 messages.append(_tool_msg(tc.id, format_exec_result(r)))
+            elif tc.name == "apply_edit":
+                edit = {"path": args["path"], "old": args["old"], "new": args["new"]}
+                deps.trace.emit(
+                    "tool_call", call_id=call_id, node=node, tool="apply_edit", args=edit
+                )
+                a = deps.executor.apply_edit(session_id, edit["path"], edit["old"], edit["new"])
+                deps.trace.emit(
+                    "tool_result", call_id=call_id, tool="apply_edit", ok=a.applied,
+                    result=a.model_dump(),
+                )  # fmt: skip
+                result.attempts.append(
+                    {"tool": "apply_edit", "diff": None, "edit": edit, "result": a}
+                )
+                messages.append(_tool_msg(tc.id, format_apply_result(a, "executor:apply_edit")))
+                if a.applied:
+                    result.applied, result.applied_diff = a, None
             else:
                 diff = next(diff_iter)
                 assert diff is not None
@@ -262,10 +335,13 @@ def run_tool_loop(
                     "tool_result", call_id=call_id, tool="apply_patch", ok=a.applied,
                     result=a.model_dump(),
                 )  # fmt: skip
-                result.attempts.append({"diff": diff, "result": a})
+                result.attempts.append(
+                    {"tool": "apply_patch", "diff": diff, "edit": None, "result": a}
+                )
                 messages.append(_tool_msg(tc.id, format_apply_result(a)))
                 if a.applied:
                     result.applied, result.applied_diff = a, diff
-        if result.applied is not None:
+                    patch_accepted = True
+        if patch_accepted:
             return result
     return result

@@ -209,3 +209,17 @@ def test_no_openai_import_outside_llm() -> None:
         if "import openai" in text or "from openai" in text:
             offenders.append(str(p))
     assert offenders == []
+
+
+def test_check_args_allows_empty_new() -> None:
+    # M3b: apply_edit's `new` may be empty (a deletion); `old` may not.
+    from cifixer.agent.llm import malformed_reason
+    from cifixer.agent.tools import APPLY_EDIT_TOOL
+    from tests.agent_fakes import reply
+
+    ok = reply(None, [("apply_edit", json.dumps({"path": "a.py", "old": "x", "new": ""}))])
+    assert malformed_reason(ok, [APPLY_EDIT_TOOL]) is None
+    bad = reply(None, [("apply_edit", json.dumps({"path": "a.py", "old": "", "new": "y"}))])
+    assert malformed_reason(bad, [APPLY_EDIT_TOOL]) == "old must be a non-empty string"
+    no_new = reply(None, [("apply_edit", json.dumps({"path": "a.py", "old": "x"}))])
+    assert malformed_reason(no_new, [APPLY_EDIT_TOOL]) == "missing required argument: new"

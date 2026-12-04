@@ -31,7 +31,9 @@ class RunState(TypedDict, total=False):
     reproduced: bool | None
     observed_signature: dict[str, Any] | None
     hypotheses: list[dict[str, Any]]
-    patches: list[dict[str, Any]]  # {patch_id, sha256, diff, checker: {ok, violations}, error}
+    # {patch_id, tool, sha256, diff (apply_patch) | None, edit (apply_edit) | None,
+    #  checker: {ok, violations}, error}
+    patches: list[dict[str, Any]]
     verification: dict[str, Any] | None
     revisions: int
     revision_log: list[dict[str, Any]]  # {n, trigger, evidence, summary}

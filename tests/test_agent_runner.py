@@ -154,3 +154,21 @@ def test_unexpected_error_still_writes_run_end_then_raises(
     assert [e.type for e in events].count("run_end") == 1
     assert events[-1].error.startswith("KeyError")
     assert ex.deleted == ["s1"]
+
+
+def test_files_touched_includes_edit_paths(tmp_path: Path, settings: Settings) -> None:
+    edit = {"path": "luigi/y.py", "old": "a", "new": "b"}
+    script = [
+        reply('{"failure_class": "code"}'),
+        reply('{"hypotheses": [{"file": "luigi/y.py", "reason": "r", "rank": 1}]}'),
+        reply(None, [("apply_edit", json.dumps(edit))]),
+        reply("done"),
+    ]
+    ex = FakeExecutor(
+        execs=[exec_out(_fail_out(), exit_code=1)], edits=[applied("e" * 64)],
+        verifies=[verified(True)],
+    )  # fmt: skip
+    _run(tmp_path, settings, _scripted(script), ex)
+    end = read_trace(tmp_path / "traces" / "r-test.jsonl")[-1]
+    assert end.files_touched == ["luigi/y.py"]
+    assert end.patch_sha256 == "e" * 64

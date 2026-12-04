@@ -88,8 +88,11 @@ def _check_args(args: dict[str, Any], schema: dict[str, Any]) -> str | None:
         if spec["type"] == "array":
             if not (isinstance(val, list) and val and all(isinstance(v, str) for v in val)):
                 return f"{key} must be a non-empty list of strings"
-        elif spec["type"] == "string" and not (isinstance(val, str) and val):
-            return f"{key} must be a non-empty string"
+        elif spec["type"] == "string":
+            if not isinstance(val, str):
+                return f"{key} must be a string"
+            if not val and spec.get("minLength", 0) >= 1:
+                return f"{key} must be a non-empty string"
     return None
 
 

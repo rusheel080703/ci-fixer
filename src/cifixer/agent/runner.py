@@ -39,7 +39,7 @@ from cifixer.agent.llm import (
 )
 from cifixer.agent.nodes import prompt_hashes
 from cifixer.agent.state import Deps, Executor, JobView, initial_state
-from cifixer.agent.tools import diff_files
+from cifixer.agent.tools import patch_files
 from cifixer.agent.trace import RunSummary, TraceWriter, read_trace, summarize
 from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.schemas import Job, JobManifest
@@ -149,7 +149,6 @@ def run_job(
         revision=values.get("revisions", 0),
     )
     final = Budget.from_state(values.get("budget", budget.as_state()), clock=clock)
-    accepted = [p["diff"] for p in values.get("patches", []) if p["checker"]["ok"]]
     trace.emit(
         "run_end",
         stop_reason=None if error else values.get("stop_reason"),
@@ -161,7 +160,7 @@ def run_job(
         wall_s=round(final.elapsed_s(), 3),
         malformed_tool_calls=final.malformed_tool_calls,
         patch_sha256=values.get("patch_sha256"),
-        files_touched=diff_files(accepted),
+        files_touched=patch_files(values.get("patches", [])),
         verification=values.get("verification"),
     )
     if unexpected is not None:

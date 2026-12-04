@@ -97,7 +97,7 @@ def test_happy_path_transitions(tmp_path: Path) -> None:
     assert snap.next == ("request_approval",)
     assert snap.values["stop_reason"] == "fixed"
     payload = snap.tasks[0].interrupts[0].value
-    assert set(payload) == {"run_id", "patch_sha256", "diff", "verification", "warnings"}
+    assert set(payload) == {"run_id", "patch_sha256", "diff", "edits", "verification", "warnings"}
     rig.llm.assert_done()
 
 

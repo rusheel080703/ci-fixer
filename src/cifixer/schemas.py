@@ -165,7 +165,9 @@ class OkResponse(_Strict):
 
 StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
 Condition = Literal["B0", "FULL", "A1", "A2"]
-ToolName = Literal["exec", "apply_patch", "verify", "create_session", "delete_session"]
+ToolName = Literal[
+    "exec", "apply_patch", "apply_edit", "verify", "create_session", "delete_session"
+]
 
 
 class _Event(_Strict):

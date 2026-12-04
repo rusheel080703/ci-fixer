@@ -2,8 +2,8 @@
 approval service and open_pr come in M4.
 
 Payload: `patch_sha256` (the executor's hash of the cumulative workspace diff after the last
-accepted patch) is the binding value. `diff` is the list of accepted diffs in order and is only
-informational: M4's approval page gets the authoritative cumulative diff from the executor, never
+accepted patch) is the binding value. `diff` is the list of accepted diffs in order and `edits`
+the accepted apply_edit calls (M3b); both are only informational: M4's approval page gets the authoritative cumulative diff from the executor, never
 through exec (exec output is capped at 8,000 chars). `warnings` are the injection flags the
 executor raised on any tool output in this run.
 """
@@ -29,7 +29,10 @@ def approval_payload(state: RunState, deps: Deps) -> dict[str, Any]:
     return {
         "run_id": state["run_id"],
         "patch_sha256": state.get("patch_sha256"),
-        "diff": [p["diff"] for p in state.get("patches", []) if p["checker"]["ok"]],
+        "diff": [p["diff"] for p in state.get("patches", []) if p["checker"]["ok"] and p["diff"]],
+        "edits": [
+            p["edit"] for p in state.get("patches", []) if p["checker"]["ok"] and p.get("edit")
+        ],
         "verification": state.get("verification"),
         "warnings": sorted(flags),
     }
