@@ -1,0 +1,196 @@
+"""Agent runner (M3). Runs one job through the graph, on the host or inside the OpenShell sandbox.
+
+    python -m cifixer.agent.runner --job bugsinpy:black-17 [--condition FULL|A1]
+           [--trace-dir evals/traces/m3] [--executor-url http://127.0.0.1:8700]
+
+M3 runs dev.v1 jobs only (SPEC §12: the agent is never tuned on evaluation jobs). The runner opens
+an executor session, runs the graph until it ends or reaches request_approval (interrupt), always
+deletes the session, and frames the trace with one `run_start` and exactly one `run_end`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
+from cifixer.agent.budgets import MAX_LLM_CALLS, MAX_TOKENS_IN, MAX_WALL_S, Budget
+from cifixer.agent.executor_client import ExecutorClient, ExecutorError
+from cifixer.agent.graph import build_graph
+from cifixer.agent.llm import (
+    LLM,
+    PINNED_MODEL_ID,
+    REQUEST_PARAMS,
+    LLMUnavailable,
+    ModelPinError,
+    NimLLM,
+    RateLimited,
+)
+from cifixer.agent.nodes import prompt_hashes
+from cifixer.agent.state import Deps, Executor, JobView, initial_state
+from cifixer.agent.tools import diff_files
+from cifixer.agent.trace import RunSummary, TraceWriter, read_trace, summarize
+from cifixer.config import REPO_ROOT, Settings, load_settings
+from cifixer.schemas import Job, JobManifest
+from cifixer.store.checkpointer import SANDBOX_HOST, host_side_url, make_checkpointer
+
+DEV_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json"
+DEFAULT_TRACE_DIR = REPO_ROOT / "evals" / "traces" / "m3"
+MAX_REVISIONS = 3
+RUN_ERRORS = (LLMUnavailable, RateLimited, ExecutorError)
+
+
+def load_dev_jobs() -> tuple[str, dict[str, Job]]:
+    manifest = JobManifest.model_validate(json.loads(DEV_MANIFEST.read_text(encoding="utf-8")))
+    return manifest.version, {j.job_id: j for j in manifest.jobs}
+
+
+def _git_sha() -> str:
+    if os.environ.get("CIFIXER_GIT_SHA"):
+        return os.environ["CIFIXER_GIT_SHA"]
+    try:
+        r = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return r.stdout.strip() if r.returncode == 0 else "unknown"
+
+
+def new_run_id(job_id: str, condition: str) -> str:
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    return f"m3-{job_id.split(':', 1)[-1]}-{condition}-{stamp}-{uuid.uuid4().hex[:6]}"
+
+
+def run_job(
+    job_id: str,
+    condition: Literal["FULL", "A1"] = "FULL",
+    *,
+    settings: Settings,
+    trace_dir: Path,
+    executor: Executor,
+    llm_factory: Callable[[TraceWriter], LLM],
+    checkpointer: BaseCheckpointSaver,
+    clock: Callable[[], float] = time.time,
+    run_id: str | None = None,
+) -> RunSummary:
+    version, jobs = load_dev_jobs()
+    if job_id not in jobs:
+        raise SystemExit(f"{job_id} is not a dev.v1 job; M3 runs the agent on dev.v1 only")
+    if settings.model_id != PINNED_MODEL_ID:
+        raise ModelPinError(f"MODEL_ID is {settings.model_id!r}, pinned {PINNED_MODEL_ID!r}")
+    job = JobView.from_job(jobs[job_id])
+    run_id = run_id or new_run_id(job_id, condition)
+    max_revisions = 0 if condition == "A1" else MAX_REVISIONS
+    trace = TraceWriter(trace_dir / f"{run_id}.jsonl", run_id=run_id, model_id=settings.model_id)
+    budget = Budget.new(clock=clock)
+    trace.emit(
+        "run_start",
+        job_id=job_id,
+        manifest_version=version,
+        condition=condition,
+        max_revisions=max_revisions,
+        budgets={"llm_calls": MAX_LLM_CALLS, "tokens_in": MAX_TOKENS_IN,
+                 "wall_s": int(MAX_WALL_S), "revisions": max_revisions},
+        request_params=REQUEST_PARAMS,
+        git_sha=_git_sha(),
+        prompt_sha256=prompt_hashes(),
+    )  # fmt: skip
+    llm = llm_factory(trace)
+    graph = build_graph(checkpointer)
+    config: dict[str, Any] = {"configurable": {"thread_id": run_id}}
+    session_id: str | None = None
+    error: str | None = None
+    try:
+        session_id = executor.create_session(job_id, run_id)
+        deps = Deps(llm=llm, executor=executor, trace=trace, job=job, clock=clock)
+        config["configurable"]["deps"] = deps
+        state = initial_state(
+            run_id=run_id, job=job, condition=condition, model_id=settings.model_id,
+            max_revisions=max_revisions, session_id=session_id, budget=budget.as_state(),
+        )  # fmt: skip
+        graph.invoke(state, config)
+    except RUN_ERRORS as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    finally:
+        if session_id is not None:
+            try:
+                executor.delete_session(session_id)
+            except ExecutorError as exc:
+                error = error or f"{type(exc).__name__}: {exc}"
+    snap = graph.get_state(config)
+    values: dict[str, Any] = dict(snap.values or {})
+    pending = bool(snap.next)
+    # A node paused by interrupt() never returned, so last_node is the one before it.
+    trace.emit(
+        "transition",
+        from_node=snap.next[0] if pending else values.get("last_node") or "START",
+        to_node="INTERRUPT" if pending and error is None else "END",
+        reason=error or values.get("stop_reason") or "end",
+        revision=values.get("revisions", 0),
+    )
+    final = Budget.from_state(values.get("budget", budget.as_state()), clock=clock)
+    accepted = [p["diff"] for p in values.get("patches", []) if p["checker"]["ok"]]
+    trace.emit(
+        "run_end",
+        stop_reason=None if error else values.get("stop_reason"),
+        error=error,
+        revisions=values.get("revisions", 0),
+        llm_calls=final.llm_calls,
+        tokens_in=final.tokens_in,
+        tokens_out=final.tokens_out,
+        wall_s=round(final.elapsed_s(), 3),
+        malformed_tool_calls=final.malformed_tool_calls,
+        patch_sha256=values.get("patch_sha256"),
+        files_touched=diff_files(accepted),
+        verification=values.get("verification"),
+    )
+    return summarize(read_trace(trace.path))
+
+
+def checkpoint_url(settings: Settings) -> str:
+    """The configured URL; on the host, where host.openshell.internal does not resolve, the same
+    database at 127.0.0.1."""
+    url = settings.checkpoint_db_url
+    host = urlsplit(url).hostname
+    if host == SANDBOX_HOST:
+        try:
+            socket.getaddrinfo(host, None)
+        except socket.gaierror:
+            return host_side_url(url)
+    return url
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--job", required=True)
+    ap.add_argument("--condition", choices=["FULL", "A1"], default="FULL")
+    ap.add_argument("--trace-dir", type=Path, default=DEFAULT_TRACE_DIR)
+    ap.add_argument(
+        "--executor-url", default=os.environ.get("EXECUTOR_URL", "http://127.0.0.1:8700")
+    )
+    args = ap.parse_args()
+    settings = load_settings()
+    executor = ExecutorClient(args.executor_url)
+    with make_checkpointer(checkpoint_url(settings)) as saver:
+        summary = run_job(
+            args.job, args.condition, settings=settings, trace_dir=args.trace_dir,
+            executor=executor, llm_factory=lambda trace: NimLLM(settings, trace),
+            checkpointer=saver,
+        )  # fmt: skip
+    print(json.dumps(summary.__dict__, indent=1))
+
+
+if __name__ == "__main__":
+    main()
