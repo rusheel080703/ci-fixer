@@ -152,3 +152,42 @@ def test_freeze_rejects_unknown_fields(tmp_path: Path) -> None:
     data["jobs"][0]["flaky"] = True
     with pytest.raises(ValidationError):
         JobManifest.model_validate(data)
+
+
+# ---- jobs.v1 errata (2026-12-04, M2 review decisions 1 and 2) -------------------------------------
+
+REPO_MANIFESTS = [
+    Path(__file__).parent.parent / "benchmark" / "manifest" / name
+    for name in ("jobs.v1.json", "dev.v1.json")
+]
+
+
+def _frozen_jobs() -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for path in REPO_MANIFESTS:
+        for job in json.loads(path.read_text(encoding="utf-8"))["jobs"]:
+            out[job["job_id"]] = job
+    return out
+
+
+def test_black9_suite_command_has_no_python2_module() -> None:
+    job = _frozen_jobs()["bugsinpy:black-9"]
+    assert job["full_suite_command"] == ["python", "-m", "unittest", "tests.test_black"]
+
+
+def test_httpie5_baseline_id_is_whole() -> None:
+    job = _frozen_jobs()["bugsinpy:httpie-5"]
+    assert (
+        "tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default"
+        in job["baseline_failures_on_fixed"]
+    )
+
+
+def test_no_baseline_id_is_truncated() -> None:
+    bad = [
+        (jid, t)
+        for jid, job in _frozen_jobs().items()
+        for t in job["baseline_failures_on_fixed"]
+        if " - " in t or t.endswith("...")
+    ]
+    assert bad == []

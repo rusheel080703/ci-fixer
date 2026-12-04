@@ -163,15 +163,17 @@ def test_usercustomize_bypass_blocked(make_session, docker_job: Job, host_db: Ho
     assert [x.rule for x in out.violations] == ["P9"]
 
 
-def test_truncated_baseline_ids_are_normalized() -> None:
-    # httpie-5's frozen baseline holds an id recorded before COLUMNS=1000 (M1 parser guard rule).
+def test_truncated_baseline_id_is_not_normalized() -> None:
+    # M2 review decision 2: the httpie-5 workaround is gone, so a bad stored baseline id shows up.
     out = (
         "=== short test summary info ===\n"
         "FAILED tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default - AttributeError: x\n"
         "=== 1 failed ===\n"
     )
     baseline = ["tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default - Attri..."]
-    assert v.suite_new_failures(1, out, baseline) == []
+    assert v.suite_new_failures(1, out, baseline) == [
+        "tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default"
+    ]
 
 
 def test_command_lines_split_multiline_bash() -> None:

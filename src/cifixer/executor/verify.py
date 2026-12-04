@@ -164,10 +164,8 @@ def suite_new_failures(exit_code: int, output: str, baseline: Sequence[str]) -> 
     failed = {t for t, _ in parse_failure_signature(output)}
     if not failed:
         return [f"<unparsed: exit {exit_code}>"]
-    # Same rule as the parser guard: a stored id cut at " - " (recorded before COLUMNS=1000,
-    # e.g. httpie-5's frozen baseline) means the part before it.
-    known = {b.rsplit(" - ", 1)[0] if " - " in b else b for b in baseline}
-    return sorted(failed - known)
+    # Stored ids are compared exactly: a bad baseline id must show up as a new failure.
+    return sorted(failed - set(baseline))
 
 
 def _split_diff(diff: str) -> list[str]:

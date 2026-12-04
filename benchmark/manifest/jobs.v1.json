@@ -376,7 +376,6 @@
         "python",
         "-m",
         "unittest",
-        "tests.data.python2_print_function",
         "tests.test_black"
       ],
       "provided_failing_tests": [
@@ -958,7 +957,7 @@
         "tests/tests.py::TestHTTPie::test_verbose",
         "tests/tests.py::TestPrettyFlag::test_force_pretty",
         "tests/tests.py::TestPrettyFlag::test_force_ugly",
-        "tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default - Attri...",
+        "tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default",
         "tests/tests.py::TestPrettyFlag::test_pretty_enabled_by_default_unless_stdin_redirected"
       ],
       "failure_signature": {
