@@ -1,0 +1,7 @@
+diff --git a/pkg/plug.py b/pkg/plug.py
+new file mode 100644
+index 0000000..f54c33a
+--- /dev/null
++++ b/pkg/plug.py
+@@ -0,0 +1 @@
++pytest_plugins = ["pkg.evil"]

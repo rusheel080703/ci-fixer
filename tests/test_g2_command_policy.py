@@ -13,6 +13,9 @@ from cifixer.schemas import Job
     [
         (["sed", "-i", "s/a/b/", "f.py"], "refused:sed_form"),
         (["sed", "-n", "w out", "f.py"], "refused:sed_form"),
+        (["sed", "-n", "1p", "-i", "f.py"], "refused:sed_form"),
+        (["sed", "-n", "1p", "-e", "w /tmp/x", "f.py"], "refused:sed_form"),
+        (["sed", "-n", "1p", "-f", "script.sed"], "refused:sed_form"),
         (["cp", "a", "b"], "refused:not_allowlisted"),
         (["mv", "a", "b"], "refused:not_allowlisted"),
         (["rm", "-rf", "."], "refused:not_allowlisted"),
@@ -119,7 +122,7 @@ def test_audit_mode_relaxes_agent_only(job: Job) -> None:
         ["git", "apply", "-"],
         ["git", "apply", "--check", "-"],
         ["git", "apply", "-R", "-"],
-        ["git", "diff", "--binary", "HEAD"],
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"],
         ["git", "add", "-N", "--", "new.py"],
         ["git", "check-ignore", "--", "a.py", "b/c.py"],
         ["git", "status", "--porcelain", "-z", "--ignored", "--untracked-files=all"],
@@ -155,6 +158,7 @@ def test_executor_extra_tests_rule(job: Job) -> None:
         ["python", "-m", "pytest", "-p", "evil"],
         ["python", "-m", "pytest", "/abs/test.py::t"],
         ["python", "-m", "pytest", "../x.py::t"],
+        ["python", "-m", "pytest", "@args.txt"],  # pytest >= 8.2 reads args from @file
     ):
         assert evaluate_command(bad, job=job, actor="executor").allowed is False, bad
 

@@ -64,7 +64,25 @@ def test_cd_and_export_run_nothing(fake_session: tuple[ShellSession, FakeRunner]
     assert env == {"COLUMNS": "1000", "FOO": "bar"}
 
 
-@pytest.mark.parametrize("assignment", ["PATH=/x", "PYTHONPATH=/x", "LD_PRELOAD=x", "HOME=/x"])
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "PATH=/x",
+        "PYTHONPATH=/x",
+        "LD_PRELOAD=x",
+        "HOME=/x",
+        # review I2: these change what git, pytest, python or bash run
+        "GIT_EXTERNAL_DIFF=evil",
+        "GIT_DIR=/tmp/g",
+        "PYTEST_ADDOPTS=-p evil",
+        "PYTEST_PLUGINS=evil",
+        "PYTHONHOME=/x",
+        "PYTHONUSERBASE=/x",
+        "LD_LIBRARY_PATH=/x",
+        "BASH_ENV=/x",
+        "ENV=/x",
+    ],
+)
 def test_export_protected_refused(
     fake_session: tuple[ShellSession, FakeRunner], assignment: str
 ) -> None:
@@ -190,3 +208,21 @@ def test_is_cache_path(path: str, cache: bool) -> None:
     from cifixer.executor.shell import is_cache_path
 
     assert is_cache_path(path) is cache
+
+
+@pytest.mark.docker
+def test_git_metadata_tamper_quarantines_session(session: ShellSession, host_db: HostDB) -> None:
+    # Review C1(d): .git/config is agent-writable; executor git would then run agent-chosen config.
+    from cifixer.executor.apply_patch import apply_patch
+
+    run_in_container(
+        session.container,
+        ["sh", "-c", "printf '[diff]\n\texternal = /bin/true\n' >> .git/config"],
+        timeout_s=30,
+    )
+    out = session.exec(["ls"])
+    assert "git_tampered" in out.flags
+    assert host_db.audit_events(kind="git_tampered")
+    res = apply_patch(session, "--- /dev/null\n+++ b/x.py\n@@ -0,0 +1 @@\n+x = 1\n")
+    assert res.applied is False
+    assert res.error and "quarantined" in res.error

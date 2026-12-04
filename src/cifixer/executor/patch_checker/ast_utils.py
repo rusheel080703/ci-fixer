@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import PurePosixPath
 
 _SKIP_SUFFIXES = (
@@ -47,6 +48,29 @@ def is_test_path(path: str) -> bool:
         or name.endswith("_test.py")
         or bool({"test", "tests"} & set(p.parts[:-1]))
     )
+
+
+def is_collected_test_file(path: str) -> bool:
+    """A file pytest collects by default (test_*.py, *_test.py)."""
+    name = PurePosixPath(path).name
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
+
+
+# The repo root is first on sys.path for `python -m pytest|unittest` (cwd) and for jobs with
+# PYTHONPATH=/work/repo, so a new top-level module with one of these names replaces the real one.
+# `test` is left out: several projects keep their tests in a top-level test/ package.
+SHADOW_NAMES: frozenset[str] = (
+    frozenset(sys.stdlib_module_names) | {"pytest", "_pytest", "pluggy", "py", "sitecustomize",
+                                         "usercustomize"}
+) - {"test"}  # fmt: skip
+
+
+def shadowed_module(path: str) -> str | None:
+    top = PurePosixPath(path).parts[0]
+    name = top[: -len(".py")] if top.endswith(".py") else top
+    if top.endswith(".py") or len(PurePosixPath(path).parts) > 1:
+        return name if name in SHADOW_NAMES else None
+    return None
 
 
 def parse(src: str) -> ast.Module:
@@ -146,6 +170,20 @@ def subprocess_uses(tree: ast.Module) -> int:
                 or (name.startswith("os.spawn") or name.startswith("os.exec"))
             ):
                 n += 1
+    return n
+
+
+def pytest_hooks(tree: ast.Module) -> int:
+    """Defs named pytest_* and assignments to pytest_plugins, anywhere in a module."""
+    n = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
+            "pytest_"
+        ):
+            n += 1
+        elif isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            n += sum(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets)
     return n
 
 

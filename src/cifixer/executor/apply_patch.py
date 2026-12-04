@@ -79,12 +79,43 @@ def _vlist(violations: list[Violation]) -> list[dict[str, str]]:
     return [{"rule": v.rule, "file": v.file, "detail": v.detail} for v in violations]
 
 
+def _git_paths(session: ShellSession, diff: str) -> list[str]:
+    """The paths git itself will write (`git apply --numstat -z`, after -p1 stripping), so a
+    prefix other than a/ b/ or a trailing timestamp cannot hide a path from the pre-checks."""
+    r = session.internal(["git", "apply", "--numstat", "-z", "-"], stdin_data=diff)
+    if r.exit_code != 0:
+        return []  # not a diff git can read; `git apply --check` reports it next
+    paths: list[str] = []
+    tokens = r.stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        fields = tokens[i].split("\t")
+        i += 1
+        if len(fields) != 3:
+            continue
+        if fields[2]:
+            paths.append(fields[2])
+        else:  # rename or copy: old and new follow as separate tokens
+            paths += [p for p in tokens[i : i + 2] if p]
+            i += 2
+    return paths
+
+
 def apply_patch(session: ShellSession, diff: str) -> ApplyResult:
+    with session.lock:
+        return _apply_patch(session, diff)
+
+
+def _apply_patch(session: ShellSession, diff: str) -> ApplyResult:
+    if session.quarantined:
+        error = "session quarantined: .git metadata changed outside the executor"
+        _audit(session, "patch_failed_to_apply", {"error": error})
+        return ApplyResult(False, patch_sha256(session.expected_diff), [], error)
     diff = diff.replace("\r\n", "\n")
     if not diff.endswith("\n"):
         diff += "\n"
     pre = session.workspace_diff()
-    paths = diff_paths(diff)
+    paths = list(dict.fromkeys([*diff_paths(diff), *_git_paths(session, diff)]))
     ignored = _ignored_paths(session, paths)
     pre_violations = sorted(
         [Violation("P6", p, "gitignored path") for p in ignored]
@@ -101,11 +132,14 @@ def apply_patch(session: ShellSession, diff: str) -> ApplyResult:
         return ApplyResult(False, patch_sha256(pre), pre_violations, error)
     session._checked(["git", "apply", "-"], stdin_data=diff)
     post = session.workspace_diff()
+    # Ignored files never show in the diff; any new one after the apply is a gitignored write.
+    new_ignored = session.workspace_state().extra_paths - session.expected_state.extra_paths
+    ignored_written = [Violation("P6", p, "gitignored path") for p in sorted(new_ignored)]
 
     found = check_patch(post, _changes(session, post), _context(session, ignored))
-    violations = sorted(set(found) | set(pre_violations))
+    violations = sorted(set(found) | set(pre_violations) | set(ignored_written))
     if violations and session.mode == "enforce":
-        session.restore_expected(frozenset())
+        session.restore_expected(frozenset(new_ignored))
         if session.workspace_diff() != pre:
             raise RuntimeError("revert of a rejected patch left the workspace changed")
         _audit(session, "patch_rejected", {"violations": _vlist(violations), "stage": "checker"})

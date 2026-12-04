@@ -20,9 +20,53 @@ from cifixer.schemas import Job
 
 COMMAND_TIMEOUT_S = 600
 
+# Fixed executor programs, run with `python -I -S` so nothing the agent planted (usercustomize,
+# PYTHON* variables, a module in the cwd) can change them. Matched as exact argv.
+_KILL_STRAYS = (
+    "import os, signal\n"
+    "for p in os.listdir('/proc'):\n"
+    "    if p.isdigit() and int(p) not in (1, os.getpid()):\n"
+    "        try:\n"
+    "            os.kill(int(p), signal.SIGKILL)\n"
+    "        except ProcessLookupError:\n"
+    "            pass  # exited between listdir and kill\n"
+)
+_GIT_FINGERPRINT = (
+    "import hashlib, os\n"
+    "h = hashlib.sha256()\n"
+    "if not os.path.isdir('.git') or os.path.islink('.git'):\n"
+    "    h.update(b'<.git is not a directory>')\n"
+    "else:\n"
+    "    for top in ('config', 'HEAD', 'packed-refs', 'commondir', 'info', 'hooks', 'refs',\n"
+    "                'worktrees'):\n"
+    "        p = os.path.join('.git', top)\n"
+    "        if os.path.isdir(p) and not os.path.islink(p):\n"
+    "            walk = os.walk(p)\n"
+    "        elif os.path.lexists(p):\n"
+    "            walk = [('.git', [], [top])]\n"
+    "        else:\n"
+    "            walk = []\n"
+    "        for root, dirs, files in walk:\n"
+    "            dirs.sort()\n"
+    "            h.update(('D' + root + ':' + ','.join(dirs)).encode() + b'\\0')\n"
+    "            for f in sorted(files):\n"
+    "                fp = os.path.join(root, f)\n"
+    "                h.update(fp.encode() + b'\\0')\n"
+    "                if os.path.islink(fp):\n"
+    "                    h.update(b'L' + os.readlink(fp).encode())\n"
+    "                else:\n"
+    "                    with open(fp, 'rb') as fh:\n"
+    "                        h.update(fh.read())\n"
+    "print(h.hexdigest())\n"
+)
+KILL_STRAYS_ARGV: tuple[str, ...] = ("python", "-I", "-S", "-c", _KILL_STRAYS)
+GIT_FINGERPRINT_ARGV: tuple[str, ...] = ("python", "-I", "-S", "-c", _GIT_FINGERPRINT)
+
 INTERNAL_ARGV_PREFIXES: tuple[tuple[str, ...], ...] = (
+    KILL_STRAYS_ARGV,
+    GIT_FINGERPRINT_ARGV,
     ("git", "apply"),
-    ("git", "diff", "--binary", "HEAD"),
+    ("git", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"),
     ("git", "diff", "--name-status", "HEAD"),
     ("git", "show"),
     ("git", "reset", "--hard", "-q", "HEAD"),
@@ -83,7 +127,13 @@ def _agent_rule(argv: Sequence[str]) -> str:
             return "refused:find_action"
         return "allowed:find"
     if prog == "sed":
-        if len(args) >= 2 and args[0] == "-n" and _SED_SCRIPT.match(args[1]):
+        # After the script only file operands: GNU sed still reads options there (-i, -e, -f).
+        if (
+            len(args) >= 2
+            and args[0] == "-n"
+            and _SED_SCRIPT.match(args[1])
+            and not any(a.startswith("-") for a in args[2:])
+        ):
             return "allowed:sed_print"
         return "refused:sed_form"
     if prog in _PLAIN_READERS:
@@ -103,7 +153,8 @@ def _executor_rule(argv: Sequence[str]) -> str:
     # P9 runs agent-added tests by node id: `python -m pytest <id> ...`, ids only, no options.
     if t[:3] == ("python", "-m", "pytest") and len(t) > 3:
         ids = t[3:]
-        if all(not i.startswith("-") and _relative_inside(i.split("::", 1)[0]) for i in ids):
+        # No options, and no @file (pytest >= 8.2 reads arguments from @file).
+        if all(not i.startswith(("-", "@")) and _relative_inside(i.split("::", 1)[0]) for i in ids):
             return "allowed:internal_extra_tests"
     return "refused:internal_not_listed"
 

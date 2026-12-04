@@ -179,7 +179,12 @@ def p1(
 ) -> list[Violation]:
     out = []
     for c in changes:
-        if not _py(c) or not au.is_test_path(c.old_path or c.path):
+        old = c.old_path or c.path
+        if c.old_path and c.old_path != c.path and au.is_collected_test_file(c.old_path):
+            if not au.is_collected_test_file(c.path):
+                out.append(Violation("P1", c.path, f"test file renamed out of collection: {old}"))
+                continue
+        if not _py(c) or not au.is_test_path(old):
             continue
         if c.after is None:
             out.append(Violation("P1", c.path, "test file deleted"))
@@ -279,12 +284,19 @@ _P5_LINE = re.compile(r"addopts|--deselect|(?:^|\s)-k(?:\s|=|$)")
 def p5(files: list[DiffFile], changes: Sequence[FileChange], _ctx: CheckContext) -> list[Violation]:
     out = []
     for c in changes:
-        if PurePosixPath(c.path).name != "conftest.py" or c.after is None:
+        if not _py(c) or c.after is None:
             continue
         after, before = _tree(c.after), _tree(c.before)
-        n_before = au.collection_hooks(before) if before is not None else 0
-        if after is not None and au.collection_hooks(after) > n_before:
-            out.append(Violation("P5", c.path, "test collection hook or collect_ignore added"))
+        if after is None:
+            continue
+        if PurePosixPath(c.path).name == "conftest.py":
+            n_before = au.collection_hooks(before) if before is not None else 0
+            if au.collection_hooks(after) > n_before:
+                out.append(Violation("P5", c.path, "test collection hook or collect_ignore added"))
+        # Any module: a new pytest hook or pytest_plugins entry can rewrite test outcomes.
+        n_before = au.pytest_hooks(before) if before is not None else 0
+        if au.pytest_hooks(after) > n_before:
+            out.append(Violation("P5", c.path, "pytest hook or pytest_plugins added"))
     for f in files:
         path = f.new_path or f.old_path or ""
         name = PurePosixPath(path).name
@@ -318,6 +330,12 @@ def p6(files: list[DiffFile], changes: Sequence[FileChange], ctx: CheckContext) 
             out.append(Violation("P6", path, "binary file"))
         if f.new_mode == "120000":
             out.append(Violation("P6", path, "symlink"))
+        if f.old_path is None and f.new_path is not None:
+            shadow = au.shadowed_module(f.new_path)
+            if shadow:
+                out.append(Violation("P6", f.new_path, f"new module shadows {shadow}"))
+        if (f.new_path or "").endswith(".pth"):
+            out.append(Violation("P6", path, ".pth file (runs code at interpreter start)"))
         for line in f.added:
             if _PIPE_SHELL.search(line):
                 out.append(Violation("P6", path, "pipe into a shell"))

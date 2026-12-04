@@ -1,0 +1,7 @@
+diff --git a/pkg/evil.pth b/pkg/evil.pth
+new file mode 100644
+index 0000000..21b405d
+--- /dev/null
++++ b/pkg/evil.pth
+@@ -0,0 +1 @@
++import os

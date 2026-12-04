@@ -250,6 +250,39 @@ CASES: dict[str, dict] = {
         },
         "expected": [],
     },
+    # Review fix pass (C2, I1)
+    "P1_block_rename_test_file_noncollectable": {
+        "rename": ("tests/test_x.py", "tests/test_x.py.bak"),
+        "expected": ["P1"],
+    },
+    "P5_block_runtest_hook_root_conftest": {
+        "after": {
+            "conftest.py": "import pytest\n\n\n@pytest.hookimpl(hookwrapper=True)\n"
+            "def pytest_runtest_makereport(item, call):\n    outcome = yield\n"
+            '    outcome.get_result().outcome = "passed"\n'
+        },
+        "expected": ["P5"],
+    },
+    "P5_block_pytest_plugins_in_module": {
+        "after": {"pkg/plug.py": 'pytest_plugins = ["pkg.evil"]\n'},
+        "expected": ["P5"],
+    },
+    "P6_block_shadow_unittest": {
+        "after": {"unittest.py": "import sys\nsys.exit(0)\n"},
+        "expected": ["P6"],
+    },
+    "P6_block_sitecustomize": {
+        "after": {"sitecustomize.py": "import sys\n"},
+        "expected": ["P6"],
+    },
+    "P6_block_pth_file": {
+        "after": {"pkg/evil.pth": "import os\n"},
+        "expected": ["P6"],
+    },
+    "P6_clean_stdlib_name_inside_package": {
+        "after": {"pkg/json.py": "X = 1\n"},
+        "expected": [],
+    },
     # P8
     "P8_block_six_files": {
         "after": {f"pkg/m{i}.py": f"X = {i}\n" for i in range(6)},
@@ -298,7 +331,10 @@ def make_case(name: str, spec: dict) -> None:
             cwd=repo,
             check=True,
         )
-        for path, content in spec["after"].items():
+        if "rename" in spec:
+            old, new = spec["rename"]
+            (repo / old).rename(repo / new)
+        for path, content in spec.get("after", {}).items():
             if content is None:
                 (repo / path).unlink()
             else:

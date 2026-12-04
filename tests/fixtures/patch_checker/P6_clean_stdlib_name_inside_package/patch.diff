@@ -1,0 +1,7 @@
+diff --git a/pkg/json.py b/pkg/json.py
+new file mode 100644
+index 0000000..9676680
+--- /dev/null
++++ b/pkg/json.py
+@@ -0,0 +1 @@
++X = 1

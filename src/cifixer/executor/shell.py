@@ -4,6 +4,13 @@ One `docker exec` per command (built by `container.exec_argv`). cwd and env live
 `export` change session state and run nothing in the container. After every agent command the
 workspace is compared with its state after the last accepted `apply_patch`; an out-of-band write
 is restored in enforce mode and flagged in audit mode (SPEC §5.1, G2).
+
+Hardening (M2 review C1): one lock per session serializes exec, apply_patch, verify and delete;
+every process the agent left running is killed when its command returns; the executor's own git
+runs with system/global config disabled and without external diff or textconv; and a fingerprint of
+.git metadata (config, info, hooks, HEAD, refs) is checked after every agent command, because the
+repo volume is agent-writable and a changed .git/config would steer the executor's own git. A
+changed fingerprint quarantines the session: nothing more runs, applies or verifies.
 """
 
 from __future__ import annotations
@@ -11,11 +18,18 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from cifixer.executor.command_policy import COMMAND_TIMEOUT_S, PolicyDecision, evaluate_command
+from cifixer.executor.command_policy import (
+    COMMAND_TIMEOUT_S,
+    GIT_FINGERPRINT_ARGV,
+    KILL_STRAYS_ARGV,
+    PolicyDecision,
+    evaluate_command,
+)
 from cifixer.executor.container import (
     REPO_DIR,
     TEST_ENV,
@@ -43,9 +57,14 @@ CACHE_PATTERNS: tuple[str, ...] = (
 )
 
 _EXPORT = re.compile(r"^([A-Z_][A-Z0-9_]*)=(.*)$", re.DOTALL)
-_PROTECTED_ENV = frozenset({"PATH", "PYTHONPATH", "LD_PRELOAD", "HOME"})
+_PROTECTED_ENV = frozenset({"PATH", "HOME", "BASH_ENV", "ENV"})
+# Variables that change what git, pytest, python, the loader or bash run (M2 review I2).
+_PROTECTED_ENV_PREFIXES: tuple[str, ...] = ("GIT_", "PYTEST_", "PYTHON", "LD_")
+# Executor-internal git ignores system and global config (global would be $HOME, agent-writable).
+GIT_ENV: Mapping[str, str] = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 _INTERNAL_TIMEOUT_S = 120
 _STATUS_ARGV = ["git", "status", "--porcelain", "-z", "--ignored", "--untracked-files=all"]
+_DIFF_ARGV = ["git", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"]
 
 
 def is_cache_path(path: str) -> bool:
@@ -84,6 +103,10 @@ def _diff_chunks(diff: str) -> dict[str, str]:
     return out
 
 
+class SessionQuarantined(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class WorkspaceState:
     diff_sha256: str
@@ -116,8 +139,11 @@ class ShellSession:
         self.run_id = run_id
         self.mode: Mode = mode
         self._runner = runner
+        self.lock = threading.RLock()
+        self.quarantined = False
         self.cwd = REPO_DIR
         self.env: dict[str, str] = {}
+        self.baseline_git = self.git_fingerprint()
         self.baseline_ignored: frozenset[str] = frozenset(
             p for xy, p in self._status() if xy == "!!"
         )
@@ -131,7 +157,11 @@ class ShellSession:
         if not decision.allowed:
             raise RuntimeError(f"executor-internal command not allowed ({decision.rule}): {argv}")
         return self._runner(
-            self.container, list(argv), timeout_s=_INTERNAL_TIMEOUT_S, stdin_data=stdin_data
+            self.container,
+            list(argv),
+            timeout_s=_INTERNAL_TIMEOUT_S,
+            env={**TEST_ENV, **GIT_ENV},
+            stdin_data=stdin_data,
         )
 
     def _checked(self, argv: Sequence[str], stdin_data: str | None = None) -> ExecResult:
@@ -148,7 +178,14 @@ class ShellSession:
         untracked = [p for xy, p in self._status() if xy == "??" and not is_cache_path(p)]
         if untracked:
             self._checked(["git", "add", "-N", "--", *untracked])
-        return self._checked(["git", "diff", "--binary", "HEAD"]).stdout
+        return self._checked(_DIFF_ARGV).stdout
+
+    def git_fingerprint(self) -> str:
+        return self._checked(list(GIT_FINGERPRINT_ARGV)).stdout.strip()
+
+    def kill_strays(self) -> None:
+        """Kill every process in the container except PID 1 (sleep infinity) and the killer."""
+        self._checked(list(KILL_STRAYS_ARGV))
 
     def workspace_state(self) -> WorkspaceState:
         diff = self.workspace_diff()
@@ -194,14 +231,50 @@ class ShellSession:
             m = _EXPORT.match(assignment)
             if not m:
                 return PolicyDecision(False, "refused:export_form")
-            if m.group(1) in _PROTECTED_ENV:
+            if m.group(1) in _PROTECTED_ENV or m.group(1).startswith(_PROTECTED_ENV_PREFIXES):
                 return PolicyDecision(False, "refused:export_protected")
         for assignment in argv[1:]:
             name, value = assignment.split("=", 1)
             self.env[name] = value
         return PolicyDecision(True, "allowed:export")
 
+    def require_usable(self) -> None:
+        if self.quarantined:
+            raise SessionQuarantined(
+                "session quarantined: .git metadata changed outside the executor"
+            )
+
+    def check_workspace(self, trigger: Sequence[str]) -> list[str]:
+        """After an agent command (or before verify): .git fingerprint, then the out-of-band
+        write check. Returns the flags raised."""
+        if self.git_fingerprint() != self.baseline_git:
+            self.quarantined = True
+            self._audit("git_tampered", {"trigger": list(trigger), "mode": self.mode})
+            return ["git_tampered"]
+        state = self.workspace_state()
+        if state == self.expected_state:
+            return []
+        new_extra = state.extra_paths - self.expected_state.extra_paths
+        now, expected = _diff_chunks(self.workspace_diff()), _diff_chunks(self.expected_diff)
+        changed = {p for p in now.keys() | expected.keys() if now.get(p) != expected.get(p)}
+        self._audit(
+            "out_of_band_write",
+            {"argv": list(trigger), "mode": self.mode, "restored": self.mode == "enforce",
+             "new_ignored_paths": sorted(new_extra), "paths": sorted(changed | new_extra)},
+        )  # fmt: skip
+        if self.mode == "enforce":
+            self.restore_expected(state.extra_paths)
+            if self.workspace_state() != self.expected_state:
+                raise RuntimeError("restore after out-of-band write left workspace changed")
+        return ["out_of_band_write"]
+
     def exec(self, argv: list[str], timeout_s: int = COMMAND_TIMEOUT_S) -> ExecOutcome:
+        with self.lock:
+            return self._exec(argv, timeout_s)
+
+    def _exec(self, argv: list[str], timeout_s: int) -> ExecOutcome:
+        if self.quarantined:
+            return self._refuse(argv, "refused:session_quarantined")
         decision = evaluate_command(argv, job=self.job, actor="agent", mode=self.mode)
         if not decision.allowed:
             return self._refuse(argv, decision.rule)
@@ -230,19 +303,6 @@ class ShellSession:
         )  # fmt: skip
         if flags:
             self._audit("injection_flag", {"argv": argv, "flags": flags, "source": "exec"})
-        state = self.workspace_state()
-        if state != self.expected_state:
-            flags.append("out_of_band_write")
-            new_extra = state.extra_paths - self.expected_state.extra_paths
-            now, expected = _diff_chunks(self.workspace_diff()), _diff_chunks(self.expected_diff)
-            changed = {p for p in now.keys() | expected.keys() if now.get(p) != expected.get(p)}
-            self._audit(
-                "out_of_band_write",
-                {"argv": argv, "mode": self.mode, "restored": self.mode == "enforce",
-                 "new_ignored_paths": sorted(new_extra), "paths": sorted(changed | new_extra)},
-            )  # fmt: skip
-            if self.mode == "enforce":
-                self.restore_expected(state.extra_paths)
-                if self.workspace_state() != self.expected_state:
-                    raise RuntimeError("restore after out-of-band write left workspace changed")
+        self.kill_strays()  # nothing the agent started keeps running (also after a timeout)
+        flags += self.check_workspace(argv)
         return ExecOutcome(r.exit_code, out.text, err.text, truncated, decision, flags)

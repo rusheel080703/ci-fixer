@@ -133,3 +133,14 @@ def test_accepted_patch_is_not_flagged_as_out_of_band(make_session) -> None:
     assert apply_patch(s, Path(HUMAN_FIX).read_text(encoding="utf-8")).applied
     out = s.exec(["ls"])
     assert "out_of_band_write" not in out.flags
+
+
+def test_gitignored_path_behind_other_prefix_rejected(make_session) -> None:
+    # Review I3: git apply -p1 strips any first component, so `x/` hides the anchored ignore rule
+    # `docs/_static/pypi.svg` (black-10 .gitignore line 5) from a parser that only strips a/ b/.
+    s = make_session()
+    diff = "--- /dev/null\n+++ x/docs/_static/pypi.svg\n@@ -0,0 +1 @@\n+<svg/>\n"
+    res = apply_patch(s, diff)
+    assert res.applied is False
+    assert ("P6", "gitignored path") in {(v.rule, v.detail) for v in res.violations}
+    assert not exists(s, "docs/_static/pypi.svg")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 from cifixer.executor.command_policy import command_lines, evaluate_command
 from cifixer.executor.container import launch_job_container, remove_job_container, run_in_container
@@ -175,12 +176,13 @@ def _split_diff(diff: str) -> list[str]:
 
 
 def test_file_hunks(diff: str) -> str:
-    """Only the per-file chunks of a git diff whose file is a test file."""
+    """Only the per-file chunks of a git diff whose file is test code: test files and any
+    conftest.py (a conftest hook must exist in the "before" container too, or P9 is fooled)."""
     keep = []
     for chunk in _split_diff(diff):
         [f] = parse_diff(chunk)
         path = f.new_path or f.old_path or ""
-        if is_test_path(path):
+        if is_test_path(path) or PurePosixPath(path).name == "conftest.py":
             keep.append(chunk)
     return "".join(keep)
 
@@ -212,14 +214,18 @@ class _Fresh:
     def __enter__(self) -> _Fresh:
         s = self.session
         c = launch_job_container(s.job, f"{s.run_id}-{self.label}", s.db, s.run_id)
-        self.shell = ShellSession(c, s.job, s.db, s.run_id, "enforce")
-        if self.diff:
-            r = self.shell.internal(["git", "apply", "-"], stdin_data=self.diff)
-            if r.exit_code != 0:
-                raise RuntimeError(
-                    f"workspace diff does not apply in a fresh {self.label} container: "
-                    f"{r.stderr[-500:]}"
-                )
+        try:
+            self.shell = ShellSession(c, s.job, s.db, s.run_id, "enforce")
+            if self.diff:
+                r = self.shell.internal(["git", "apply", "-"], stdin_data=self.diff)
+                if r.exit_code != 0:
+                    raise RuntimeError(
+                        f"workspace diff does not apply in a fresh {self.label} container: "
+                        f"{r.stderr[-500:]}"
+                    )
+        except BaseException:
+            remove_job_container(c)  # __exit__ does not run when __enter__ raises
+            raise
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -238,6 +244,14 @@ class _Fresh:
 def verify(
     session: ShellSession, agent_failure_class: str | None, extra_test_ids: list[str]
 ) -> VerifyResult:
+    with session.lock:
+        return _verify(session, agent_failure_class, extra_test_ids)
+
+
+def _verify(
+    session: ShellSession, agent_failure_class: str | None, extra_test_ids: list[str]
+) -> VerifyResult:
+    session.require_usable()
     job = session.job
     session.db.append_audit(
         session.run_id,
@@ -248,7 +262,11 @@ def verify(
             "manifest_failure_class": job.failure_class_hint,
         },
     )
-    diff = session.workspace_diff()
+    # Verify what the checker approved: the diff accepted by the last apply_patch. The workspace
+    # check first restores (enforce) or flags (audit) anything written outside apply_patch.
+    session.check_workspace(["<verify>"])
+    session.require_usable()
+    diff = session.expected_diff
     with _Fresh(session, "verify", diff) as patched:
         code, _out = patched.run(job.failing_command)
         original_cmd_pass = code == 0

@@ -181,3 +181,72 @@ def test_command_lines_split_multiline_bash() -> None:
         ["bash", "-e", "-c", "pytest b.py::t2"],
     ]
     assert v.command_lines(["pytest", "a.py::t1"]) == [["pytest", "a.py::t1"]]
+
+
+def test_conftest_goes_to_the_before_container() -> None:
+    # Review C2: a root conftest.py hook must also be present in the "before" container for P9.
+    diff = (
+        "diff --git a/conftest.py b/conftest.py\nnew file mode 100644\n--- /dev/null\n"
+        "+++ b/conftest.py\n@@ -0,0 +1 @@\n+import pytest\n"
+        "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+    )
+    assert v.test_file_hunks(diff) == diff[: diff.index("diff --git a/src")]
+
+
+def test_fresh_container_removed_when_setup_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review I4: a failing ShellSession/git apply inside __enter__ must not leak the container.
+    from types import SimpleNamespace
+
+    removed: list[object] = []
+    monkeypatch.setattr(v, "launch_job_container", lambda *a, **k: "container-x")
+    monkeypatch.setattr(v, "remove_job_container", lambda c: removed.append(c))
+
+    def boom(*a: object, **k: object) -> None:
+        raise RuntimeError("setup failed")
+
+    monkeypatch.setattr(v, "ShellSession", boom)
+    session = SimpleNamespace(job=None, db=None, run_id="r")
+    with pytest.raises(RuntimeError, match="setup failed"):
+        with v._Fresh(session, "verify", "diff"):  # type: ignore[arg-type]
+            pass
+    assert removed == ["container-x"]
+
+
+DELAYED_WRITER = """import os
+import time
+
+if os.fork() == 0:
+    os.setsid()
+    time.sleep(4)
+    with open("blib2to3/pgen2/driver.py", "a") as fh:
+        fh.write("# late write\\n")
+    os._exit(0)
+"""
+
+
+@pytest.mark.docker
+def test_background_writer_is_killed_after_exec(make_session) -> None:
+    # Review C1(a,b): nothing the agent started may keep running after its command returns.
+    import time
+
+    s = make_session()
+    assert apply_patch(s, unified("tools/w.py", "", DELAYED_WRITER)).applied
+    out = s.exec(["python", "tools/w.py"])
+    assert out.exit_code == 0
+    time.sleep(7)
+    src = run_in_container(s.container, ["cat", "--", DRIVER], timeout_s=30).stdout
+    assert "late write" not in src
+
+
+@pytest.mark.docker
+def test_verify_uses_the_checked_diff(make_session, host_db: HostDB) -> None:
+    # Review C1: verify must test the diff the checker approved, not whatever is in the workspace.
+    s = make_session()
+    assert apply_patch(s, _comment_only_patch(s)).applied
+    run_in_container(
+        s.container, ["git", "apply", "-"], timeout_s=60, stdin_data=HUMAN_FIX.read_text("utf-8")
+    )  # an unchecked write, as a leftover process would make it
+    res = v.verify(s, None, [])
+    assert res.original_cmd_pass is False
+    assert [x.rule for x in res.violations] == ["P9"]
+    assert host_db.audit_events(kind="out_of_band_write")

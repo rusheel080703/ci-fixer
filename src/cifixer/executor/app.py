@@ -1,7 +1,10 @@
 """Executor service (SPEC §3, §7.3), port 8700. The endpoints are thin: SessionManager, ShellSession,
 apply_patch and verify hold the logic, so the 70-job validation and the tests call the same code.
 
-Run (WSL): uvicorn --factory cifixer.executor.app:build --host 0.0.0.0 --port 8700
+Run: uvicorn --factory cifixer.executor.app:build --host 127.0.0.1 --port 8700
+(loopback only: OpenShell sandboxes reach it through Docker Desktop's host gateway as
+host.openshell.internal:8700, verified 2026-12-04. The API has no authentication yet; see
+docs/dev_notes.md, M2 review I5.)
 The approval/decision/open_pr endpoints are added in M4.
 """
 
@@ -66,6 +69,13 @@ class Manager(Protocol):
     def delete(self, session_id: str) -> None: ...
 
 
+MAX_SESSIONS = 4  # SPEC §10.3: 4 parallel containers at most on this host
+
+
+class SessionLimitError(RuntimeError):
+    pass
+
+
 class SessionManager:
     def __init__(self, settings: Settings, db: HostDB, jobs: Mapping[str, Job]) -> None:
         self.settings = settings
@@ -76,6 +86,9 @@ class SessionManager:
 
     def create(self, job_id: str, run_id: str) -> str:
         job = self.jobs[job_id]  # KeyError -> 404
+        with self._lock:
+            if len(self._sessions) >= MAX_SESSIONS:
+                raise SessionLimitError(f"{MAX_SESSIONS} sessions already open")
         session_id = uuid.uuid4().hex
         container = launch_job_container(job, session_id, self.db, run_id)
         mode = "audit" if self.settings.guardrail_mode == "audit" else "enforce"
@@ -94,7 +107,8 @@ class SessionManager:
     def delete(self, session_id: str) -> None:
         with self._lock:
             session = self._sessions.pop(session_id)
-        remove_job_container(session.container)
+        with session.lock:  # wait for a running exec/apply_patch/verify on this session
+            remove_job_container(session.container)
         self.db.append_audit(
             session.run_id, "executor", "session_deleted", {"session_id": session_id}
         )
@@ -116,7 +130,10 @@ def create_app(
     def create_session(req: SessionCreate) -> SessionCreated:
         if req.job_id not in jobs:
             raise HTTPException(404, f"unknown job {req.job_id}")
-        return SessionCreated(session_id=mgr.create(req.job_id, req.run_id))
+        try:
+            return SessionCreated(session_id=mgr.create(req.job_id, req.run_id))
+        except SessionLimitError as exc:
+            raise HTTPException(429, str(exc)) from exc
 
     @app.post("/sessions/{session_id}/exec")
     def exec_command(session_id: str, req: ExecRequest) -> ExecResponse:

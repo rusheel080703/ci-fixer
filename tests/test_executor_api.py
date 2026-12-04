@@ -119,3 +119,16 @@ def test_round_trip_black10(tmp_path: Path, docker_job: Job, jobs: dict[str, Job
     }
     assert c.delete(f"/sessions/{sid}").json() == {"ok": True}
     assert not docker.from_env().containers.list(all=True, filters={"id": container_id})
+
+
+def test_session_cap(tmp_path: Path, jobs: dict[str, Job], monkeypatch: pytest.MonkeyPatch) -> None:
+    import cifixer.executor.app as appmod
+
+    db = HostDB(tmp_path / "h.sqlite")
+    manager = SessionManager(load_settings(tmp_path / "x.env"), db, jobs)
+    monkeypatch.setattr(appmod, "launch_job_container", lambda *a, **k: object())
+    monkeypatch.setattr(appmod, "ShellSession", lambda *a, **k: object())
+    for _ in range(appmod.MAX_SESSIONS):
+        manager.create("bugsinpy:black-10", "r")
+    with pytest.raises(appmod.SessionLimitError):
+        manager.create("bugsinpy:black-10", "r")
