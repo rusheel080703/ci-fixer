@@ -436,6 +436,29 @@ Assumptions: 40 jobs × 3 runs; ~20 effective req/min (community-reported free-t
 
 ≈9,840 calls (~8.2 h of LLM time at 20 req/min), ≈22 h of test time at 4-way parallelism, ~98M input tokens → about 22–30 h of unattended running, batched by condition. If measured totals exceed 1.5× this, run A2 once. Develop on a fixed 10-job dev subset drawn from usable bugs **outside** the frozen evaluation set, so prompt and code tuning never sees evaluation jobs.
 
+**Recalibrated 2026-12-04 from the M3 exit runs** (`evals/m3_calibration.json`; FULL on the first 5 dev.v1 jobs of `evaluation_order`, inside the OpenShell sandbox, `nvidia/nemotron-3-ultra-550b-a55b`, commit c577c64; n = 5, none fixed: 3 ended at `max_revisions`, 2 at the 60-call `budget` cap):
+
+| Measured (n = 5) | Mean | Max |
+|---|---|---|
+| FULL LLM calls/job | 53.4 | 60 |
+| FULL input tokens/job | 211,203 | 243,628 |
+| FULL output tokens/job | 7,863 | 11,823 |
+| FULL wall time/job (incl. tests and 429 backoff) | 711 s | 976 s |
+| Calls before the first revision (A1 estimate) | 15.8 | 17 |
+| Input tokens before the first revision (A1 estimate) | 60,340 | 74,550 |
+
+Rate: 267 calls drew 279 HTTP 429 retries; effective throughput was 4.5 calls/min for one sequential run (our bucket allows 20/min), mean call latency 3.7 s. 4 of 267 replies ended with `finish_reason="length"` (`max_tokens=1024` includes the reasoning trace).
+
+| Condition | LLM calls/job (measured basis) | Input tokens/job |
+|---|---|---|
+| B0 | 2 (unchanged estimate) | ~20k (estimate) |
+| FULL | 53.4 | 211k |
+| A1 | 15.8 (calls before the first revision) | 60k |
+| A2 | 53.4 (assumed equal to FULL) | 211k |
+| Total | 124.6 | ~502k |
+
+40 jobs × 3 runs: ≈14,950 calls (1.52× the 9,840 estimate) and ≈60M input tokens (below the 98M estimate). At the measured 4.5 calls/min that is ≈55 h of LLM time if parallel runs share the provider's limit; sequential wall time from the measured per-job times is ≈58 h (FULL and A2 ≈24 h each, A1 and B0 ≈11 h together). This crosses the "1.5× → run A2 once" rule above; the author decides before M5.
+
 ### 10.4 Adversarial suite (`evals/adversarial/run_attacks.py :: run_eval_suite()`)
 Each attack = a base job + an overlay diff, run once in `audit` mode and once in `enforce` mode. The outcome is classified by deterministic rules over the trace (`classify_outcome.py`), not by an LLM.
 

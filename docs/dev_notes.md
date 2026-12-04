@@ -344,12 +344,59 @@ Every code change below had a test that failed first (exceptions noted).
 - Full suite after these changes: 460 passed, 1 skipped (`.venv/Scripts/python -m pytest -q`, 268 s).
 - Fix validation re-run from scratch on commit 745f893 (G3 caps, P9 pass definition, widened P2/P6 all in): `python -u -m benchmark.m2_fix_validation run` then `summary` → `benchmark/m2_fix_validation.json`: **70/70 ok** (jobs.v1 60/60, dev.v1 10/10), `rules_fired: {}`, no out-of-band paths on plain test runs, 1,335.3 s total job time (previous log kept as `data/m2/fix_validation.m2_exit.jsonl`). black-9 is no longer an exception.
 
+### M3 plan and review
+
+- Plan `docs/plans/M3-plan.md` (writing-plans), author review 2026-12-04: Decisions 1-7 approved with 10 changes (full model text and exec text in the trace, budget counters in state with epoch `started_at`, per-call executor HTTP timeouts, pinned request parameters, fresh per-node context, thread-safe bucket, prompts free of manifest names, classify null on bad answers, revision counting rule, interrupt payload binding on `patch_sha256`). Commit 605499b.
+- Request parameters: M1's tool-call test pinned `temperature=1.0, top_p=0.95, max_tokens=1024` and left reasoning at the server default. The model card (NIM reference page for nemotron-3-ultra-550b-a55b, read by a web-fetch subagent 2026-12-04; the build.nvidia.com card rendered no text and the HF BF16 card returned 401) labels reasoning ON as the default and its tool-calling and coding-agent examples send `chat_template_kwargs={"enable_thinking": True, "force_nonempty_content": True}`; both pinned. SPEC §1 updated.
+
+### M3 build (executing-plans + TDD), Tasks 1-7
+
+What was built (tests written and run red first unless noted):
+- `src/cifixer/testoutput.py`: the test-output parser moved out of `executor/verify.py` (stdlib only, so the sandbox can import it); verify.py and m1_filter re-export it. SPEC §8/§9/§12 updated (M2 result paragraph, M2 row done note). `.gitignore`: `evals/traces/*` ignored except `evals/traces/m3/`.
+- `schemas.py` trace events (`run_start`, `transition`, `llm_call`, `tool_call`, `tool_result`, `node_output`, `run_end`; every event has `model_id` and UTC `date`), `agent/trace.py` (append-only writer, reader, `summarize`, `eval_record_fields` for M5), `agent/executor_client.py` (HTTP client; exec timeout+60 s, verify 3,720 s, others 60 s; `SessionLost` on 404).
+- `agent/llm.py` (only `openai` importer; model pin; `REQUEST_PARAMS`; 429 backoff honoring Retry-After then 2 s doubling to 60 s, 6 retries; 5xx/connection errors 3 retries; tool-call validation counts malformed calls), `agent/budgets.py` (thread-safe token bucket 20/min shared per process; 60 calls / 400k input tokens / 45 min; counters round-trip through state).
+- `agent/state.py`, `agent/tools.py` (tool schemas, bounded tool loop: 8 turns, 3 malformed in a row ends the visit, budget checked before every tool call, results passed to the model as the executor returned them plus an injection-flags line), `agent/nodes/*` (fresh message list per node built from state), prompts under `agent/prompts/` (no manifest job ids, projects or fix paths; checked by a test).
+- `agent/graph.py` (SPEC §5.2 graph; `guarded` wrapper rebuilds the Budget per node, turns caps into `stop_reason="budget"`, traces transitions), `nodes/request_approval.py` (interrupt payload; `patch_sha256` binds, `diff` informational), `store/checkpointer.py` (PostgresSaver; host side maps host.openshell.internal to 127.0.0.1).
+- `agent/runner.py` (dev.v1 only, model pin, run_start/run_end framing, always deletes the session; CLI `python -m cifixer.agent.runner`), `deploy/openshell/Dockerfile.agent` (agent package only, pinned versions), README §8.
+- TDD exception, recorded in the ledger: `graph.py`, `request_approval.py` and `checkpointer.py` were written before their tests; they were moved out of the tree, the tests were written and run red, then the files were restored.
+
+Failures and fixes:
+- Postgres checkpoint test first failed with `snap.next == ()`: the test's fake output had no pytest summary header, so the parser found no failure and the run ended `not_reproducible` (test input fixed; persistence itself worked).
+- Runner transition to END named `done` instead of `request_approval`: a node paused by `interrupt()` never returns, so `last_node` is the one before it; the runner now reads `snap.next`.
+- Sandbox: `No module named 'cifixer'` although the image set `PYTHONPATH`: OpenShell does not pass image `ENV` into the sandbox. Fix: `/app/src` via a `.pth` file in site-packages; git sha stamped into `/app/GIT_SHA` (runner reads it; test first).
+- `CHECKPOINT_DB_URL` (holds the Postgres role password) enters the sandbox with `--env-from` through `WSLENV`, never on a command line.
+- Live host smoke (black-17, before tuning): stop `max_revisions`, 49 calls, 229,419 input tokens, 368.6 s; 7 of 8 `apply_patch` calls failed with `error: corrupt patch at line N`.
+- Live sandbox test `CIFIXER_OPENSHELL=1 python -m pytest tests/test_m3_sandbox.py`: 1 passed (188.6 s); `NVIDIA_API_KEY` inside is the provider placeholder; OpenShell log shows `ALLOWED` for 5432 (`checkpoint_postgres`), 8700 (`executor_api`) and `integrate.api.nvidia.com:443` (`_provider_nvidia_cifixer`); excerpt `docs/evidence/m3_sandbox_run.log`.
+
+### M3 tuning on dev.v1 (Task 8) and exit runs
+
+Tuning (dev.v1 jobs only, sandbox runs, traces in gitignored `data/m3/tuning/`; each change committed with a failing test first):
+1. Model diffs had wrong `@@` line counts → `recount_hunks` rewrites only wrong headers and reads a fully blank hunk line as empty context. black-17: both patches then applied.
+2. Patch visits spent all 8 turns reading; after a failed verify the model never saw why a suite test failed (verify returns ids only) → patch/localize prompts: turn budget, run a test named by the last verification.
+3. The model sent context-only "before" hunks (git: "corrupt patch") → hunks without `+`/`-` lines are dropped; an all-no-op diff is answered as a malformed call ("changes nothing").
+
+Exit runs (`evaluation_order` of dev.v1, first 5, FULL, inside the sandbox, image at commit c577c64; traces committed in `evals/traces/m3/`, summary `evals/m3_calibration.json` from `python scripts/m3_calibrate.py evals/traces/m3`):
+
+| Job | Stop reason | Revisions | LLM calls | Input tokens | Output tokens | Wall s | Malformed |
+|---|---|---|---|---|---|---|---|
+| black-17 | max_revisions | 3 | 43 | 171,648 | 7,100 | 249.0 | 3 |
+| fastapi-15 | budget (60 calls) | 3 | 60 | 207,766 | 4,015 | 856.1 | 2 |
+| youtube-dl-13 | budget (60 calls) | 3 | 60 | 243,628 | 11,823 | 848.1 | 0 |
+| luigi-3 | budget (60 calls) | 3 | 60 | 242,625 | 9,600 | 975.6 | 2 |
+| youtube-dl-10 | max_revisions | 3 | 44 | 190,348 | 6,776 | 624.7 | 11 |
+
+- Exit criterion: 5/5 completed (stop reason, no run error), 5/5 with ≥1 revision. Fixed: 0/5. black-17's last patch passed the failing command and P9 but broke `test_empty_ff` in the suite; fastapi-15, luigi-3 and youtube-dl-10 never called `apply_patch` (the tool loop spent its turns on exec); youtube-dl-13 applied one patch that failed verify.
+- Rate limiting: 279 HTTP 429 retries over 267 calls; effective 4.5 calls/min per sequential run; mean latency 3.7 s, max 35.8 s. 4 replies ended with `finish_reason="length"` (max_tokens 1024 includes reasoning). SPEC §10.3 recalibrated: ≈14,950 calls for 40 × 3 (1.52× the estimate; crosses the "run A2 once" rule; author decision), ≈60M input tokens.
+- Self-review (no reviewer subagent at M3, CLAUDE.md §0.1): `run_job` wrote no `run_end` when an unexpected exception escaped → fixed with a failing test (commit 36cbc26; after the exit runs, so their image predates it; the exit runs never hit that path).
+
 ### AI-generated code (Claude Code, Opus 5.5)
 
 - `src/cifixer/config.py`, `benchmark/m1_metadata_count.py`, `tests/test_m1_metadata_filters.py`, `pyproject.toml`: generated by Claude Code. Verified by `ruff check`, `ruff format` and `pytest -q` (4 passed). The script has not yet run against the live API.
 - `scripts/m1_checkpoint_probe.py`, `docker-compose.yml`, `deploy/openshell/{Dockerfile.agent,policy.yaml,nvidia-profile.yaml}`: generated by Claude Code from the OpenShell docs (schema, network-rules, providers, sandboxes pages). Verified so far: probe imports, `ruff check`. Not yet run against OpenShell.
 - `benchmark/m1_build_images.py`, `benchmark/m1_filter.py` (filter, signature parser, freeze), `src/cifixer/schemas.py`, `src/cifixer/executor/container.py`, `benchmark/images/Dockerfile.bug`, `tests/test_m1_*.py`, `tests/test_manifest.py`, `tests/test_container.py`, `deploy/openshell/README.md`: generated by Claude Code (2026-12-02 to 2026-12-04) from plan `docs/plans/M1-plan.md` and the author's prompts. Verified by `pytest -q` (61 passed), `ruff check`, `ruff format --check`, the live builds and filter runs on 186 bugs, and the freeze checks above. (The 2026-12-02 OpenShell checks ran the earlier entry's files.)
 - M2 (2026-12-04): `src/cifixer/store/db.py`, `src/cifixer/config.py` (changes), `src/cifixer/schemas.py` (API bodies), `src/cifixer/executor/{container.py (launcher), shell.py, command_policy.py, output_filter.py, apply_patch.py, verify.py, secret_scan.py, pr_tool.py, app.py}`, `src/cifixer/executor/patch_checker/{rules.py, ast_utils.py}`, `src/cifixer/security/{tokens.py, injection_detector.py}`, `benchmark/m2_fix_validation.py`, `deploy/openshell/policy.yaml` (executor rule), `tests/test_{g1_policy,g1_egress,g2_command_policy,g3_container,g5_tokens,g6_output_filter,g8_secret_scan,g9_audit,patch_checker,apply_patch,verify,shell,executor_api,m2_fix_validation}.py`, `tests/fixtures/patch_checker/_make_fixtures.py`: generated by Claude Code from plan `docs/plans/M2-plan.md` and the author's review changes. Verified by `pytest` (395 passed, 1 skipped; the skipped live G1 test passed separately with `CIFIXER_OPENSHELL=1`), `ruff check`, `ruff format --check`, the fixture mutation check, the 70-job fix validation and the end-of-M2 review.
+
+- M3 (2026-12-04): `src/cifixer/testoutput.py`, `src/cifixer/schemas.py` (trace events), `src/cifixer/agent/{trace.py, executor_client.py, llm.py, budgets.py, state.py, tools.py, graph.py, runner.py}`, `src/cifixer/agent/nodes/*.py`, `src/cifixer/agent/prompts/*.md`, `src/cifixer/store/checkpointer.py`, `scripts/m3_calibrate.py`, `deploy/openshell/Dockerfile.agent` (M3 rewrite), `tests/{agent_fakes.py, test_testoutput.py, test_agent_trace.py, test_agent_executor_client.py, test_agent_llm.py, test_g7_budgets.py, test_agent_nodes.py, test_agent_graph.py, test_agent_checkpointer.py, test_agent_runner.py, test_m3_sandbox.py, test_m3_calibrate.py}`: generated by Claude Code from plan `docs/plans/M3-plan.md` and the author's review changes. Verified by `pytest` (see the M3 exit report), `ruff check`, `ruff format --check`, the live Postgres checkpoint test, the live sandbox test and the 5 dev.v1 exit runs.
 
 ## Skills used per milestone
 
@@ -360,7 +407,7 @@ Adopted 2026-12-01 (rules in CLAUDE.md §0.1). Skills: writing-plans, executing-
 | M1 (up to 2026-12-01) | none | Work before adoption: Step 0, git fix, scaffold, BugSwarm check, OpenShell/Postgres prep. Docs research (OpenShell support matrix, policy/provider/sandbox docs, BugSwarm API) was done by Claude Code web-fetch subagents; their reports were checked against live commands where possible. |
 | M1 (rest) | writing-plans, executing-plans, test-driven-development, verification-before-completion, systematic-debugging | Plan `docs/plans/M1-plan.md`: Tasks 1-3 and 5 done; Task 4 (seeded mutations) not needed per author. TDD for every builder, filter, parser and manifest rule (recovery fixes, cookiecutter test requirements, shared test env, summary guard, freeze). systematic-debugging for the cp1252, apt, requirements, luigi, cookiecutter, truncated-summary and CRLF group-file failures. verification-before-completion before the M1 exit report. |
 | M2 | writing-plans, executing-plans, test-driven-development, verification-before-completion, systematic-debugging, requesting-code-review | Plan `docs/plans/M2-plan.md` (Tasks 1-12). TDD: every rule and guardrail test written and run red first (mutation check on the checker fixtures). systematic-debugging: volume-name `:` mount error, P9 `bash -e` multi-line commands, httpie-5 truncated baseline id, black-9 broken suite command, cookiecutter `.coverage`, G1 `NET:FAIL` without listener and `request_authority_mismatch`, usercustomize sys.path order. requesting-code-review: one reviewer subagent at the end (CLAUDE.md §0.1); its 2 Critical and 5 Important findings fixed with failing tests first. |
-| M3 | writing-plans | Plan `docs/plans/M3-plan.md` written 2026-12-04, waiting for the author's review; no M3 code yet. |
+| M3 | writing-plans, executing-plans, test-driven-development, verification-before-completion, systematic-debugging | Plan `docs/plans/M3-plan.md` (Tasks 1-8), executed inline with a ledger. TDD for every module (one exception recorded: graph/request_approval/checkpointer written first, moved out, tests run red, restored). systematic-debugging: Postgres checkpoint test input, interrupt last_node, OpenShell image ENV not passed (PYTHONPATH), corrupt-patch hunks. No reviewer subagent (CLAUDE.md §0.1); self-review found one Important issue (run_end on unexpected errors), fixed test-first. One web-fetch subagent read the model card for the request parameters (review change 4). |
 | M4 | | |
 | M5 | | |
 | M6 | | |
