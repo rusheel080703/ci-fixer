@@ -5,3 +5,4 @@ Dockerfile* text eol=lf
 *.yml       text eol=lf
 *.toml      text eol=lf
 *.py        text eol=lf
+*.diff      text eol=lf   # benchmark/fixes: git apply needs the exact LF bytes

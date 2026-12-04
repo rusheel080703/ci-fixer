@@ -1,0 +1,100 @@
+# OpenShell host setup (Path 2 deployment)
+
+The host setup verified on 2026-12-02 (details and logs in `docs/dev_notes.md`, 2026-12-02).
+Host: Windows 11, Docker Desktop with the WSL2 backend, Ubuntu-24.04 under WSL2, OpenShell v0.1.11.
+All commands run inside Ubuntu-24.04 as the normal user (`rusheel`, uid 1000) unless marked `sudo`.
+
+## 0. Prerequisites
+
+- Docker Desktop running, with WSL integration turned on for Ubuntu-24.04 (Settings → Resources → WSL integration). The Ubuntu user must be in the `docker` group.
+- `%USERPROFILE%\.wslconfig` with `memory=8GB`, then `wsl --shutdown` once.
+- Repo checked out in Windows and visible in WSL at `/mnt/d/.../ci-fixer`. `.env` in the repo root holds `NVIDIA_API_KEY`, `CHECKPOINT_DB_PASSWORD` and `CHECKPOINT_DB_URL`. Never print it.
+
+## 1. Install OpenShell
+
+Read `install.sh` before running it (it downloads the release `.deb` from GitHub and checks it against `openshell-checksums-sha256.txt`). Then:
+
+```bash
+sudo loginctl enable-linger rusheel            # gateway keeps running without a login session
+sudo SUDO_USER=rusheel OPENSHELL_VERSION=v0.1.11 bash install.sh
+```
+
+The installer starts the gateway as a systemd **user** service (`openshell-gateway`) at `https://127.0.0.1:17670`.
+
+**If the gateway exits with "no responsive Docker API socket found":** the user's systemd manager started before Docker Desktop added the user to the `docker` group, so it lacks that group. Restart the manager, then the gateway:
+
+```bash
+sudo systemctl restart user@1000.service
+systemctl --user restart openshell-gateway
+openshell status                               # expect: Connected, Authenticated (mTLS), 0.1.11
+```
+
+## 2. Gateway config: bridge networking (required on Docker Desktop)
+
+In host network mode, sandbox supervisors run in Docker Desktop's VM network namespace and cannot reach the gateway on Ubuntu's loopback. The symptom is a sandbox stuck in Error with "Startup configuration fetch failed ... failed to connect to OpenShell server". Use bridge mode:
+
+```bash
+mkdir -p ~/.config/openshell
+cp deploy/openshell/gateway.toml ~/.config/openshell/gateway.toml
+openshell-gateway config preflight --path ~/.config/openshell/gateway.toml   # exit 0
+systemctl --user restart openshell-gateway
+```
+
+The gateway log should then say `Selected Docker supervisor networking ... network_mode=Bridge`.
+
+## 3. Checkpoint database (Postgres on the host)
+
+```bash
+docker compose up -d checkpoints-db            # postgres:17, bound to 127.0.0.1:5432
+```
+
+Sandboxes reach it at `host.openshell.internal:5432`, the only egress the policy allows besides the inference provider.
+
+## 4. NVIDIA provider profile (the key never enters the sandbox)
+
+```bash
+openshell profile lint -f deploy/openshell/nvidia-profile.yaml
+openshell profile import -f deploy/openshell/nvidia-profile.yaml            # id: nvidia-cifixer
+set -a; . ./.env; set +a                                                     # load the key into this shell only
+openshell provider create --name nvidia-cifixer --type nvidia-cifixer --from-existing
+unset NVIDIA_API_KEY
+```
+
+Inside a sandbox, `NVIDIA_API_KEY` is a placeholder starting with `openshell:resolve:`. OpenShell substitutes the real key on egress to `integrate.api.nvidia.com`.
+
+## 5. Agent image, policy and sandbox
+
+```bash
+openshell policy lint deploy/openshell/policy.yaml
+docker build -f deploy/openshell/Dockerfile.agent -t cifixer-agent:dev .
+
+DBURL="$(grep '^CHECKPOINT_DB_URL=' .env | head -1 | cut -d= -f2- | tr -d '\r')"
+openshell sandbox create --name m1-a \
+  --from cifixer-agent:dev \
+  --policy deploy/openshell/policy.yaml \
+  --provider nvidia-cifixer \
+  --env "CHECKPOINT_DB_URL=$DBURL" \
+  --no-credential-warnings \
+  --detach \
+  -- sleep infinity
+openshell sandbox list
+```
+
+Policy summary (`policy.yaml`): Landlock `hard_requirement`; read-only `/usr /lib /etc /app`; read-write `/tmp` and the work directory; egress only to Postgres (`protocol: tcp`, `host.openshell.internal:5432`) plus the provider endpoint.
+
+## 6. Checks (all passed 2026-12-02)
+
+```bash
+# Durability across sandbox delete + recreate
+openshell sandbox exec -n m1-a -- python /app/m1_checkpoint_probe.py write <thread_id>
+openshell sandbox delete m1-a
+# ...create m1-b with the same command as step 5...
+openshell sandbox exec -n m1-b -- python /app/m1_checkpoint_probe.py read <thread_id>
+
+# Egress denial log lines (NET:OPEN [MED] DENIED ...)
+openshell logs <sandbox> --source sandbox
+```
+
+- **Durability:** `read` in the new sandbox finds the pending interrupt and resumes with "approve".
+- **Egress:** `example.com:443` and `host.openshell.internal:3000` are denied with log lines; Postgres connects.
+- **Filesystem:** writes to `/etc`, `/usr`, `/app` and `/home/agent` fail with "Permission denied", and writes to `/sandbox` and `/tmp` succeed. The sandbox logs `Applying Landlock filesystem sandbox [abi:V3 compat:HardRequirement ...]`. There is no per-denial log line, because kernel audit is off in WSL (enabling it is a stretch item).

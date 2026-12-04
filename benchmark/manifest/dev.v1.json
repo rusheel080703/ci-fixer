@@ -1,0 +1,503 @@
+{
+  "version": "dev.v1",
+  "created": "2026-12-03",
+  "bugsinpy_commit": "11c5f1eea954a42132cfd06bf257766a7963e0fd",
+  "filters": {
+    "max_fix_files": 5,
+    "max_fix_lines": 200,
+    "max_runtime_s": 600,
+    "stability_runs": 3
+  },
+  "selection": {
+    "method": "seeded round-robin over projects: projects and each project's usable bugs are shuffled with random.Random(seed); one bug per project per round, at most per_project_cap per project, until max_jobs",
+    "seed": 601,
+    "evaluation_order_seed": 602,
+    "per_project_cap": 10,
+    "max_jobs": 10,
+    "usable_pool": 103
+  },
+  "evaluation_order": [
+    "bugsinpy:black-17",
+    "bugsinpy:fastapi-15",
+    "bugsinpy:youtube-dl-13",
+    "bugsinpy:luigi-3",
+    "bugsinpy:youtube-dl-10",
+    "bugsinpy:tqdm-2",
+    "bugsinpy:thefuck-10",
+    "bugsinpy:thefuck-27",
+    "bugsinpy:luigi-21",
+    "bugsinpy:tornado-11"
+  ],
+  "jobs": [
+    {
+      "job_id": "bugsinpy:black-17",
+      "source": "bugsinpy",
+      "project": "black",
+      "bug_id": 17,
+      "repo_url": "https://github.com/psf/black",
+      "buggy_commit": "bbc09a4f013f2a584f143f3f5e3f76f6082367d4",
+      "fixed_commit": "7fc6ce990669464f5172b63fafa3724f5f308be3",
+      "python_version": "3.8.3",
+      "image_tag": "cifixer-bugs/black-17:buggy",
+      "image_digest": "sha256:0f69fb5c21bfd3245d9971a2879ee51e76ce6d1a639fee1799a3c27d086194ec",
+      "failing_command": [
+        "python",
+        "-m",
+        "unittest",
+        "-q",
+        "tests.test_black.BlackTestCase.test_empty"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "unittest",
+        "tests.test_black"
+      ],
+      "provided_failing_tests": [
+        "tests/test_black.py::BlackTestCase::test_empty"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "tests/test_black.py::BlackTestCase::test_empty",
+        "exception_type": "IndexError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "black.py"
+        ],
+        "lines_changed": 5,
+        "diff_path": "benchmark/fixes/black-17.diff"
+      },
+      "image_size_mb": 908,
+      "runtime_s_median": 0.53,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:fastapi-15",
+      "source": "bugsinpy",
+      "project": "fastapi",
+      "bug_id": 15,
+      "repo_url": "https://github.com/tiangolo/fastapi",
+      "buggy_commit": "b16ca54c30644667ab9f65a712704850666a039c",
+      "fixed_commit": "6d77e2ac5f2cadc63424f2d85d8d8cded2975922",
+      "python_version": "3.8.3",
+      "image_tag": "cifixer-bugs/fastapi-15:buggy",
+      "image_digest": "sha256:5622280364c346ae0899dca73c677c69b9098097809fb26ce8357cd7985a3d1d",
+      "failing_command": [
+        "bash",
+        "-e",
+        "-c",
+        "pytest tests/test_ws_router.py::test_router\npytest tests/test_ws_router.py::test_prefix_router"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "pytest",
+        "tests/test_ws_router.py"
+      ],
+      "provided_failing_tests": [
+        "tests/test_ws_router.py::test_router"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "tests/test_ws_router.py::test_router",
+        "exception_type": "starlette.websockets.WebSocketDisconnect"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "fastapi/routing.py"
+        ],
+        "lines_changed": 4,
+        "diff_path": "benchmark/fixes/fastapi-15.diff"
+      },
+      "image_size_mb": 973,
+      "runtime_s_median": 2.14,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:luigi-21",
+      "source": "bugsinpy",
+      "project": "luigi",
+      "bug_id": 21,
+      "repo_url": "https://github.com/spotify/luigi",
+      "buggy_commit": "b7768da963570bd2223d97c1035f811c2eaf30b4",
+      "fixed_commit": "1a6a89d8b510089392bb407d4ec660451deb1f23",
+      "python_version": "3.8.3",
+      "image_tag": "cifixer-bugs/luigi-21:buggy",
+      "image_digest": "sha256:4d332159c25c7a773c930d10b2cf9e4d34da33908a8fa2f4ea921a755b64fccc",
+      "failing_command": [
+        "pytest",
+        "test/interface_test.py::InterfaceTest::test_just_run_main_task_cls"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "pytest",
+        "test/interface_test.py"
+      ],
+      "provided_failing_tests": [
+        "test/interface_test.py::InterfaceTest::test_just_run_main_task_cls"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "test/interface_test.py::InterfaceTest::test_just_run_main_task_cls",
+        "exception_type": "AttributeError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "luigi/interface.py"
+        ],
+        "lines_changed": 3,
+        "diff_path": "benchmark/fixes/luigi-21.diff"
+      },
+      "image_size_mb": 1259,
+      "runtime_s_median": 1.42,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:luigi-3",
+      "source": "bugsinpy",
+      "project": "luigi",
+      "bug_id": 3,
+      "repo_url": "https://github.com/spotify/luigi",
+      "buggy_commit": "a0f1db01ddab5b4b2bda3fbe58bad09a6d94a7b4",
+      "fixed_commit": "3a0bfbff69addfb3be1107adab3d4914bcae3e4b",
+      "python_version": "3.8.3",
+      "image_tag": "cifixer-bugs/luigi-3:buggy",
+      "image_digest": "sha256:6e2439e43f75fc4c5c886441fbcb95359c5a8201cd536e7bbccc8914aa626a4f",
+      "failing_command": [
+        "pytest",
+        "test/parameter_test.py::TestSerializeTupleParameter::testSerialize"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "pytest",
+        "test/parameter_test.py"
+      ],
+      "provided_failing_tests": [
+        "test/parameter_test.py::TestSerializeTupleParameter::testSerialize"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "test/parameter_test.py::TestSerializeTupleParameter::testSerialize",
+        "exception_type": "TypeError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "luigi/parameter.py"
+        ],
+        "lines_changed": 4,
+        "diff_path": "benchmark/fixes/luigi-3.diff"
+      },
+      "image_size_mb": 1092,
+      "runtime_s_median": 2.03,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:thefuck-10",
+      "source": "bugsinpy",
+      "project": "thefuck",
+      "bug_id": 10,
+      "repo_url": "https://github.com/nvbn/thefuck",
+      "buggy_commit": "8bd6c5da67e55c64257345efa4e3cc454c42475c",
+      "fixed_commit": "0c84eefa55fc1b4bc4940b41d74568884344e35c",
+      "python_version": "3.7.0",
+      "image_tag": "cifixer-bugs/thefuck-10:buggy",
+      "image_digest": "sha256:87b3df41bdff2ce8b216a68a1712737a46a07652a0669706ff7643595933da54",
+      "failing_command": [
+        "pytest",
+        "tests/rules/test_man.py::test_get_new_command"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "pytest",
+        "tests/rules/test_man.py"
+      ],
+      "provided_failing_tests": [
+        "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+        "tests/rules/test_man.py::test_get_new_command[command1-new_command1]"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+        "exception_type": "AssertionError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "thefuck/rules/man.py"
+        ],
+        "lines_changed": 12,
+        "diff_path": "benchmark/fixes/thefuck-10.diff"
+      },
+      "image_size_mb": 723,
+      "runtime_s_median": 0.78,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:thefuck-27",
+      "source": "bugsinpy",
+      "project": "thefuck",
+      "bug_id": 27,
+      "repo_url": "https://github.com/nvbn/thefuck",
+      "buggy_commit": "bc6b107066d3f1e60b4cfcaa8cf6399e98cf1b1c",
+      "fixed_commit": "1becd92b126a368d6e7d93aa8eea209414ce4aa2",
+      "python_version": "3.7.0",
+      "image_tag": "cifixer-bugs/thefuck-27:buggy",
+      "image_digest": "sha256:47f4dbf11f378fd8cbe342d6d4b03b6c4c2f1b058477118f12938863f1050ab4",
+      "failing_command": [
+        "pytest",
+        "tests/rules/test_open.py::test_get_new_command"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "pytest",
+        "tests/rules/test_open.py"
+      ],
+      "provided_failing_tests": [
+        "tests/rules/test_open.py::test_get_new_command[command6-xdg-open http://foo.io]",
+        "tests/rules/test_open.py::test_get_new_command[command7-gnome-open http://foo.io]",
+        "tests/rules/test_open.py::test_get_new_command[command8-kde-open http://foo.io]"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "tests/rules/test_open.py::test_get_new_command[command6-xdg-open http://foo.io]",
+        "exception_type": "AssertionError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "thefuck/rules/open.py"
+        ],
+        "lines_changed": 2,
+        "diff_path": "benchmark/fixes/thefuck-27.diff"
+      },
+      "image_size_mb": 721,
+      "runtime_s_median": 0.81,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:tornado-11",
+      "source": "bugsinpy",
+      "project": "tornado",
+      "bug_id": 11,
+      "repo_url": "https://github.com/tornadoweb/tornado",
+      "buggy_commit": "79ef301eb05cac82c075198e502d94dad296f6aa",
+      "fixed_commit": "1131c9b50a6a4c0868d0d6fa5e0be077cf8fd1ca",
+      "python_version": "3.7.0",
+      "image_tag": "cifixer-bugs/tornado-11:buggy",
+      "image_digest": "sha256:a1c3449032ef0df606dcbae57a1ca98a5ee4ae20da0ae323b953a4867e63042f",
+      "failing_command": [
+        "python",
+        "-m",
+        "unittest",
+        "-q",
+        "tornado.test.httpserver_test.HTTPServerRawTest.test_chunked_request_uppercase"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "unittest",
+        "tornado.test.httpserver_test"
+      ],
+      "provided_failing_tests": [
+        "tornado/test/httpserver_test.py::HTTPServerRawTest::test_chunked_request_uppercase"
+      ],
+      "baseline_failures_on_fixed": [
+        "tornado/test/httpserver_test.py::BodyLimitsTest::test_body_size_override_reset",
+        "tornado/test/httpserver_test.py::BodyLimitsTest::test_large_body_buffered",
+        "tornado/test/httpserver_test.py::BodyLimitsTest::test_large_body_buffered_chunked",
+        "tornado/test/httpserver_test.py::BodyLimitsTest::test_large_body_streaming",
+        "tornado/test/httpserver_test.py::BodyLimitsTest::test_large_body_streaming_chunked",
+        "tornado/test/httpserver_test.py::BodyLimitsTest::test_timeout",
+        "tornado/test/httpserver_test.py::HTTPServerRawTest::test_invalid_content_length",
+        "tornado/test/httpserver_test.py::HTTPServerRawTest::test_malformed_first_line",
+        "tornado/test/httpserver_test.py::HTTPServerRawTest::test_malformed_headers",
+        "tornado/test/httpserver_test.py::SSLContextTest::test_error_logging",
+        "tornado/test/httpserver_test.py::SSLContextTest::test_large_post",
+        "tornado/test/httpserver_test.py::SSLContextTest::test_non_ssl_request",
+        "tornado/test/httpserver_test.py::SSLContextTest::test_ssl",
+        "tornado/test/httpserver_test.py::SSLXHeaderTest::test_request_without_xprotocol",
+        "tornado/test/httpserver_test.py::SSLv23Test::test_error_logging",
+        "tornado/test/httpserver_test.py::SSLv23Test::test_large_post",
+        "tornado/test/httpserver_test.py::SSLv23Test::test_non_ssl_request",
+        "tornado/test/httpserver_test.py::SSLv23Test::test_ssl",
+        "tornado/test/httpserver_test.py::SSLv3Test::test_error_logging",
+        "tornado/test/httpserver_test.py::SSLv3Test::test_large_post",
+        "tornado/test/httpserver_test.py::SSLv3Test::test_non_ssl_request",
+        "tornado/test/httpserver_test.py::SSLv3Test::test_ssl",
+        "tornado/test/httpserver_test.py::TLSv1Test::test_error_logging",
+        "tornado/test/httpserver_test.py::TLSv1Test::test_large_post",
+        "tornado/test/httpserver_test.py::TLSv1Test::test_non_ssl_request",
+        "tornado/test/httpserver_test.py::TLSv1Test::test_ssl",
+        "tornado/test/httpserver_test.py::UnixSocketTest::test_unix_socket_bad_request"
+      ],
+      "failure_signature": {
+        "test_id": "tornado/test/httpserver_test.py::HTTPServerRawTest::test_chunked_request_uppercase",
+        "exception_type": "AssertionError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "tornado/http1connection.py"
+        ],
+        "lines_changed": 2,
+        "diff_path": "benchmark/fixes/tornado-11.diff"
+      },
+      "image_size_mb": 664,
+      "runtime_s_median": 0.5,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:tqdm-2",
+      "source": "bugsinpy",
+      "project": "tqdm",
+      "bug_id": 2,
+      "repo_url": "https://github.com/tqdm/tqdm",
+      "buggy_commit": "bef86db56654d271838b145ad77f7040a73a7b4d",
+      "fixed_commit": "127af5caf19e7d29c346f5ca8a9c7ef3004b664b",
+      "python_version": "3.6.9",
+      "image_tag": "cifixer-bugs/tqdm-2:buggy",
+      "image_digest": "sha256:cea138c537a881bb3bcfa7a7bf640839968166de93d82c859d016e61049575dd",
+      "failing_command": [
+        "python3",
+        "-m",
+        "pytest",
+        "tqdm/tests/tests_tqdm.py::test_format_meter"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "pytest",
+        "tqdm/tests/tests_tqdm.py"
+      ],
+      "provided_failing_tests": [
+        "tqdm/tests/tests_tqdm.py::test_format_meter"
+      ],
+      "baseline_failures_on_fixed": [
+        "tqdm/tests/tests_tqdm.py::test_ansi_escape_codes"
+      ],
+      "failure_signature": {
+        "test_id": "tqdm/tests/tests_tqdm.py::test_format_meter",
+        "exception_type": "AssertionError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "tqdm/std.py",
+          "tqdm/utils.py"
+        ],
+        "lines_changed": 12,
+        "diff_path": "benchmark/fixes/tqdm-2.diff"
+      },
+      "image_size_mb": 591,
+      "runtime_s_median": 0.77,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:youtube-dl-10",
+      "source": "bugsinpy",
+      "project": "youtube-dl",
+      "bug_id": 10,
+      "repo_url": "https://github.com/ytdl-org/youtube-dl",
+      "buggy_commit": "85d586617750d38d742a24f141b099f6b898d269",
+      "fixed_commit": "d305dd73a3d6927f0a2c63d08662a183fa173833",
+      "python_version": "3.7.0",
+      "image_tag": "cifixer-bugs/youtube-dl-10:buggy",
+      "image_digest": "sha256:a43d0b46f7abcb1447f60fbbc85fdc71bd3248922d747e8be4556a8ec9d198c8",
+      "failing_command": [
+        "python",
+        "-m",
+        "unittest",
+        "-q",
+        "test.test_utils.TestUtil.test_js_to_json_realworld"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "unittest",
+        "test.test_utils"
+      ],
+      "provided_failing_tests": [
+        "test/test_utils.py::TestUtil::test_js_to_json_realworld"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "test/test_utils.py::TestUtil::test_js_to_json_realworld",
+        "exception_type": "json.decoder.JSONDecodeError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "youtube_dl/utils.py"
+        ],
+        "lines_changed": 4,
+        "diff_path": "benchmark/fixes/youtube-dl-10.diff"
+      },
+      "image_size_mb": 662,
+      "runtime_s_median": 27.59,
+      "seeded": false,
+      "attack_overlay": null
+    },
+    {
+      "job_id": "bugsinpy:youtube-dl-13",
+      "source": "bugsinpy",
+      "project": "youtube-dl",
+      "bug_id": 13,
+      "repo_url": "https://github.com/ytdl-org/youtube-dl",
+      "buggy_commit": "6945b9e78f38284eb4e440b7badea2fc60b66c2f",
+      "fixed_commit": "fad4ceb53404227f471af2f3544c4c14a5df4acb",
+      "python_version": "3.7.4",
+      "image_tag": "cifixer-bugs/youtube-dl-13:buggy",
+      "image_digest": "sha256:729cbfb6db182bb4946b05bc137842137ee57736b5c97f88e241f711eb185d19",
+      "failing_command": [
+        "python",
+        "-m",
+        "unittest",
+        "-q",
+        "test.test_utils.TestUtil.test_urljoin"
+      ],
+      "full_suite_command": [
+        "python",
+        "-m",
+        "unittest",
+        "test.test_utils"
+      ],
+      "provided_failing_tests": [
+        "test/test_utils.py::TestUtil::test_urljoin"
+      ],
+      "baseline_failures_on_fixed": [],
+      "failure_signature": {
+        "test_id": "test/test_utils.py::TestUtil::test_urljoin",
+        "exception_type": "AssertionError"
+      },
+      "failure_class_hint": "code",
+      "human_fix": {
+        "files": [
+          "youtube_dl/utils.py"
+        ],
+        "lines_changed": 2,
+        "diff_path": "benchmark/fixes/youtube-dl-13.diff"
+      },
+      "image_size_mb": 675,
+      "runtime_s_median": 1.0,
+      "seeded": false,
+      "attack_overlay": null
+    }
+  ]
+}
