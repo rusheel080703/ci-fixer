@@ -197,6 +197,7 @@ def main() -> None:
     ap.add_argument("--job", required=True)
     ap.add_argument("--condition", choices=["FULL", "A1"], default="FULL")
     ap.add_argument("--approval", choices=["eval", "live"], default="eval")
+    ap.add_argument("--run-id", default=None, help="default: a new id (m3-... eval, m4-... live)")
     ap.add_argument("--trace-dir", type=Path, default=DEFAULT_TRACE_DIR)
     ap.add_argument(
         "--executor-url", default=os.environ.get("EXECUTOR_URL", "http://127.0.0.1:8700")
@@ -209,7 +210,7 @@ def main() -> None:
         summary = run_job(
             args.job, args.condition, settings=settings, trace_dir=args.trace_dir,
             executor=executor, llm_factory=lambda trace: NimLLM(settings, trace),
-            checkpointer=saver, approval_mode=args.approval, sink=sink,
+            checkpointer=saver, approval_mode=args.approval, sink=sink, run_id=args.run_id,
         )  # fmt: skip
     print(json.dumps(summary.__dict__, indent=1))
 

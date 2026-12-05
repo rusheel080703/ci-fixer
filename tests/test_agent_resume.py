@@ -232,3 +232,27 @@ def test_sandbox_env_only_checkpoint_url() -> None:
             assert secret not in src, (script, secret)
     docker = (REPO / "deploy/openshell/Dockerfile.agent").read_text(encoding="utf-8")
     assert not re.search(r"^\s*(COPY|ADD)\s+.*\.env", docker, re.M)
+
+
+def test_runner_cli_accepts_run_id(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
+    import contextlib
+
+    from cifixer.agent import runner
+
+    seen = {}
+    monkeypatch.setattr(runner, "load_settings", lambda: settings)
+    monkeypatch.setattr(runner, "make_checkpointer", lambda url: contextlib.nullcontext("saver"))
+    monkeypatch.setattr(runner, "PgTraceSink", lambda url: contextlib.nullcontext("sink"))
+    monkeypatch.setattr(runner, "checkpoint_url", lambda s: "postgresql://x")
+
+    def fake_run_job(job_id, condition, **kw):  # noqa: ANN001, ANN003, ANN202
+        seen.update(kw, job_id=job_id)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(runner, "run_job", fake_run_job)
+    monkeypatch.setattr(
+        "sys.argv", ["runner", "--job", JOB_ID, "--approval", "live", "--run-id", "m4-x"]
+    )
+    with pytest.raises(SystemExit):
+        runner.main()
+    assert (seen["run_id"], seen["approval_mode"], seen["sink"]) == ("m4-x", "live", "sink")
