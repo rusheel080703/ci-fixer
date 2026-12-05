@@ -470,6 +470,35 @@ Durability exit (2026-12-05, `python scripts/m4_durability.py --job bugsinpy:the
 
 Side effects in the real Gitea: the live G4 tests left `bot/live-*` branches and two open "live merge test" PRs in `cifixer/thefuck-10`, and extra bot tokens (one per fixture run).
 
+### M3c diagnosis: why the M3b round-2 revisions failed (systematic-debugging, before any change)
+
+Source: the five unfixed round-2 traces in `evals/traces/m3b/r2/` (black-17, fastapi-15, luigi-21, tqdm-2, youtube-dl-10), read event by event with a scratch timeline script. "Patch visit" = one entry into the patch node; "limit refusals" = model `exec` calls refused with `patch_exec_limit` after the 2 allowed reads.
+
+| Job | Patch visits (rev: turns, limit refusals, writes) | Revise triggers | Stop |
+|---|---|---|---|
+| black-17 | r0: 8, 4, edit OK + edit refused; r1: 5, 2, none; r2: 8, 5, edit OK; r3: 3, 0, none | test_failure, no_patch, test_failure | budget (60 calls) |
+| fastapi-15 | r0: 8, 5, none; r1: 8, 6, none; r2: 8, 6, none | no_patch ×3 | budget |
+| luigi-21 | r0: 8, 4, edit OK; r1: 8, 6, none; r2: 8, 4, edit OK | test_failure, no_patch, test_failure | budget |
+| tqdm-2 | r0: 3 turns, all malformed (`argv` as one string) | malformed ×3 | max_revisions |
+| youtube-dl-10 | r0: 8, 5, edit refused (P6 absolute path); r1: 6, 1, none; r2: 5, 0, none; r3: 1, 0, none | checker, no_patch, no_patch | max_revisions |
+
+Per run, what revise received, what the next patch did, what verify said:
+- black-17. Verify after r0: original command passes, P9 ok, new suite failure `test_empty_ff`; the response carries only the test id, no output. Revise 1 got that id plus `last_apply`, which was the *second* (refused, "old text not found") edit of the visit, not the accepted one; its summary blamed the refused edit ("apply_patch failed because the exact text wasn't found"). The run went to localize (test_failure routes there), which spent 8 turns and returned `[]` hypotheses. The r1 patch visit wrote nothing (2 limit refusals). Revise 2 (no_patch) got empty evidence and repeated summary 1 word for word. The r2 visit removed an unrelated `grammar = ...` line on top of the r0 edit; verify: the same `test_empty_ff` failure. Nobody ever saw why `test_empty_ff` failed.
+- fastapi-15. Localize returned `[]` on every visit; every patch visit spent 6 of 8 turns on refused execs and never wrote. Revise had no evidence (`{}` for no_patch), so summaries 2 and 3 are identical to summary 1 ("I need to examine the test file ...").
+- luigi-21. The r0 edit (`if cmdline_args is None: cmdline_args = []`) was accepted; verify: original command fails, P9 passes_after false, the provided test still fails; no output returned. Revise 1 saw only the original reproduce traceback (the pre-patch AttributeError) and re-described it. Localize then found the real cause ("should default to `sys.argv[1:]`"), but the r1 patch visit spent 6 of 8 turns on refused execs and wrote nothing. Revise 2 (no_patch, no evidence) repeated summary 1. The r2 visit re-applied the same `None -> []` guard on top of the first one (two identical guards in the diff): the model was never told its r0 edit was still applied. Verify: same failure.
+- tqdm-2. The r0 patch visit hit the malformed streak (three `exec` calls with `argv` as one shell string). Revise routed to localize. Localize never clears `last_trigger`, so `after_localize` saw the stale `"malformed"` and sent the run straight back to revise three times; patch never ran again, even after localize returned good hypotheses on revs 2 and 3 (`format_meter` falls through without returning). Routing bug, not a model failure.
+- youtube-dl-10. The only write used `/work/repo/youtube_dl/utils.py`; refused P6 "path outside the repo" (the message does not say to use a repo-relative path). Revise 1 got the violation; the r1 and r2 patch visits wrote nothing (malformed calls and refused reads); revise 2 and 3 had no evidence and repeated themselves.
+
+Causes, grouped:
+1. Revise evidence missing or stale (black-17, luigi-21, and the repeated summaries in fastapi-15 and youtube-dl-10). Verify returns test ids only, no output, so after a patch the only failure text any node sees is the pre-patch reproduce output; revise for no_patch/malformed gets `{}`; `last_apply` shows the last write attempt even when an earlier write in the same visit was accepted.
+2. The applied diff is invisible (luigi-21 duplicate guard, black-17 r2). The workspace keeps the earlier accepted edits across revisions, but no node is shown the cumulative diff.
+3. Patch turns lost to refused execs (fastapi-15 ×3 visits, luigi-21 r1, black-17 r1): 53 refusals across the five runs; exec stays offered after the 2-read limit.
+4. Sticky `malformed` trigger (tqdm-2): all 3 revisions lost.
+5. test_failure routes to localize, which re-explores from scratch and often returns `[]` (black-17 r1, r2), costing about 9 calls per revision; 3 of the 5 runs stopped on the 60-call budget.
+6. Absolute path refused without a hint (youtube-dl-10 r0).
+
+What M3c changes (one change for round 1, test-first): verify returns failure excerpts; revise hands the next node the still-failing provided tests and new suite failures with excerpts, the current accepted cumulative diff, and the attempts so far; test_failure goes back to patch (hypotheses kept), not localize; `last_apply` is shown only for checker/apply_error triggers. Bug fix for cause 4 and the two deferred minors (causes 3 and 6) go in with it, ledgered as rulings.
+
 ### AI-generated code (Claude Code, Opus 5.5)
 
 - `src/cifixer/config.py`, `benchmark/m1_metadata_count.py`, `tests/test_m1_metadata_filters.py`, `pyproject.toml`: generated by Claude Code. Verified by `ruff check`, `ruff format` and `pytest -q` (4 passed). The script has not yet run against the live API.
