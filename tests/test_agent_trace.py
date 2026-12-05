@@ -155,3 +155,55 @@ def test_eval_record_fields_derivable(tmp_path: Path) -> None:
         "wall_s": 120.5,
         "stop_reason": "fixed",
     }
+
+
+# ---- M4 Task 1: resumed-run segments (D2) ----------------------------------------------------------
+
+from cifixer.agent.trace import check_trace_complete  # noqa: E402
+
+
+def _end(w: TraceWriter, stop: str | None, calls: int) -> None:
+    w.emit(
+        "run_end", stop_reason=stop, error=None, revisions=0, llm_calls=calls, tokens_in=1,
+        tokens_out=1, wall_s=1.0, malformed_tool_calls=0, patch_sha256=None, files_touched=[],
+        verification=None,
+    )  # fmt: skip
+
+
+def test_check_trace_complete(tmp_path: Path) -> None:
+    w = _writer(tmp_path)
+    _full_trace(w)
+    assert check_trace_complete(read_trace(w.path)) == []
+    # a second run_end without run_resume
+    _end(w, "fixed", 8)
+    assert any("run_resume" in p for p in check_trace_complete(read_trace(w.path)))
+    # resume segment
+    w2 = TraceWriter(tmp_path / "r2.jsonl", run_id="r2", model_id=MODEL)
+    _full_trace(w2)
+    w2.emit("run_resume", decision="approve", decided_via="telegram", waited_s=12.5)
+    w2.emit(
+        "transition", from_node="request_approval", to_node="open_pr", reason="approve", revision=1
+    )
+    _end(w2, "fixed", 7)
+    assert check_trace_complete(read_trace(w2.path)) == []
+    # ends on something other than run_end
+    w2.emit("transition", from_node="x", to_node="y", reason="z", revision=1)
+    assert check_trace_complete(read_trace(w2.path)) != []
+
+
+def test_check_trace_complete_seq_gap(tmp_path: Path) -> None:
+    w = _writer(tmp_path)
+    _full_trace(w)
+    lines = w.path.read_text(encoding="utf-8").splitlines()
+    del lines[3]
+    w.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert any("seq" in p for p in check_trace_complete(read_trace(w.path)))
+
+
+def test_summarize_uses_last_run_end(tmp_path: Path) -> None:
+    w = _writer(tmp_path)
+    _full_trace(w)
+    w.emit("run_resume", decision="approve", decided_via="web", waited_s=1.0)
+    _end(w, "rejected", 99)
+    s = summarize(read_trace(w.path))
+    assert (s.stop_reason, s.llm_calls) == ("rejected", 99)

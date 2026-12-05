@@ -7,14 +7,12 @@ import json
 import uuid
 from pathlib import Path
 
-import psycopg
 import pytest
 
 from cifixer.agent.budgets import Budget
 from cifixer.agent.graph import build_graph
 from cifixer.agent.state import Deps, JobView, initial_state
 from cifixer.agent.trace import TraceWriter
-from cifixer.config import load_settings
 from cifixer.store.checkpointer import host_side_url, make_checkpointer
 from tests.agent_fakes import FakeExecutor, ScriptedLLM, applied, exec_out, reply, verified
 
@@ -33,18 +31,6 @@ def test_host_side_url() -> None:
     url = "postgresql://u:p@host.openshell.internal:5432/checkpoints"
     assert host_side_url(url) == "postgresql://u:p@127.0.0.1:5432/checkpoints"
     assert host_side_url("postgresql://u:p@db:5432/x") == "postgresql://u:p@db:5432/x"
-
-
-@pytest.fixture
-def pg_url() -> str:
-    url = host_side_url(load_settings().checkpoint_db_url)
-    if not url:
-        pytest.skip("CHECKPOINT_DB_URL not set")
-    try:
-        psycopg.connect(url, connect_timeout=3).close()
-    except psycopg.OperationalError as exc:
-        pytest.skip(f"checkpoint Postgres not reachable: {type(exc).__name__}")
-    return url
 
 
 @pytest.mark.postgres

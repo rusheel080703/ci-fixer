@@ -242,6 +242,15 @@ class NodeOutput(_Event):
     data: dict[str, Any]
 
 
+class RunResume(_Event):
+    """M4 D2: a paused run resumed after a human decision (new segment of the same trace)."""
+
+    type: Literal["run_resume"] = "run_resume"
+    decision: Literal["approve", "reject"]
+    decided_via: str | None
+    waited_s: float
+
+
 class RunEnd(_Event):
     type: Literal["run_end"] = "run_end"
     stop_reason: StopReason | None
@@ -258,7 +267,7 @@ class RunEnd(_Event):
 
 
 TraceEvent = Annotated[
-    RunStart | Transition | LLMCall | ToolCall | ToolResult | NodeOutput | RunEnd,
+    RunStart | Transition | LLMCall | ToolCall | ToolResult | NodeOutput | RunResume | RunEnd,
     Field(discriminator="type"),
 ]
 TRACE_EVENT: TypeAdapter[TraceEvent] = TypeAdapter(TraceEvent)

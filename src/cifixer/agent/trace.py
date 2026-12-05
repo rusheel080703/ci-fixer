@@ -10,13 +10,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from cifixer.schemas import (
     TRACE_EVENT,
     LLMCall,
     NodeOutput,
     RunEnd,
+    RunResume,
     RunStart,
     ToolResult,
     TraceEvent,
@@ -27,6 +28,12 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class TraceSink(Protocol):
+    """Where events are mirrored before the file (M4: `store.trace_store.PgTraceSink`)."""
+
+    def insert(self, run_id: str, seq: int, type: str, ts: datetime, event_json: str) -> None: ...
+
+
 class TraceWriter:
     def __init__(
         self,
@@ -34,17 +41,21 @@ class TraceWriter:
         run_id: str,
         model_id: str,
         clock: Callable[[], datetime] = _utc_now,
+        sink: TraceSink | None = None,
+        start_seq: int = 0,
     ) -> None:
         self.path = path
         self.run_id = run_id
         self.model_id = model_id
         self._clock = clock
-        self._seq = 0
+        self._seq = start_seq  # M4 resume: continue after the last seq stored in Postgres
+        self._sink = sink
         self._lock = threading.Lock()
         path.parent.mkdir(parents=True, exist_ok=True)
 
     def emit(self, event_type: str, **fields: Any) -> TraceEvent:
-        """Validate one event and append it as one line. Invalid events raise and write nothing."""
+        """Validate one event, insert it into the sink (if any), then append it as one line.
+        Invalid events, and a sink error, raise and write nothing to the file."""
         with self._lock:
             now = self._clock()
             event = TRACE_EVENT.validate_python(
@@ -58,8 +69,11 @@ class TraceWriter:
                     **fields,
                 }
             )
+            line = event.model_dump_json()
+            if self._sink is not None:
+                self._sink.insert(self.run_id, event.seq, event.type, now, line)
             with self.path.open("a", encoding="utf-8", newline="\n") as fh:
-                fh.write(event.model_dump_json() + "\n")
+                fh.write(line + "\n")
             self._seq += 1
             return event
 
@@ -92,9 +106,39 @@ def _one(events: Sequence[TraceEvent], kind: type) -> Any:
     return found[0]
 
 
+def check_trace_complete(events: Sequence[TraceEvent]) -> list[str]:
+    """M4 D2: problems with a run's framing (empty = complete). Exactly one run_start; one
+    run_end per segment (`run_end` count = `run_resume` count + 1); seq contiguous from 1; the
+    last event is a run_end."""
+    problems: list[str] = []
+    seqs = [e.seq for e in events]
+    if seqs != list(range(1, len(seqs) + 1)):
+        problems.append(
+            f"seq not contiguous from 1 (got {len(seqs)} events, max {max(seqs, default=0)})"
+        )
+    n_start = sum(isinstance(e, RunStart) for e in events)
+    if n_start != 1:
+        problems.append(f"expected 1 run_start, found {n_start}")
+    n_end = sum(isinstance(e, RunEnd) for e in events)
+    n_resume = sum(isinstance(e, RunResume) for e in events)
+    if n_end != n_resume + 1:
+        problems.append(f"{n_end} run_end for {n_resume} run_resume (expected run_resume + 1)")
+    if not events or not isinstance(events[-1], RunEnd):
+        problems.append("last event is not run_end")
+    return problems
+
+
+def _last_end(events: Sequence[TraceEvent]) -> RunEnd:
+    ends = [e for e in events if isinstance(e, RunEnd)]
+    if not ends:
+        raise ValueError("trace holds no run_end event")
+    return ends[-1]
+
+
 def summarize(events: Sequence[TraceEvent]) -> RunSummary:
+    """Totals from the last run_end (a resumed run has one run_end per segment, M4 D2)."""
     start: RunStart = _one(events, RunStart)
-    end: RunEnd = _one(events, RunEnd)
+    end: RunEnd = _last_end(events)
     return RunSummary(
         run_id=start.run_id,
         job_id=start.job_id,
@@ -132,7 +176,7 @@ def eval_record_fields(events: Sequence[TraceEvent]) -> dict[str, Any]:
         elif isinstance(e, ToolResult) and e.tool == "verify":
             verification = e.result
     p9 = (verification or {}).get("p9")
-    end: RunEnd = _one(events, RunEnd)
+    end: RunEnd = _last_end(events)
     return {
         "run_id": s.run_id,
         "job_id": s.job_id,
@@ -156,4 +200,7 @@ def eval_record_fields(events: Sequence[TraceEvent]) -> dict[str, Any]:
     }
 
 
-__all__ = ["LLMCall", "RunSummary", "TraceWriter", "eval_record_fields", "read_trace", "summarize"]
+__all__ = [
+    "LLMCall", "RunSummary", "TraceSink", "TraceWriter", "check_trace_complete",
+    "eval_record_fields", "read_trace", "summarize",
+]  # fmt: skip

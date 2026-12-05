@@ -88,3 +88,20 @@ def unified(path: str, before: str, after: str) -> str:
         before.splitlines(keepends=True), after.splitlines(keepends=True), old, f"b/{path}"
     )
     return "".join(lines)
+
+
+@pytest.fixture
+def pg_url() -> str:
+    import psycopg
+
+    from cifixer.config import load_settings
+    from cifixer.store.checkpointer import host_side_url
+
+    url = host_side_url(load_settings().checkpoint_db_url)
+    if not url:
+        pytest.skip("CHECKPOINT_DB_URL not set")
+    try:
+        psycopg.connect(url, connect_timeout=3).close()
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"checkpoint Postgres not reachable: {type(exc).__name__}")
+    return url

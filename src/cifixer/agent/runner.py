@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import socket
 import subprocess
 import time
 import uuid
@@ -21,7 +20,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
@@ -43,7 +41,7 @@ from cifixer.agent.tools import patch_files
 from cifixer.agent.trace import RunSummary, TraceWriter, read_trace, summarize
 from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.schemas import Job, JobManifest
-from cifixer.store.checkpointer import SANDBOX_HOST, host_side_url, make_checkpointer
+from cifixer.store.checkpointer import checkpoint_url, make_checkpointer
 
 DEV_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json"
 DEFAULT_TRACE_DIR = REPO_ROOT / "evals" / "traces" / "m3"
@@ -166,19 +164,6 @@ def run_job(
     if unexpected is not None:
         raise unexpected
     return summarize(read_trace(trace.path))
-
-
-def checkpoint_url(settings: Settings) -> str:
-    """The configured URL; on the host, where host.openshell.internal does not resolve, the same
-    database at 127.0.0.1."""
-    url = settings.checkpoint_db_url
-    host = urlsplit(url).hostname
-    if host == SANDBOX_HOST:
-        try:
-            socket.getaddrinfo(host, None)
-        except socket.gaierror:
-            return host_side_url(url)
-    return url
 
 
 def main() -> None:
