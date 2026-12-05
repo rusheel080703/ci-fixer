@@ -32,6 +32,9 @@ REQUEST_PARAMS: dict[str, Any] = {
         "chat_template_kwargs": {"enable_thinking": True, "force_nonempty_content": True}
     },
 }
+# Per request (M3b round 1: one request hung ~80 min without it). A timeout is an
+# APIConnectionError, so it gets the same 3 bounded retries as other connection errors.
+REQUEST_TIMEOUT_S = 120.0
 MAX_429_RETRIES = 6
 MAX_ERROR_RETRIES = 3
 BACKOFF_CAP_S = 60.0
@@ -174,6 +177,7 @@ class NimLLM:
             base_url=settings.inference_base_url,
             api_key=settings.nvidia_api_key,
             max_retries=0,
+            timeout=REQUEST_TIMEOUT_S,
             http_client=http_client,
         )
 

@@ -223,3 +223,15 @@ def test_check_args_allows_empty_new() -> None:
     assert malformed_reason(bad, [APPLY_EDIT_TOOL]) == "old must be a non-empty string"
     no_new = reply(None, [("apply_edit", json.dumps({"path": "a.py", "old": "x"}))])
     assert malformed_reason(no_new, [APPLY_EDIT_TOOL]) == "missing required argument: new"
+
+
+def test_nim_client_has_request_timeout(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    # M3b round 1: one NIM request hung ~80 min (luigi-21) because no timeout was set.
+    from cifixer.agent.llm import REQUEST_TIMEOUT_S, NimLLM
+    from cifixer.agent.trace import TraceWriter
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-key")
+    s = load_settings(tmp_path / "none.env")
+    llm = NimLLM(s, TraceWriter(tmp_path / "t.jsonl", run_id="r", model_id=s.model_id))
+    assert REQUEST_TIMEOUT_S == 120.0
+    assert llm.client.timeout == REQUEST_TIMEOUT_S
