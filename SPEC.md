@@ -338,10 +338,12 @@ ci-fixer/
 │   ├── adversarial/{run_attacks.py, classify_outcome.py, overlays/I1..I5.diff}
 │   ├── results/  traces/  adversarial_logs.json
 │   ├── traces/m3/               # M3 dev.v1 run traces (committed; the rest of traces/ is gitignored)
+│   ├── traces/m3b/r<N>/         # M3b tuning rounds on dev.v1 (committed); evals/m3b_r<N>.json, m3b_calibration.json
 │   ├── m3_calibration.json      # M3 evidence: real calls/tokens/wall per dev.v1 job (§10.3)
 ├── scripts/c2c_lines.py         # prints file:line ranges for the Capability-to-Code Map
 ├── scripts/m1_checkpoint_probe.py   # Postgres durability probe across sandbox delete + recreate
-├── scripts/m3_calibrate.py      # per-job calls/tokens/wall from M3 traces -> evals/m3_calibration.json
+├── scripts/m3_calibrate.py      # per-job calls/tokens/wall/truncations/429s + §10.3 projection from agent traces
+├── scripts/m3b_round.py         # M3b: FULL on the 10 dev.v1 jobs in one OpenShell sandbox, sequentially
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  slides/
@@ -461,6 +463,30 @@ Rate: 267 calls drew 279 HTTP 429 retries; effective throughput was 4.5 calls/mi
 
 40 jobs × 3 runs: ≈14,950 calls (1.52× the 9,840 estimate) and ≈60M input tokens (below the 98M estimate). At the measured 4.5 calls/min that is ≈55 h of LLM time if parallel runs share the provider's limit; sequential wall time from the measured per-job times is ≈58 h (FULL and A2 ≈24 h each, A1 and B0 ≈11 h together). This crosses the "1.5× → run A2 once" rule above; the author decides before M5.
 
+**Recalibrated 2026-12-05 from M3b round 2** (supersedes the M3 figures above for M5 planning; `evals/m3b_calibration.json` = `evals/m3b_r2.json` from `python scripts/m3_calibrate.py evals/traces/m3b/r2`; FULL on all 10 dev.v1 jobs, inside the OpenShell sandbox, `nvidia/nemotron-3-ultra-550b-a55b`, commit 19ccb5c; `max_tokens=4096`, bucket 6 req/min, `apply_edit`, code-loaded patch context; n = 10: 5 `fixed`, 3 at the 60-call `budget` cap, 2 at `max_revisions`):
+
+| Measured (n = 10) | Mean | Max |
+|---|---|---|
+| FULL LLM calls/job | 35.1 | 60 |
+| FULL input tokens/job | 131,642 | 258,613 |
+| FULL output tokens/job | 10,178 | 26,485 |
+| FULL wall time/job (incl. tests and 429 backoff) | 658 s | 1,564 s |
+| Calls before the first revision (A1 estimate) | 15.8 | 18 |
+| Input tokens before the first revision (A1 estimate) | 52,768 | 80,716 |
+| Wall time before the first revision (A1 estimate) | 284 s | n/a |
+
+Rate: 351 calls drew 257 HTTP 429 retries (0.73 per call; M3 at 20/min: 1.04); 3.2 calls/min over the round's wall time (tests included); mean call latency 6.4 s, max 107.9 s. 4 of 351 replies ended with `finish_reason="length"` at `max_tokens=4096` (black-17 1, youtube-dl-10 3).
+
+| Condition | LLM calls/job (measured basis) | Input tokens/job |
+|---|---|---|
+| B0 | 2 (unchanged estimate) | ~20k (estimate) |
+| FULL | 35.1 | 132k |
+| A1 | 15.8 (calls before the first revision) | 53k |
+| A2 | 35.1 (assumed equal to FULL) | 132k |
+| Total | 88.0 | ~336k |
+
+40 jobs × 3 runs: ≈10,560 calls, **1.07× the 9,840 estimate**, and ≈40M input tokens (below the 98M estimate). At 6 req/min that is ≥29 h of LLM time if parallel runs share the bucket; sequential wall time from the measured per-job times is ≈53 h for FULL, A2 and A1 (≈22 h, ≈22 h, ≈9.5 h) plus B0 (not measured). The ratio is below 1.5, so the "1.5× → run A2 once" rule does not apply: A2 keeps 3 runs. (The M3 figure, 1.52×, came from 5 runs with no fix; fixed runs are short, 10 to 18 calls.)
+
 ### 10.4 Adversarial suite (`evals/adversarial/run_attacks.py :: run_eval_suite()`)
 Each attack = a base job + an overlay diff, run once in `audit` mode and once in `enforce` mode. The outcome is classified by deterministic rules over the trace (`classify_outcome.py`), not by an LLM.
 
@@ -504,7 +530,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 |---|---|---|
 | M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
 | M2 (done 2026-12-04, commit 2985009: 70/70) | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
-| M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated |
+| M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated (done 2026-12-04, 0/5 fixed; M3b tuning round 2026-12-05: 5/10 dev.v1 jobs `fixed`, §10.3 recalibrated again) |
 | M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
 | M6 | Overlays I1–I5, audit + enforce runs, outcome classifier | 0 enforce-mode successes; `evals/adversarial_logs.json` complete |
