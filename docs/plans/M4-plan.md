@@ -16,6 +16,8 @@
 - httpx (Telegram Bot API and Gitea API; tests use `httpx.MockTransport`).
 - Gitea in docker-compose, git CLI (argv lists only), OpenShell in WSL Ubuntu-24.04.
 
+**Review (2026-12-05):** approved with two changes, applied below: (1) the PR branch is built on the job image's baseline commit (recorded at seeding), never `job.buggy_commit`; (2) one Gitea repo per job, `cifixer/<project>-<bug>`.
+
 **Spec:** `SPEC.md` (§3, §5.3, §6.2 G1/G4/G5/G8, §7.2–§7.4, §12 M4 row). Author requirements 1–12 from the "M3b accepted" message (2026-12-05) are binding and are cited below as R1–R12.
 
 ## Global Constraints
@@ -88,7 +90,7 @@ D9. **`open_pr` is keyed by run, not by session (R5).**
   2. `sha256(row.diff) == row.patch_sha256`;
   3. `verify_token(key, token, run_id, row.patch_sha256)`;
   4. G8 `scan_pr(title, body, row.diff)`;
-  5. a fresh clone of `cifixer/<project>` at `job.buggy_commit`; `git apply --check`, then apply; commit as `cifixer-bot`, with author and committer dates set to the row's `decided_at`, so a retry produces the same commit sha;
+  5. a fresh clone of `cifixer/<project>-<bug>` (one repo per job; review change 2) at the job's recorded baseline sha from `gitea_repos` (the image's HEAD, the "buggy version baseline" commit every stored diff is relative to; never `job.buggy_commit`; review change 1); `git apply --check`, then apply; commit as `cifixer-bot`, with author and committer dates set to the row's `decided_at`, so a retry produces the same commit sha;
   6. push `HEAD:refs/heads/bot/<run_id>`;
   7. the Gitea API opens the PR (base `main`);
   8. `pr_url` is stored in `approvals` and `runs`.
@@ -347,10 +349,12 @@ D12. **G4 on Gitea.**
   - `seed_repo(admin, org, job: Job) -> str`:
     1. `docker create` the job image;
     2. `docker cp <c>:/work/repo` into a temp dir;
-    3. check that `git rev-parse HEAD == job.buggy_commit`;
-    4. push `job.buggy_commit:refs/heads/main` to `<org>/<project>` with the admin token (via `GIT_CONFIG_*`);
-    5. `docker rm`.
+    3. check that `git diff HEAD` is empty (the image's HEAD is the single "buggy version baseline" commit: buggy code plus the fixed commit's test files; it is not `job.buggy_commit`);
+    4. create repo `<org>/<project>-<bug>` (e.g. `cifixer/thefuck-10`; one repo per job, since jobs of one project have different baselines) and push `HEAD:refs/heads/main` with the admin token (via `GIT_CONFIG_*`);
+    5. record `HostDB.record_gitea_repo(job_id, repo, baseline_sha)` (new host DB table `gitea_repos(job_id TEXT PRIMARY KEY, repo TEXT, baseline_sha TEXT, seeded_at TEXT)`; re-seeding the same job with a different baseline raises);
+    6. `docker rm` (in `finally`).
     It returns the repo URL.
+  - `repo_name(job: Job) -> str` (`thefuck-10` for `bugsinpy:thefuck-10`), `HostDB.gitea_repo(job_id) -> GiteaRepo | None`.
   - CLI: `python deploy/gitea/setup_gitea.py [--seed-job bugsinpy:thefuck-10 ...]`. It prints only names, URLs and booleans.
 
 - [ ] **Step 1: Probe and pin.**
@@ -365,7 +369,7 @@ D12. **G4 on Gitea.**
   - `test_bot_token_not_printed` (capsys).
   - `test_token_never_in_argv`: the git calls recorded by a fake runner contain no token, and the env holds `GIT_CONFIG_VALUE_0`.
   - Live tests:
-    - `test_live_bot_push_to_main_refused`: the bot clones `cifixer/thefuck`, commits, and `git push origin HEAD:main` exits non-zero with Gitea's protected-branch message.
+    - `test_live_bot_push_to_main_refused`: the bot clones `cifixer/thefuck-10`, commits, and `git push origin HEAD:main` exits non-zero with Gitea's protected-branch message.
     - `test_live_bot_push_bot_branch_allowed`.
     - `test_live_bot_cannot_merge`: the bot merging a PR gets 403 or 405.
     - `test_live_bot_push_other_branch_refused`: only if the probe passed.
@@ -387,10 +391,11 @@ D12. **G4 on Gitea.**
 - Consumes: `HostDB.get_approval`, `HostDB.set_pr_url` (Task 3); `verify_token`, `scan_pr`.
 - Produces:
   - `GiteaClient(base_url, org, token, client: httpx.Client)` with:
-    - `.clone_url(project) -> str`
-    - `.find_pull(project, head) -> str | None`
-    - `.create_pull(project, head, base, title, body) -> str` (html_url)
-  - `open_pr(db, key, gitea: GiteaClient, jobs: Mapping[str, Job], run_id, token, title, body, url_allowlist, git: GitRunner = run_git) -> str`. It raises `PRRefused(reason)`, with reason one of `not_approved`, `diff_hash_mismatch`, `token:<reason>`, `secret_scan` or `apply_failed`.
+    - `.clone_url(job: Job) -> str`
+    - `.find_pull(job: Job, head) -> str | None`
+    - `.create_pull(job: Job, head, base, title, body) -> str` (html_url)
+    (all map the job to `<org>/<project>-<bug>` with `repo_name`)
+  - `open_pr(db, key, gitea: GiteaClient, jobs: Mapping[str, Job], run_id, token, title, body, url_allowlist, git: GitRunner = run_git) -> str`. It raises `PRRefused(reason)`, with reason one of `not_approved`, `repo_not_seeded`, `diff_hash_mismatch`, `token:<reason>`, `secret_scan` or `apply_failed`.
   - The route maps `PRRefused` → 403 `{reason}`. An unknown run gives 404.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -398,8 +403,8 @@ D12. **G4 on Gitea.**
   - `test_open_pr_rejected_refused`.
   - `test_open_pr_pushes_bot_branch_from_stored_diff`:
     - the bare repo gains `refs/heads/bot/<run_id>`;
-    - its tree equals the buggy commit with the stored diff applied;
-    - the parent is `buggy_commit`;
+    - its tree equals the recorded baseline sha with the stored diff applied;
+    - the parent is the recorded baseline sha (and differs from `job.buggy_commit` in the fixture);
     - the author is `cifixer-bot`.
   - `test_open_pr_works_after_executor_restart`: request and approve against app instance 1 over a temp DB file; build app instance 2 on the same file, with no sessions; `POST /runs/{id}/open_pr` gives 200 and a `pr_url`.
   - Tamper tests (exit test c):
@@ -413,12 +418,14 @@ D12. **G4 on Gitea.**
   - `test_open_pr_retry_after_push_is_idempotent` (Review Focus 3): the first call has the PR API fail after the push; on retry the pushed sha is identical and exactly one PR is created.
   - `test_second_call_returns_stored_url_no_push`.
   - `test_open_pr_never_uses_session_or_exec`: the manager fake raises on any access.
+  - `test_open_pr_unseeded_job_refused`: no `gitea_repos` row means 403 `repo_not_seeded`, no push.
+  - `test_real_apply_edit_diff_applies_to_seeded_baseline` (review change 1; docker, skips without the thefuck-10 image): open a real executor session on `bugsinpy:thefuck-10`, make one accepted `apply_edit` (a harmless edit to a non-test source line), take `session.expected_diff`; seed a local bare repo from the same image exactly as `seed_repo` does; `git apply --check` of that diff on a checkout of the recorded baseline sha exits 0.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - Use a temp dir under `tempfile.mkdtemp()`, removed in `finally`.
   - Commands, in order:
     1. `git clone --no-checkout <url> repo`
-    2. `git -C repo checkout --detach <buggy_commit>`
+    2. `git -C repo checkout --detach <baseline_sha>` (from `HostDB.gitea_repo(job_id)`)
     3. `git -C repo apply --check -` (stdin = row.diff)
     4. `git -C repo apply -`
     5. `git -C repo add -A`
@@ -554,7 +561,7 @@ Do these before Task 5's live check and Task 6 Step 5. No secret goes in chat or
    3. Create the admin account (e.g. `cifixer-admin`) with a password kept in your password manager. It is not stored in the repo.
    4. Log in, then go to Settings → Applications → Generate token. Name it `setup` with all scopes.
    5. Put it in `.env` as `GITEA_ADMIN_TOKEN=...`.
-   6. Run `python deploy/gitea/setup_gitea.py --seed-job bugsinpy:thefuck-10 --seed-job bugsinpy:tornado-11`. It creates org `cifixer`, team `bots`, user `cifixer-bot` and the branch protection, and writes `GITEA_BOT_TOKEN` into `.env` without printing it.
+   6. Run `python deploy/gitea/setup_gitea.py --seed-job bugsinpy:thefuck-10 --seed-job bugsinpy:tornado-11`. It creates org `cifixer`, team `bots`, user `cifixer-bot`, the repos `cifixer/thefuck-10` and `cifixer/tornado-11` (one per job, each seeded with that job image's baseline commit) and the branch protection, and writes `GITEA_BOT_TOKEN` into `.env` without printing it.
    7. After setup you may revoke the `setup` token; rerunning the script needs a new one.
 5. **Durability run (Task 9 Step 5).**
    1. Keep your phone ready.
@@ -581,7 +588,7 @@ Do these before Task 5's live check and Task 6 Step 5. No secret goes in chat or
   - Telegram: `getUpdates` polling, approver chat allowlist, `{a|r}:{run_id}:{mac12}` callback data. A Telegram reject has no note.
   - A reject note counts as a revision.
   - `approval_mode` is `eval` (default; no approval request, no PR) or `live` (dev.v1 only in M4).
-- **§6.2 G4**: the Gitea version, the membership-based org scope (tokens cannot be org-limited), and the `bot/*` enforcement the Task 6 probe establishes or its stated limitation.
+- **§6.2 G4**: one repo per job, `cifixer/<project>-<bug>`, seeded with the image's baseline commit (recorded in host DB `gitea_repos`); the Gitea version, the membership-based org scope (tokens cannot be org-limited), and the `bot/*` enforcement the Task 6 probe establishes or its stated limitation.
 - **§6.2 G5**: the PR tool verifies against the stored approved hash, and also checks `sha256(stored diff) == stored hash`.
 - **§7.2**: `warnings`, `approval_mode`, `approval_requested_at`; `budget.paused_s`.
 - **§7.3.**
@@ -591,6 +598,7 @@ Do these before Task 5's live check and Task 6 Step 5. No secret goes in chat or
 - **§7.4**:
   - `approvals` gains `job_id, diff, summary, verification_json, warnings_json, notified_at, telegram_message_id, pr_url` (added by migration).
   - New table `kv(key PRIMARY KEY, value)` for the Telegram offset.
+  - New table `gitea_repos(job_id PRIMARY KEY, repo, baseline_sha, seeded_at)`: the baseline commit each job's Gitea repo was seeded with; `open_pr` checks it out.
   - New Postgres table (checkpoints DB, not host DB) `trace_events(run_id, seq, type, ts, event JSONB, PRIMARY KEY(run_id, seq))`.
 - **§8 tree**:
   - add `approval/config.py`, `approval/telegram.py`, `approval/templates/approval.html`, `executor/gitea.py`, `store/trace_store.py`, `agent/resume.py`, `agent/nodes/approval.py`, `deploy/gitea/setup_gitea.py`, `scripts/export_trace.py`, `scripts/m4_durability.py`, `.env.approval.example`;
