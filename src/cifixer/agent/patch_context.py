@@ -97,12 +97,28 @@ def context_windows(
     return windows
 
 
+def _failure_text(state: RunState) -> str:
+    """The verify failure excerpts, when the run is back in patch after a failed verify."""
+    if state.get("last_trigger") != "test_failure":
+        return ""
+    failures = (state.get("verification") or {}).get("failures") or []
+    return "\n".join(f["excerpt"] for f in failures)
+
+
 def load_code_context(state: RunState, deps: Deps, budget: Budget) -> tuple[str, set[str]]:
     """Read the windows through the executor; return them as one message section ("" if none) and
     the executor flags those reads raised (M4, R2)."""
-    windows = context_windows(
-        state.get("hypotheses") or [], traceback_lines(state.get("failing_output") or "")
-    )
+    hypotheses = list(state.get("hypotheses") or [])
+    tb = traceback_lines(state.get("failing_output") or "")
+    fail_tb = traceback_lines(_failure_text(state))
+    if fail_tb:
+        # M3c: after a failed verify, the files in the post-patch failure come first (innermost
+        # frame first), ahead of localize's suspects.
+        first = [{"file": f, "rank": 0, "lines": ls} for f, ls in reversed(fail_tb.items())]
+        hypotheses = first + hypotheses
+        for f, ls in fail_tb.items():
+            tb.setdefault(f, []).extend(n for n in ls if n not in tb.get(f, []))
+    windows = context_windows(hypotheses, tb)
     if not windows:
         return "", set()
     session_id = state["session_id"]

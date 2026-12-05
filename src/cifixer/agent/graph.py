@@ -1,7 +1,7 @@
 """The agent graph (SPEC §5.2):
 
     classify -> reproduce -> localize -> patch -> verify -> {done -> submit_approval
-                                                            | revise -> localize|patch | give_up}
+                                                            | revise -> patch (test_failure, checker, apply_error, rejected) | localize | give_up}
     submit_approval -> request_approval (interrupt) -> {open_pr (approve)
                                                         | reopen_session -> revise (reject)
                                                         | give_up "rejected" (reject at cap)}
@@ -117,7 +117,11 @@ def after_revise(state: RunState) -> Literal["localize", "patch", "give_up"]:
     if _stopped(state):
         return "give_up"
     trigger = state.get("last_trigger")
-    return "patch" if trigger in ("checker", "apply_error", "rejected") else "localize"
+    # M3c: a failed verify goes back to patch with the failing tests' output and the applied diff
+    # (localize revisits re-explored from scratch in M3b); no accepted change -> localize again.
+    if trigger in ("test_failure", "checker", "apply_error", "rejected"):
+        return "patch"
+    return "localize"
 
 
 def after_request_approval(state: RunState) -> Literal["open_pr", "reopen_session", "give_up"]:

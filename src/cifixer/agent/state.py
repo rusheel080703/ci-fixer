@@ -50,7 +50,7 @@ class RunState(TypedDict, total=False):
     patches: list[dict[str, Any]]
     verification: dict[str, Any] | None
     revisions: int
-    revision_log: list[dict[str, Any]]  # {n, trigger, evidence, summary}
+    revision_log: list[dict[str, Any]]  # {n, trigger, evidence, outcome, diff_sha256, summary}
     budget: dict[str, Any]
     approval: dict[str, Any] | None
     pr_url: str | None
@@ -71,6 +71,8 @@ class RunState(TypedDict, total=False):
     warnings: Annotated[list[str], merge_warnings]
     approval_mode: ApprovalMode  # eval: stop at the interrupt, never request approval or a PR
     approval_requested_at: float | None  # epoch s when submit_approval ran (D5)
+    # M3c: the accepted cumulative diff (filtered, wrapped) fetched by the last revise, or None
+    accepted_diff: str | None
 
 
 @dataclass(frozen=True)

@@ -6,4 +6,4 @@ Change files with `apply_edit`: copy `old` exactly from the code shown (same ind
 
 When the fix is complete, reply with one short sentence and no tool call. Running out of turns without a change wastes the attempt; a wrong change at least shows what fails.
 
-If an edit or patch is rejected, read the reason, correct it and try again. Do not touch the provided failing tests, test configuration or test selection. If earlier attempts are listed below, do not repeat a fix that already failed.
+If a "Current accepted diff" is shown, it is already applied: the code shown includes it, so copy `old` from that code and build on it; to undo a wrong earlier change, use `apply_edit` to put the original text back. If an edit or patch is rejected, read the reason, correct it and try again. Do not touch the provided failing tests, test configuration or test selection. If earlier attempts are listed below, do not repeat a fix that already failed.

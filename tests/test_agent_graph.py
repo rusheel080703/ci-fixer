@@ -129,15 +129,18 @@ def test_not_reproducible_ends(tmp_path: Path) -> None:
     assert rig.transitions()[-1] == ("classify", "reproduce")
 
 
-def test_revise_to_localize_on_test_failure(tmp_path: Path) -> None:
+def test_revise_to_patch_on_test_failure(tmp_path: Path) -> None:
+    # M3c: a failed verify goes back to patch with the evidence (localize kept its hypotheses).
     rig = Rig(
-        tmp_path, [CLASSIFY, HYP, APPLY, REVISE, HYP, APPLY],
+        tmp_path, [CLASSIFY, HYP, APPLY, REVISE, APPLY],
         applies=[applied(), applied()], verifies=[verified(False), verified(True)],
     )  # fmt: skip
     snap = rig.run()
     assert snap.values["revisions"] == 1
     assert ("verify", "revise") in rig.transitions()
-    assert ("revise", "localize") in rig.transitions()
+    assert ("revise", "patch") in rig.transitions()
+    assert ("revise", "localize") not in rig.transitions()
+    assert snap.values["hypotheses"][0]["file"] == "pkg/mod.py"
     assert snap.values["stop_reason"] == "fixed"
 
 
@@ -154,7 +157,7 @@ def test_revise_to_patch_on_checker_rejection(tmp_path: Path) -> None:
 
 def test_revise_loop_counts(tmp_path: Path) -> None:
     rig = Rig(
-        tmp_path, [CLASSIFY, HYP, APPLY, REVISE, HYP, APPLY, REVISE, HYP, APPLY],
+        tmp_path, [CLASSIFY, HYP, APPLY, REVISE, APPLY, REVISE, APPLY],
         applies=[applied()] * 3, verifies=[verified(False), verified(False), verified(True)],
     )  # fmt: skip
     snap = rig.run()
@@ -165,7 +168,7 @@ def test_revise_loop_counts(tmp_path: Path) -> None:
 
 
 def test_max_revisions_3(tmp_path: Path) -> None:
-    replies = [CLASSIFY] + [HYP, APPLY, REVISE] * 3 + [HYP, APPLY]
+    replies = [CLASSIFY, HYP] + [APPLY, REVISE] * 3 + [APPLY]
     rig = Rig(tmp_path, replies, applies=[applied()] * 4, verifies=[verified(False)] * 4)
     snap = rig.run()
     assert snap.values["revisions"] == 3
@@ -209,6 +212,7 @@ def test_patch_visit_without_applied_patch_is_a_revision(tmp_path: Path) -> None
     assert snap.values["revisions"] == 1
     assert snap.values["revision_log"][0]["trigger"] == "no_patch"
     assert ("revise", "localize") in rig.transitions()
+    assert ("revise", "patch") not in rig.transitions()
 
 
 def test_budget_stop_calls(tmp_path: Path) -> None:

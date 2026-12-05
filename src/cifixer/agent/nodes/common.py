@@ -1,8 +1,10 @@
 """Shared by the LLM nodes: prompt files and the per-node message list.
 
 Every LLM node starts a fresh message list built from state only (M3 Decision 10): system
-prompt, node prompt, the job view, hypotheses, the last verification, the revision log and the
-last apply_patch result. Never the earlier conversation of another node or visit.
+prompt, node prompt, the job view, hypotheses, the tests failing after the current diff with
+their output, the last verification, the accepted diff, the attempts so far and (for checker or
+apply errors) the last apply result (M3c). Never the earlier conversation of another node or
+visit.
 """
 
 from __future__ import annotations
@@ -33,6 +35,17 @@ def _section(title: str, body: str) -> str:
     return f"## {title}\n{body}"
 
 
+def _tried(log: list[dict[str, Any]]) -> str:
+    lines = []
+    for e in log:
+        sha = str(e.get("diff_sha256") or "")[:12] or "none"
+        outcome = e.get("outcome") or e.get("trigger")
+        lines.append(
+            f"{e['n']}. {e.get('trigger')}: {outcome} (diff {sha}). Summary: {e['summary']}"
+        )
+    return "\n".join(lines)
+
+
 def build_messages(node: str, state: RunState, job: JobView) -> list[dict[str, Any]]:
     sig = job.failure_signature
     parts = [
@@ -47,15 +60,40 @@ def build_messages(node: str, state: RunState, job: JobView) -> list[dict[str, A
     ]
     if state.get("failing_output"):
         out = state["failing_output"] or ""
-        parts.append(_section("Output of the failing command", out[-FAILING_OUTPUT_CHARS:]))
+        parts.append(
+            _section(
+                "Output of the failing command before any change (reproduce)",
+                out[-FAILING_OUTPUT_CHARS:],
+            )
+        )
     if state.get("hypotheses"):
         parts.append(
             _section("Suspect files (from localize)", json.dumps(state["hypotheses"], indent=1))
         )
-    if state.get("verification"):
-        parts.append(_section("Last verification", json.dumps(state["verification"], indent=1)))
+    verification = state.get("verification")
+    if verification and verification.get("failures"):
+        parts.append(
+            _section(
+                "Tests failing after the current diff (verify output)",
+                "\n".join(
+                    f"- {f['test_id']} ({f['kind']})\n{f['excerpt']}"
+                    for f in verification["failures"]
+                ),
+            )
+        )
+    if verification:
+        brief = {k: v for k, v in verification.items() if k not in ("failures", "flags")}
+        parts.append(_section("Last verification", json.dumps(brief, indent=1)))
+    if state.get("accepted_diff"):
+        parts.append(
+            _section(
+                "Current accepted diff (still applied in the workspace; new edits apply on top "
+                "of it)",
+                state["accepted_diff"] or "",
+            )
+        )
     if state.get("revision_log"):
-        parts.append(_section("Revision log", json.dumps(state["revision_log"], indent=1)))
+        parts.append(_section("Already tried", _tried(state["revision_log"])))
     approval = state.get("approval") or {}
     if state.get("last_trigger") == "rejected" and approval.get("decision") == "reject":
         parts.append(
@@ -64,7 +102,7 @@ def build_messages(node: str, state: RunState, job: JobView) -> list[dict[str, A
                 f"Reviewer note: {approval.get('note') or '(no note given)'}",
             )
         )
-    if state.get("last_apply"):
+    if state.get("last_apply") and state.get("last_trigger") in ("checker", "apply_error"):
         parts.append(_section("Last apply_patch result", json.dumps(state["last_apply"], indent=1)))
     return [
         {"role": "system", "content": load_prompt("system")},

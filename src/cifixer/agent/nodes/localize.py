@@ -53,4 +53,8 @@ def localize(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
     }
     if res.malformed_streak_hit:
         update["last_trigger"] = "malformed"
+    elif state.get("last_trigger") == "malformed":
+        # M3c: a malformed patch visit's trigger must not route this visit back to revise
+        # (M3b tqdm-2 lost all 3 revisions to it); after_localize reads this visit's result.
+        update["last_trigger"] = None
     return update
