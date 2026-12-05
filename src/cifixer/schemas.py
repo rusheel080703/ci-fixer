@@ -118,6 +118,7 @@ class DecisionResponse(_Strict):
     status: Literal["pending", "approve", "reject"]
     note: str | None
     token: str | None
+    decided_via: str | None = None
 
 
 class ExecRequest(_Strict):
@@ -190,7 +191,15 @@ class OkResponse(_Strict):
 StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
 Condition = Literal["B0", "FULL", "A1", "A2"]
 ToolName = Literal[
-    "exec", "apply_patch", "apply_edit", "verify", "create_session", "delete_session"
+    "exec",
+    "apply_patch",
+    "apply_edit",
+    "verify",
+    "create_session",
+    "delete_session",
+    "approval_request",
+    "decision",
+    "open_pr",
 ]
 
 

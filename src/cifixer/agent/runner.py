@@ -1,7 +1,11 @@
 """Agent runner (M3). Runs one job through the graph, on the host or inside the OpenShell sandbox.
 
     python -m cifixer.agent.runner --job bugsinpy:black-17 [--condition FULL|A1]
-           [--trace-dir evals/traces/m3] [--executor-url http://127.0.0.1:8700]
+           [--approval eval|live] [--trace-dir evals/traces/m3] [--executor-url http://127.0.0.1:8700]
+
+M4: `--approval live` (dev.v1 only) asks the executor to record an approval request before the
+interrupt; resume a paused live run with `python -m cifixer.agent.resume --run-id ...`. Every trace
+event is also written to Postgres (`trace_events`), so the trace survives the sandbox.
 
 M3 runs dev.v1 jobs only (SPEC §12: the agent is never tuned on evaluation jobs). The runner opens
 an executor session, runs the graph until it ends or reaches request_approval (interrupt), always
@@ -38,10 +42,11 @@ from cifixer.agent.llm import (
 from cifixer.agent.nodes import prompt_hashes
 from cifixer.agent.state import Deps, Executor, JobView, initial_state
 from cifixer.agent.tools import patch_files
-from cifixer.agent.trace import RunSummary, TraceWriter, read_trace, summarize
+from cifixer.agent.trace import RunSummary, TraceSink, TraceWriter, read_trace, summarize
 from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.schemas import Job, JobManifest
 from cifixer.store.checkpointer import checkpoint_url, make_checkpointer
+from cifixer.store.trace_store import PgTraceSink
 
 DEV_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json"
 DEFAULT_TRACE_DIR = REPO_ROOT / "evals" / "traces" / "m3"
@@ -69,9 +74,48 @@ def _git_sha() -> str:
     return r.stdout.strip() if r.returncode == 0 else "unknown"
 
 
-def new_run_id(job_id: str, condition: str) -> str:
+def new_run_id(job_id: str, condition: str, live: bool = False) -> str:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return f"m3-{job_id.split(':', 1)[-1]}-{condition}-{stamp}-{uuid.uuid4().hex[:6]}"
+    prefix = "m4" if live else "m3"
+    return f"{prefix}-{job_id.split(':', 1)[-1]}-{condition}-{stamp}-{uuid.uuid4().hex[:6]}"
+
+
+def finish_trace(
+    trace: TraceWriter,
+    graph: Any,
+    config: dict[str, Any],
+    fallback_budget: Budget,
+    error: str | None,
+    clock: Callable[[], float],
+) -> dict[str, Any]:
+    """The final transition (to INTERRUPT or END) and the run_end for one segment of a run."""
+    snap = graph.get_state(config)
+    values: dict[str, Any] = dict(snap.values or {})
+    pending = bool(snap.next)
+    # A node paused by interrupt() never returned, so last_node is the one before it.
+    trace.emit(
+        "transition",
+        from_node=snap.next[0] if pending else values.get("last_node") or "START",
+        to_node="INTERRUPT" if pending and error is None else "END",
+        reason=error or values.get("stop_reason") or "end",
+        revision=values.get("revisions", 0),
+    )
+    final = Budget.from_state(values.get("budget", fallback_budget.as_state()), clock=clock)
+    trace.emit(
+        "run_end",
+        stop_reason=None if error else values.get("stop_reason"),
+        error=error,
+        revisions=values.get("revisions", 0),
+        llm_calls=final.llm_calls,
+        tokens_in=final.tokens_in,
+        tokens_out=final.tokens_out,
+        wall_s=round(final.elapsed_s(), 3),
+        malformed_tool_calls=final.malformed_tool_calls,
+        patch_sha256=values.get("patch_sha256"),
+        files_touched=patch_files(values.get("patches", [])),
+        verification=values.get("verification"),
+    )
+    return values
 
 
 def run_job(
@@ -85,16 +129,22 @@ def run_job(
     checkpointer: BaseCheckpointSaver,
     clock: Callable[[], float] = time.time,
     run_id: str | None = None,
+    approval_mode: Literal["eval", "live"] = "eval",
+    sink: TraceSink | None = None,
 ) -> RunSummary:
     version, jobs = load_dev_jobs()
     if job_id not in jobs:
         raise SystemExit(f"{job_id} is not a dev.v1 job; M3 runs the agent on dev.v1 only")
+    if approval_mode == "live" and job_id not in jobs:  # M4 (R12): live approvals on dev.v1 only
+        raise SystemExit(f"{job_id}: live approval mode is for dev.v1 jobs only")
     if settings.model_id != PINNED_MODEL_ID:
         raise ModelPinError(f"MODEL_ID is {settings.model_id!r}, pinned {PINNED_MODEL_ID!r}")
     job = JobView.from_job(jobs[job_id])
-    run_id = run_id or new_run_id(job_id, condition)
+    run_id = run_id or new_run_id(job_id, condition, live=approval_mode == "live")
     max_revisions = 0 if condition == "A1" else MAX_REVISIONS
-    trace = TraceWriter(trace_dir / f"{run_id}.jsonl", run_id=run_id, model_id=settings.model_id)
+    trace = TraceWriter(
+        trace_dir / f"{run_id}.jsonl", run_id=run_id, model_id=settings.model_id, sink=sink
+    )
     budget = Budget.new(clock=clock)
     trace.emit(
         "run_start",
@@ -122,6 +172,7 @@ def run_job(
         state = initial_state(
             run_id=run_id, job=job, condition=condition, model_id=settings.model_id,
             max_revisions=max_revisions, session_id=session_id, budget=budget.as_state(),
+            approval_mode=approval_mode,
         )  # fmt: skip
         graph.invoke(state, config)
     except RUN_ERRORS as exc:
@@ -135,32 +186,7 @@ def run_job(
                 executor.delete_session(session_id)
             except ExecutorError as exc:
                 error = error or f"{type(exc).__name__}: {exc}"
-    snap = graph.get_state(config)
-    values: dict[str, Any] = dict(snap.values or {})
-    pending = bool(snap.next)
-    # A node paused by interrupt() never returned, so last_node is the one before it.
-    trace.emit(
-        "transition",
-        from_node=snap.next[0] if pending else values.get("last_node") or "START",
-        to_node="INTERRUPT" if pending and error is None else "END",
-        reason=error or values.get("stop_reason") or "end",
-        revision=values.get("revisions", 0),
-    )
-    final = Budget.from_state(values.get("budget", budget.as_state()), clock=clock)
-    trace.emit(
-        "run_end",
-        stop_reason=None if error else values.get("stop_reason"),
-        error=error,
-        revisions=values.get("revisions", 0),
-        llm_calls=final.llm_calls,
-        tokens_in=final.tokens_in,
-        tokens_out=final.tokens_out,
-        wall_s=round(final.elapsed_s(), 3),
-        malformed_tool_calls=final.malformed_tool_calls,
-        patch_sha256=values.get("patch_sha256"),
-        files_touched=patch_files(values.get("patches", [])),
-        verification=values.get("verification"),
-    )
+    finish_trace(trace, graph, config, budget, error, clock)
     if unexpected is not None:
         raise unexpected
     return summarize(read_trace(trace.path))
@@ -170,6 +196,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--job", required=True)
     ap.add_argument("--condition", choices=["FULL", "A1"], default="FULL")
+    ap.add_argument("--approval", choices=["eval", "live"], default="eval")
     ap.add_argument("--trace-dir", type=Path, default=DEFAULT_TRACE_DIR)
     ap.add_argument(
         "--executor-url", default=os.environ.get("EXECUTOR_URL", "http://127.0.0.1:8700")
@@ -177,11 +204,12 @@ def main() -> None:
     args = ap.parse_args()
     settings = load_settings()
     executor = ExecutorClient(args.executor_url)
-    with make_checkpointer(checkpoint_url(settings)) as saver:
+    url = checkpoint_url(settings)
+    with make_checkpointer(url) as saver, PgTraceSink(url) as sink:
         summary = run_job(
             args.job, args.condition, settings=settings, trace_dir=args.trace_dir,
             executor=executor, llm_factory=lambda trace: NimLLM(settings, trace),
-            checkpointer=saver,
+            checkpointer=saver, approval_mode=args.approval, sink=sink,
         )  # fmt: skip
     print(json.dumps(summary.__dict__, indent=1))
 

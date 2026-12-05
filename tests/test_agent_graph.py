@@ -85,7 +85,8 @@ class Rig:
 
 HAPPY = [
     ("START", "classify"), ("classify", "reproduce"), ("reproduce", "localize"),
-    ("localize", "patch"), ("patch", "verify"), ("verify", "done"), ("done", "request_approval"),
+    ("localize", "patch"), ("patch", "verify"), ("verify", "done"), ("done", "submit_approval"),
+    ("submit_approval", "request_approval"),
 ]  # fmt: skip
 
 
@@ -302,7 +303,7 @@ def test_exec_flags_reach_state_warnings(tmp_path: Path) -> None:
 
 
 def test_payload_warnings_from_state_not_trace(tmp_path: Path) -> None:
-    from cifixer.agent.nodes.request_approval import approval_payload
+    from cifixer.agent.nodes.approval import approval_payload
 
     rig = Rig(tmp_path, [], execs=[])
     rig.trace.path.unlink(missing_ok=True)
@@ -315,3 +316,123 @@ def test_merge_warnings_sorted_union() -> None:
 
     assert merge_warnings(["b", "a"], ["c", "a"]) == ["a", "b", "c"]
     assert merge_warnings([], []) == []
+
+
+# ---- M4 Task 8: submit / request approval, reject as revision, open_pr (R3, R8, D3, D5, D6) ---------
+
+from langgraph.types import Command  # noqa: E402
+
+PR = "http://localhost:3000/cifixer/demo-1/pulls/1"
+
+
+def _live(tmp_path: Path, replies, **kw) -> Rig:  # noqa: ANN001
+    kw.setdefault("applies", [applied("d" * 64)])
+    kw.setdefault("verifies", [verified(True)])
+    rig = Rig(tmp_path, replies, pr_url=PR, session_ids=["s2"], **kw)  # s1 is set in state
+    rig.state["approval_mode"] = "live"
+    return rig
+
+
+def _resume(rig: Rig, decision: dict) -> object:
+    rig.deps.skip_transition_once = "request_approval"
+    build_graph(rig.saver).invoke(Command(resume=decision), rig.config)
+    return rig.snapshot()
+
+
+APPROVE = {"decision": "approve", "note": None, "token": "tok"}
+
+
+def test_live_submit_calls_approval_request_once(tmp_path: Path) -> None:
+    rig = _live(tmp_path, [CLASSIFY, HYP, APPLY])
+    snap = rig.run()
+    assert snap.next == ("request_approval",)
+    reqs = [c for c in rig.executor.calls if c[0] == "approval_request"]
+    assert reqs == [
+        ("approval_request", {"run_id": "r1", "session_id": "s1", "patch_sha256": "d" * 64})
+    ]
+    _resume(rig, APPROVE)
+    assert len([c for c in rig.executor.calls if c[0] == "approval_request"]) == 1
+
+
+def test_eval_mode_never_calls_approval_request_or_open_pr(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, [CLASSIFY, HYP, APPLY], applies=[applied()], verifies=[verified(True)])
+    snap = rig.run()
+    assert snap.next == ("request_approval",)
+    assert not [c for c in rig.executor.calls if c[0] in ("approval_request", "open_pr")]
+
+
+def test_resume_approve_opens_pr(tmp_path: Path) -> None:
+    rig = _live(tmp_path, [CLASSIFY, HYP, APPLY])
+    rig.run()
+    snap = _resume(rig, APPROVE)
+    assert snap.next == ()
+    assert (snap.values["pr_url"], snap.values["stop_reason"]) == (PR, "fixed")
+    [call] = [c for c in rig.executor.calls if c[0] == "open_pr"]
+    assert call[1]["token"] == "tok" and call[1]["run_id"] == "r1"
+    assert "demo-1" in call[1]["title"]
+
+
+def test_reject_note_becomes_revision_hint(tmp_path: Path) -> None:
+    rig = _live(
+        tmp_path, [CLASSIFY, HYP, APPLY, REVISE, APPLY],
+        applies=[applied("d" * 64), applied("e" * 64)], verifies=[verified(True), verified(True)],
+    )  # fmt: skip
+    rig.run()
+    snap = _resume(rig, {"decision": "reject", "note": "use the helper", "token": None})
+    assert snap.next == ("request_approval",)  # back at approval with the new patch
+    v = snap.values
+    assert v["revisions"] == 1
+    assert v["revision_log"][0]["trigger"] == "rejected"
+    assert v["revision_log"][0]["evidence"] == {
+        "note": "use the helper",
+        "rejected_patch_sha256": "d" * 64,
+    }
+    revise_msgs = rig.llm.seen[3][1]
+    assert "use the helper" in revise_msgs[-1]["content"]
+    assert ("create_session", "bugsinpy:demo-1") in rig.executor.calls
+    assert v["session_id"] == "s2" and v["patch_sha256"] == "e" * 64
+    # the second approval request is for the new patch, in the new session
+    reqs = [c[1] for c in rig.executor.calls if c[0] == "approval_request"]
+    assert reqs[-1] == {"run_id": "r1", "session_id": "s2", "patch_sha256": "e" * 64}
+    tr = rig.transitions()
+    i = tr.index(("request_approval", "reopen_session"))
+    assert tr[i : i + 7] == [
+        ("request_approval", "reopen_session"), ("reopen_session", "revise"), ("revise", "patch"),
+        ("patch", "verify"), ("verify", "done"), ("done", "submit_approval"),
+        ("submit_approval", "request_approval"),
+    ]  # fmt: skip
+
+
+def test_reject_at_cap_stops_rejected(tmp_path: Path) -> None:
+    rig = _live(tmp_path, [CLASSIFY, HYP, APPLY], max_revisions=0)
+    rig.run()
+    snap = _resume(rig, {"decision": "reject", "note": "no", "token": None})
+    assert snap.next == ()
+    assert snap.values["stop_reason"] == "rejected"
+    assert [c for c in rig.executor.calls if c[0] == "create_session"] == []
+
+
+def test_no_duplicate_transition_on_resume(tmp_path: Path) -> None:
+    rig = _live(tmp_path, [CLASSIFY, HYP, APPLY])
+    rig.run()
+    _resume(rig, APPROVE)
+    to_approval = [t for t in rig.transitions() if t[1] == "request_approval"]
+    assert to_approval == [("submit_approval", "request_approval")]
+    assert ("request_approval", "open_pr") in rig.transitions()
+
+
+def test_resume_after_long_wait_not_budget(tmp_path: Path) -> None:
+    rig = _live(tmp_path, [CLASSIFY, HYP, APPLY])
+    rig.run()
+    rig.clock.t += 3 * 3600  # three hours waiting for the human
+    snap = _resume(rig, APPROVE)
+    assert snap.values["stop_reason"] == "fixed" and snap.values["pr_url"] == PR
+    assert snap.values["budget"]["paused_s"] >= 3 * 3600
+
+
+def test_decision_with_unknown_value_is_not_approval(tmp_path: Path) -> None:
+    rig = _live(tmp_path, [CLASSIFY, HYP, APPLY], max_revisions=0)
+    rig.run()
+    snap = _resume(rig, {"decision": "APPROVE!", "note": None, "token": "tok"})
+    assert snap.values["stop_reason"] == "rejected"
+    assert not [c for c in rig.executor.calls if c[0] == "open_pr"]

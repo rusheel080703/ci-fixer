@@ -1,14 +1,17 @@
 """The agent graph (SPEC §5.2):
 
-    classify -> reproduce -> localize -> patch -> verify -> {done -> request_approval
+    classify -> reproduce -> localize -> patch -> verify -> {done -> submit_approval
                                                             | revise -> localize|patch | give_up}
+    submit_approval -> request_approval (interrupt) -> {open_pr (approve)
+                                                        | reopen_session -> revise (reject)
+                                                        | give_up "rejected" (reject at cap)}
 
-reproduce without a match ends the run (`not_reproducible`). In M3 `request_approval` ends the run
-with interrupt(); `open_pr` is added in M4.
+reproduce without a match ends the run (`not_reproducible`). `request_approval` pauses the run
+with interrupt(); eval runs are never resumed. M4: approval nodes in nodes/approval.py.
 
 Every node is wrapped by `guarded`: it rebuilds the Budget from `state["budget"]` (counters survive
 checkpoints, M3 Decision 8), turns a G7 cap into `stop_reason="budget"` and routes to give_up, and
-traces the transition into the node.
+traces the transition into the node (except once for the node a resume re-runs, R3).
 
 Revisions (M3 Decision 11): inside one patch visit a rejected apply_patch is not a revision.
 Leaving patch without an accepted patch, or a failed verify, goes to revise (one revision) while
@@ -27,7 +30,12 @@ from langgraph.graph.state import CompiledStateGraph
 
 from cifixer.agent.budgets import Budget, BudgetExceeded
 from cifixer.agent.nodes import classify, localize, patch, reproduce, revise, verify, verify_ok
-from cifixer.agent.nodes.request_approval import request_approval
+from cifixer.agent.nodes.approval import (
+    open_pr_node,
+    reopen_session,
+    request_approval,
+    submit_approval,
+)
 from cifixer.agent.state import Deps, RunState
 
 NodeFn = Callable[[RunState, Deps, Budget], dict[str, Any]]
@@ -48,13 +56,16 @@ def deps_of(config: RunnableConfig) -> Deps:
 def guarded(name: str, fn: NodeFn) -> Callable[[RunState, RunnableConfig], dict[str, Any]]:
     def run(state: RunState, config: RunnableConfig) -> dict[str, Any]:
         deps = deps_of(config)
-        deps.trace.emit(
-            "transition",
-            from_node=state.get("last_node") or "START",
-            to_node=name,
-            reason=state.get("last_trigger") or "next",
-            revision=state.get("revisions", 0),
-        )
+        if deps.skip_transition_once == name:
+            deps.skip_transition_once = None  # traced before the interrupt (M3 deferred minor 3)
+        else:
+            deps.trace.emit(
+                "transition",
+                from_node=state.get("last_node") or "START",
+                to_node=name,
+                reason=state.get("last_trigger") or "next",
+                revision=state.get("revisions", 0),
+            )
         budget = Budget.from_state(state["budget"], clock=deps.clock)
         try:
             update = fn(state, deps, budget)
@@ -105,7 +116,15 @@ def after_verify(state: RunState) -> Literal["done", "revise", "give_up"]:
 def after_revise(state: RunState) -> Literal["localize", "patch", "give_up"]:
     if _stopped(state):
         return "give_up"
-    return "patch" if state.get("last_trigger") in ("checker", "apply_error") else "localize"
+    trigger = state.get("last_trigger")
+    return "patch" if trigger in ("checker", "apply_error", "rejected") else "localize"
+
+
+def after_request_approval(state: RunState) -> Literal["open_pr", "reopen_session", "give_up"]:
+    approval = state.get("approval") or {}
+    if approval.get("decision") == "approve":
+        return "open_pr"
+    return "give_up" if state.get("stop_reason") == "rejected" else "reopen_session"
 
 
 NODES: dict[str, NodeFn] = {
@@ -117,7 +136,10 @@ NODES: dict[str, NodeFn] = {
     "revise": revise,
     "done": done,
     "give_up": give_up,
+    "submit_approval": submit_approval,
     "request_approval": request_approval,
+    "reopen_session": reopen_session,
+    "open_pr": open_pr_node,
 }
 
 
@@ -136,8 +158,11 @@ def build_graph(
     g.add_conditional_edges("patch", after_patch)
     g.add_conditional_edges("verify", after_verify)
     g.add_conditional_edges("revise", after_revise)
-    g.add_edge("done", "request_approval")
-    g.add_edge("request_approval", END)
+    g.add_edge("done", "submit_approval")
+    g.add_edge("submit_approval", "request_approval")
+    g.add_conditional_edges("request_approval", after_request_approval)
+    g.add_edge("reopen_session", "revise")
+    g.add_edge("open_pr", END)
     g.add_edge("give_up", END)
     return g.compile(checkpointer=checkpointer, interrupt_before=interrupt_before or [])
 

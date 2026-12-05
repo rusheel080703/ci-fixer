@@ -14,7 +14,14 @@ from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from cifixer.agent.llm import LLM
 from cifixer.agent.trace import TraceWriter
-from cifixer.schemas import ApplyPatchResponse, ExecResponse, FailureClass, Job, VerifyResponse
+from cifixer.schemas import (
+    ApplyPatchResponse,
+    DecisionResponse,
+    ExecResponse,
+    FailureClass,
+    Job,
+    VerifyResponse,
+)
 
 Condition = Literal["B0", "FULL", "A1", "A2"]
 StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
@@ -91,6 +98,14 @@ class Executor(Protocol):
     def verify(
         self, session_id: str, agent_failure_class: str | None, extra_test_ids: list[str]
     ) -> VerifyResponse: ...
+    # M4
+    def create_session(self, job_id: str, run_id: str) -> str: ...
+    def delete_session(self, session_id: str) -> None: ...
+    def approval_request(
+        self, run_id: str, session_id: str, patch_sha256: str, summary: str
+    ) -> None: ...
+    def decision(self, run_id: str, wait_s: int = ...) -> DecisionResponse: ...
+    def open_pr(self, run_id: str, token: str, title: str, body: str) -> str: ...
 
 
 @dataclass
@@ -100,6 +115,8 @@ class Deps:
     trace: TraceWriter
     job: JobView
     clock: Callable[[], float] = field(default=time.time)  # Budget wall clock (epoch s)
+    # M4 (R3): on resume the interrupted node re-runs; its transition was traced before the pause
+    skip_transition_once: str | None = None
 
 
 def initial_state(

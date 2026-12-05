@@ -171,14 +171,14 @@ def test_decision_long_poll_returns_on_decide(rig) -> None:  # noqa: ANN001
     t0 = time.monotonic()
     r = client.get("/runs/r1/decision", params={"wait_s": 10})
     assert time.monotonic() - t0 < 4
-    assert r.json() == {"status": "approve", "note": None, "token": "tok"}
+    assert r.json() == {"status": "approve", "note": None, "token": "tok", "decided_via": "web"}
 
 
 def test_decision_pending_after_wait(rig) -> None:  # noqa: ANN001
     client, _, _ = rig
     _req(client)
     r = client.get("/runs/r1/decision", params={"wait_s": 1})
-    assert r.json() == {"status": "pending", "note": None, "token": None}
+    assert r.json() == {"status": "pending", "note": None, "token": None, "decided_via": None}
 
 
 def test_decision_unknown_run_404_and_wait_cap(rig) -> None:  # noqa: ANN001

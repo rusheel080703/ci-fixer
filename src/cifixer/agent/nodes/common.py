@@ -56,6 +56,14 @@ def build_messages(node: str, state: RunState, job: JobView) -> list[dict[str, A
         parts.append(_section("Last verification", json.dumps(state["verification"], indent=1)))
     if state.get("revision_log"):
         parts.append(_section("Revision log", json.dumps(state["revision_log"], indent=1)))
+    approval = state.get("approval") or {}
+    if state.get("last_trigger") == "rejected" and approval.get("decision") == "reject":
+        parts.append(
+            _section(
+                "Human reviewer rejected the last patch",
+                f"Reviewer note: {approval.get('note') or '(no note given)'}",
+            )
+        )
     if state.get("last_apply"):
         parts.append(_section("Last apply_patch result", json.dumps(state["last_apply"], indent=1)))
     return [

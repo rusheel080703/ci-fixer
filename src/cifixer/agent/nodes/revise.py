@@ -19,6 +19,9 @@ def _evidence(state: RunState) -> dict[str, Any]:
         return {"verification": state.get("verification")}
     if trigger in ("checker", "apply_error"):
         return {"last_apply": state.get("last_apply")}
+    if trigger == "rejected":  # M4 (R8): the human reviewer's note is the revision hint
+        approval = state.get("approval") or {}
+        return {"note": approval.get("note"), "rejected_patch_sha256": approval.get("patch_sha256")}
     return {}
 
 

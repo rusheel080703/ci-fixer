@@ -11,7 +11,13 @@ from cifixer.agent.budgets import Budget
 from cifixer.agent.llm import LLMReply, ToolCallReq, finish_call
 from cifixer.agent.tools import APPLY_PATCH_TOOL, EXEC_TOOL
 from cifixer.agent.trace import TraceWriter
-from cifixer.schemas import ApplyPatchResponse, ExecResponse, PolicyInfo, VerifyResponse
+from cifixer.schemas import (
+    ApplyPatchResponse,
+    DecisionResponse,
+    ExecResponse,
+    PolicyInfo,
+    VerifyResponse,
+)
 
 EXEC_TOOL_SCHEMA = EXEC_TOOL
 APPLY_PATCH_TOOL_SCHEMA = APPLY_PATCH_TOOL
@@ -100,6 +106,9 @@ class FakeExecutor:
         verifies: Iterable[VerifyResponse] = (),
         edits: Iterable[ApplyPatchResponse] = (),
         context_reads: bool = True,
+        decisions: Iterable[DecisionResponse] = (),
+        pr_url: str = "http://localhost:3000/cifixer/x/pulls/1",
+        session_ids: Iterable[str] = ("s1",),
     ) -> None:
         self.execs = list(execs)
         self.applies = list(applies)
@@ -110,6 +119,9 @@ class FakeExecutor:
         self.context_reads = context_reads
         self.calls: list[tuple[str, Any]] = []
         self.deleted: list[str] = []
+        self.decisions = list(decisions)
+        self.pr_url = pr_url
+        self.session_ids = list(session_ids)
 
     @property
     def model_calls(self) -> list[tuple[str, Any]]:
@@ -121,7 +133,28 @@ class FakeExecutor:
 
     def create_session(self, job_id: str, run_id: str) -> str:
         self.calls.append(("create_session", job_id))
-        return "s1"
+        return self.session_ids.pop(0) if len(self.session_ids) > 1 else self.session_ids[0]
+
+    # ---- M4 approval endpoints ----
+    def approval_request(
+        self, run_id: str, session_id: str, patch_sha256: str, summary: str
+    ) -> None:
+        self.calls.append(
+            (
+                "approval_request",
+                {"run_id": run_id, "session_id": session_id, "patch_sha256": patch_sha256},
+            )
+        )
+
+    def decision(self, run_id: str, wait_s: int = 30) -> DecisionResponse:
+        self.calls.append(("decision", run_id))
+        if not self.decisions:
+            raise AssertionError("unscripted decision")
+        return self.decisions.pop(0)
+
+    def open_pr(self, run_id: str, token: str, title: str, body: str) -> str:
+        self.calls.append(("open_pr", {"run_id": run_id, "token": token, "title": title}))
+        return self.pr_url
 
     def exec(self, session_id: str, argv: list[str], timeout_s: int = 600) -> ExecResponse:
         self.calls.append(("exec", argv))
@@ -153,3 +186,9 @@ class FakeExecutor:
 
     def delete_session(self, session_id: str) -> None:
         self.deleted.append(session_id)
+
+
+def decided(status: str = "approve", note: str | None = None, token: str | None = "tok",
+            via: str | None = "telegram") -> DecisionResponse:  # fmt: skip
+    return DecisionResponse(status=status, note=note, token=token if status == "approve" else None,
+                            decided_via=via if status != "pending" else None)  # fmt: skip

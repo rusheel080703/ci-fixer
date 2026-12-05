@@ -277,7 +277,9 @@ def create_app(
                 break
             time.sleep(DECISION_POLL_S)
         status = row.status if row.status in ("approve", "reject") else "pending"
-        return DecisionResponse(status=status, note=row.note, token=row.token)
+        return DecisionResponse(
+            status=status, note=row.note, token=row.token, decided_via=row.decided_via
+        )
 
     @app.post("/runs/{run_id}/open_pr", response_model=None)
     def open_pull_request(run_id: str, req: OpenPRRequest) -> OpenPRResponse | JSONResponse:

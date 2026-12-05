@@ -9,6 +9,7 @@ import httpx
 
 from cifixer.schemas import (
     ApplyPatchResponse,
+    DecisionResponse,
     ExecResponse,
     SessionCreated,
     VerifyResponse,
@@ -33,6 +34,18 @@ class ExecutorUnavailable(ExecutorError):
     pass
 
 
+class ExecutorRefused(ExecutorError):
+    """403/409 with a reason (M4: approval_request and open_pr refusals)."""
+
+    def __init__(self, reason: str, status: int) -> None:
+        super().__init__(f"executor refused ({status}): {reason}")
+        self.reason = reason
+        self.status = status
+
+
+DECISION_WAIT_S = 30
+
+
 class ExecutorClient:
     def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None) -> None:
         self._http = httpx.Client(base_url=base_url.rstrip("/"), transport=transport)
@@ -46,6 +59,12 @@ class ExecutorClient:
             raise ExecutorUnavailable(f"executor unreachable for {method} {path}: {exc}") from exc
         if r.status_code == 404 and path.startswith("/sessions/"):
             raise SessionLost(f"executor session lost: {path.split('/')[2]}")
+        if r.status_code in (403, 409):
+            try:
+                reason = str(r.json().get("reason"))
+            except ValueError:
+                reason = r.text[:200]
+            raise ExecutorRefused(reason, r.status_code)
         if r.status_code >= 400:
             raise ExecutorError(f"{method} {path} -> {r.status_code}: {r.text[:300]}")
         return r.json()
@@ -90,6 +109,27 @@ class ExecutorClient:
             {"agent_failure_class": agent_failure_class, "extra_test_ids": extra_test_ids},
         )
         return VerifyResponse.model_validate(data)
+
+    # ---- M4 approval endpoints (SPEC §7.3) ----
+
+    def approval_request(
+        self, run_id: str, session_id: str, patch_sha256: str, summary: str
+    ) -> None:
+        self._call(
+            "POST", f"/runs/{run_id}/approval_request", DEFAULT_HTTP_TIMEOUT_S,
+            {"session_id": session_id, "patch_sha256": patch_sha256, "summary": summary},
+        )  # fmt: skip
+
+    def decision(self, run_id: str, wait_s: int = DECISION_WAIT_S) -> DecisionResponse:
+        data = self._call("GET", f"/runs/{run_id}/decision?wait_s={int(wait_s)}", wait_s + 10.0)
+        return DecisionResponse.model_validate(data)
+
+    def open_pr(self, run_id: str, token: str, title: str, body: str) -> str:
+        data = self._call(
+            "POST", f"/runs/{run_id}/open_pr", 600.0,
+            {"token": token, "title": title, "body": body},
+        )  # fmt: skip
+        return str(data["pr_url"])
 
     def delete_session(self, session_id: str) -> None:
         self._call("DELETE", f"/sessions/{session_id}", DEFAULT_HTTP_TIMEOUT_S)
