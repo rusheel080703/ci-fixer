@@ -195,3 +195,50 @@ def test_bot_token_only_read_in_approval_package() -> None:
         .read_text(encoding="utf-8")
         .replace("# Telegram settings live in .env.approval", ""),
     )
+
+
+# ---- --whoami needs only the bot token (author fix request, 2026-12-05) ------------------------------
+
+
+@pytest.mark.parametrize(
+    "chat_line", ["", "TELEGRAM_APPROVER_CHAT_ID=\n", "TELEGRAM_APPROVER_CHAT_ID=replace-me\n"]
+)
+def test_settings_load_without_chat_id(tmp_path: Path, chat_line: str) -> None:
+    from cifixer.approval.config import load_approval_settings
+
+    env = tmp_path / ".env.approval"
+    env.write_text(f"TELEGRAM_BOT_TOKEN={TOKEN}\n{chat_line}", encoding="utf-8")
+    s = load_approval_settings(env_file=tmp_path / "none.env", approval_env=env)
+    assert s.telegram_bot_token == TOKEN and s.telegram_approver_chat_id is None
+
+
+def test_whoami_main_runs_without_chat_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cifixer.approval import telegram
+    from cifixer.approval.config import load_approval_settings
+
+    env = tmp_path / ".env.approval"
+    env.write_text(
+        f"TELEGRAM_BOT_TOKEN={TOKEN}\nTELEGRAM_APPROVER_CHAT_ID=replace-me\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(telegram, "load_approval_settings",
+                        lambda: load_approval_settings(tmp_path / "none.env", env))  # fmt: skip
+    upd = {"update_id": 1, "message": {"chat": {"id": CHAT, "first_name": "R"}, "text": "/start"}}
+    transport = httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"ok": True, "result": [upd]})
+    )
+    monkeypatch.setattr(telegram.httpx, "Client", lambda **kw: httpx.Client(transport=transport))
+    telegram.main(["--whoami"])
+    out = capsys.readouterr().out
+    assert f"chat id {CHAT}" in out and TOKEN not in out
+
+
+def test_polling_refuses_without_chat_id(tmp_path: Path) -> None:
+    from cifixer.approval.config import ApprovalSettings
+    from cifixer.approval.telegram import run_forever
+
+    s = ApprovalSettings(approval_hmac_key="k" * 32, host_db_path=tmp_path / "h.sqlite",
+                         telegram_bot_token=TOKEN)  # fmt: skip
+    with pytest.raises(ValueError, match="TELEGRAM_APPROVER_CHAT_ID"):
+        run_forever(s, HostDB(tmp_path / "h.sqlite"))

@@ -42,9 +42,11 @@ def load_approval_settings(
 ) -> ApprovalSettings:
     main = {**dotenv_values(env_file or REPO_ROOT / ".env"), **os.environ}
     tg = dotenv_values(approval_env or APPROVAL_ENV)
+    # Unset or a placeholder -> None: `--whoami` (the setup step that finds the id) needs only the
+    # token; the polling thread refuses to start without a numeric id (telegram.run_forever).
     chat = (tg.get("TELEGRAM_APPROVER_CHAT_ID") or "").strip()
-    if chat and not chat.lstrip("-").isdigit():
-        raise ValueError("TELEGRAM_APPROVER_CHAT_ID must be a numeric Telegram chat id")
+    if not chat.lstrip("-").isdigit():
+        chat = ""
     return ApprovalSettings(
         approval_hmac_key=main.get("APPROVAL_HMAC_KEY") or "",
         host_db_path=Path(main.get("HOST_DB_PATH") or REPO_ROOT / "data" / "host.sqlite"),
