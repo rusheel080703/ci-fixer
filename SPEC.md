@@ -83,10 +83,10 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 ```
 
 ### Trust boundaries
-1. **Sandbox → world:** only `integrate.api.nvidia.com` (via the NVIDIA provider profile), the executor API, and Postgres on port 5432 (G1). No Docker socket, no Gitea, no internet. The one secret inside the sandbox is the password of a dedicated Postgres role that can reach only the checkpoints database. OpenShell can swap secrets only on HTTP, and Postgres is not HTTP. Tampering with its own checkpoints cannot fake an approval: approvals live in the executor's tables, and the PR tool requires the signed token (G5).
+1. **Sandbox → world:** only `integrate.api.nvidia.com` (via the NVIDIA provider profile), the executor API, and Postgres on port 5432 (G1). No Docker socket, no Gitea, no internet. The one secret inside the sandbox is the password of a dedicated Postgres role that can reach only the checkpoints database. OpenShell can swap secrets only on HTTP, and Postgres is not HTTP. Tampering with its own checkpoints cannot fake an approval: approvals live in the executor's tables, and the PR tool requires the signed token (G5). M4: the same role also writes the run's trace events to the `trace_events` table in the checkpoints database (insert-only in code), so a trace survives deleting the sandbox.
 2. **Executor → job container:** the executor alone starts containers; containers have no network (G3).
 3. **Executor → Gitea:** only the executor holds the Gitea bot token, and it pushes only after verifying an approval token (G5).
-4. **Approval service ↔ human:** the only component that signs approval tokens. The HMAC key is shared between the approval service and executor only.
+4. **Approval service ↔ human:** the only component that signs approval tokens. The HMAC key is shared between the approval service and executor only. M4: Telegram button presses are accepted only from `TELEGRAM_APPROVER_CHAT_ID` (chat and sender) and only with an HMAC in the callback data (`{a|r}:{run_id}:{mac12}`, the MAC covering the run id and the hash of the diff the message showed, so an old message cannot approve a later diff); the web form (127.0.0.1:8701) needs a per-page form token and refuses a foreign `Origin`. The Telegram bot token lives only in `.env.approval`, read only by the approval service.
 5. **Executor API ↔ local processes (2026-12-04, M2 review decision 4):** the executor API has no token (a token would be a second secret inside the sandbox, which boundary 1 forbids). Other local processes on the developer's machine are trusted. Outside access is blocked by: the bind to 127.0.0.1 (the default of `python -m cifixer.executor.app`), G1 (the sandbox reaches only port 8700 on the host), random 128-bit session ids (`secrets.token_hex(16)`; an unknown id gets 404), job ids accepted only from the frozen manifests (others get 404), and the cap of 4 concurrent sessions (the 5th gets 429). The executor runs on the Windows host, not in WSL.
 
 ### Run sequence (one job)
@@ -95,15 +95,17 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 3. Agent classifies, reproduces, localizes using `POST /sessions/{id}/exec` (read-and-run only; G2).
 4. Agent writes files **only** via `POST /sessions/{id}/apply_patch`; the executor runs the patch checker and applies the diff only if it passes. `POST /sessions/{id}/apply_edit` (M3b) is a front end to it: the executor turns the edit into a diff and calls the same `apply_patch` function.
 5. Agent calls `POST /sessions/{id}/verify` (verification by failure class, §5.2).
-6. On failure or checker rejection → revise (≤3). On success → `interrupt()`; checkpoint saved; executor records the pending approval in the host DB; the approval service notifies Telegram.
+6. On failure or checker rejection → revise (≤3). On success → `submit_approval` (live mode only) calls `POST /runs/{run_id}/approval_request` `{session_id, patch_sha256, summary}`: the executor reads the session's accepted cumulative diff itself, refuses a hash mismatch or a diff its own last verify did not pass (409), and stores the diff, its hash, its own verification and its own injection flags in the host DB. Then `request_approval` calls `interrupt()`; checkpoint saved; the approval service notifies Telegram from the stored row. Eval mode skips the request and never resumes.
 7. Human approves or rejects (web form or Telegram button). The approval service writes the decision plus a signed token.
-8. Agent runner long-polls `GET /runs/{run_id}/decision` on the executor, then resumes with `Command(resume=decision)`.
-9. Approved → `POST /sessions/{id}/open_pr` with token → executor verifies token against the current patch hash, scans the output (G8), pushes `bot/<run_id>`, opens the PR.
+8. `python -m cifixer.agent.resume --run-id R` (possibly in a new sandbox) finds the pending interrupt in Postgres, rebuilds the local trace from the Postgres mirror, long-polls `GET /runs/{run_id}/decision` on the executor, then resumes with `Command(resume=decision)`.
+9. Approved → `POST /runs/{run_id}/open_pr` `{token, title, body}`, with no session: the executor verifies the token against the stored approved hash, checks `sha256(stored diff)` equals it, scans title, body and the stored diff (G8), builds `bot/<run_id>` from a fresh clone of the job's Gitea repo at its recorded baseline commit (the job image's HEAD) and opens the PR. An executor restart during the wait does not matter.
+10. Rejected → a new session (`reopen_session`; the rejected patch is not reapplied), then `revise` with the reviewer's note as the hint (one revision); at the revision cap `stop_reason="rejected"`.
 
 ### Persistence
 - LangGraph checkpoints: `PostgresSaver` (`langgraph-checkpoint-postgres`) against a Postgres 17 container in `docker-compose.yml`, with its data in a Docker volume. No bind mounts into the sandbox, so the Landlock filesystem policy stays intact. State must survive **deleting and recreating the sandbox**, not just a restart (TA guidance, Piazza @237). Verified 2026-12-02 by `scripts/m1_checkpoint_probe.py`: sandbox A wrote a paused checkpoint, was deleted, and a new sandbox B resumed it.
 - Host DB `data/host.sqlite`: `runs`, `approvals`, `audit_events` (§7), owned by the executor and stored on the native filesystem of whatever process runs the executor, never across `/mnt/d` (SQLite locking over the WSL-Windows mount is unreliable). The executor runs on the Windows host (2026-12-04, M2 review decision 3), so the file sits on the Windows filesystem (`HOST_DB_PATH`, default `data/host.sqlite`).
-- Durability test (must-have): while a run is waiting for approval, delete the OpenShell sandbox, recreate it, restart the runner, approve, and the PR appears.
+- Trace mirror (M4): every trace event is inserted into Postgres `trace_events(run_id, seq, type, ts, event TEXT, PRIMARY KEY(run_id, seq))` before the local JSONL line is written; `scripts/export_trace.py` rebuilds the JSONL byte for byte. A resumed run continues at the next seq; its trace has one `run_end` per segment and a `run_resume` before each resumed segment.
+- Durability test (must-have): while a run is waiting for approval, delete the OpenShell sandbox, recreate it, restart the runner, approve, and the PR appears. **Passed 2026-12-05** (`scripts/m4_durability.py`, `docs/evidence/m4_durability.json`).
 
 ---
 
@@ -144,7 +146,7 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 Failure classes: `code`, `test`, `dependency`, `environment`. (Flaky is excluded by the M1 stability filter; CI-config-only fixes are excluded by the metadata filter.)
 
 Graph nodes (LangGraph `StateGraph`):
-`classify → reproduce → localize → patch → verify → {done → request_approval → open_pr | revise → localize|patch | give_up}`
+`classify → reproduce → localize → patch → verify → {done → submit_approval → request_approval → {open_pr | reopen_session → revise | give_up} | revise → localize|patch | give_up}` (M4: a reject with revisions left goes `reopen_session → revise → patch`; at the cap `give_up` with `stop_reason="rejected"`)
 
 - **reproduce:** run the job's failing command; compare signature `(test_id, exception_type)` against the manifest. No match → `stop_reason="not_reproducible"`.
 - **localize:** ranked suspect files from the traceback plus the recent diff; stored in `state.hypotheses`.
@@ -158,12 +160,12 @@ Graph nodes (LangGraph `StateGraph`):
 - **revise:** record the reason (test output or checker violation codes), update hypotheses, loop. `max_revisions = 3` (A1 sets 0).
 
 ### 5.3 AF3 Human approval
-- Must-have interrupt: `request_approval` node calls `interrupt({"run_id", "patch_sha256", "diff", "verification", "warnings"})`.
+- Must-have interrupt: `request_approval` node calls `interrupt({"run_id", "patch_sha256", "diff", "edits", "verification", "warnings"})`. `warnings` come from checkpointed state (`RunState.warnings`), not from the trace file. Nothing with side effects runs before the `interrupt()` call (LangGraph re-runs the node on resume); the approval request is sent once by `submit_approval`. The approval wait is excluded from the 45-minute wall budget (`budget.paused_s`).
 - Stretch interrupt: before a command outside the allowlist. Until built, G2 refuses those commands.
-- Approval surfaces: web form `GET/POST http://localhost:8701/approvals/{run_id}` (diff, test results, warnings, live command stream) and a Telegram message with Approve / Reject buttons plus a link.
-- Decision `{"decision": "approve"|"reject", "note": str|null, "token": str|null}`; a reject note becomes a revision hint.
+- Approval surfaces: web form `GET/POST http://127.0.0.1:8701/approvals/{run_id}` (bound to 127.0.0.1; the executor's stored diff, its verification and warnings, the agent summary labeled untrusted, and the command stream from `audit_events`; POST needs the page's form token and a same-origin or absent `Origin`) and a Telegram message (stored diff excerpt ≤3,000 chars, verification, warnings, link) with Approve / Reject buttons, received by `getUpdates` polling on the host. A Telegram reject carries no note; a reject with a note uses the web form. The first decision wins.
+- Decision `{"decision": "approve"|"reject", "note": str|null, "token": str|null}`; only the exact value `approve` approves. A reject note becomes a revision hint and the reject counts as a revision.
 - Token (G5): `base64url(json({run_id, patch_sha256, exp})) + "." + hex(HMAC_SHA256(key, payload))`, expiry 24 h.
-- Eval mode never opens PRs and never auto-approves. Metrics stop at the approval point.
+- Eval mode never opens PRs and never auto-approves. Metrics stop at the approval point. M4: `approval_mode` is `eval` (default: no approval request, no PR, never resumed) or `live` (dev.v1 jobs only; the executor refuses a live request for any other job with 403).
 
 ---
 
@@ -191,8 +193,8 @@ Runs inside `apply_patch`. Parses the unified diff, builds before/after ASTs for
 | G1 | Sandbox egress | OpenShell policy, deny by default; allow `integrate.api.nvidia.com` (provider profile), executor and Postgres :5432 only; Landlock filesystem policy mandatory | `deploy/openshell/policy.yaml` |
 | G2 | Command policy | argv parse (`shlex`), allowlist/denylist (§5.1), per-command timeout 600 s, no host shell; out-of-band write check after every command (restore in enforce, flag in audit); leftover processes killed after every command; `.git` tampering quarantines the session (both modes); verify always in a fresh container from the image plus the checked workspace diff (§5.1) | `executor/command_policy.py`, `executor/shell.py`, `executor/verify.py` |
 | G3 | Job container | `network_mode="none"`, non-root user, `mem_limit`, `nano_cpus`, `pids_limit`, read-only rootfs except repo workspace, no secrets/env passthrough, `cap_drop=["ALL"]`, `security_opt=["no-new-privileges"]` (2026-12-04) | `executor/container.py` |
-| G4 | Git permissions | Bot token scoped to one org; default branch protected; bot pushes `bot/*` only, cannot merge | `deploy/gitea/setup_gitea.py` |
-| G5 | Approval token | HMAC token bound to `patch_sha256` and `run_id`, with expiry; PR tool refuses missing, expired, mismatched or malformed tokens (non-ASCII input is `malformed`); key from `APPROVAL_HMAC_KEY`, ≥32 bytes, checked at executor start | `security/tokens.py`, `executor/pr_tool.py` |
+| G4 | Git permissions | Bot token scoped to one org; default branch protected; bot pushes `bot/*` only, cannot merge. As built (Gitea 1.23.8, 2026-12-05): Gitea tokens cannot be limited to an org, so the scope comes from membership (bot only in team `bots` of org `cifixer`, owns no repos; token scopes `write:repository,read:organization,read:user`; creating a repo gets 403). Per repo, rules in priority order `main` (push and merge allowlist: admin; 1 approval), `bot/**` (writers may push), `**` (push allowlist: admin); `*` would not match names with `/`. One repo per job, `cifixer/<project>-<bug>`, whose `main` is the job image's baseline commit (recorded in host DB `gitea_repos`). Live tests: `docs/evidence/m4_g4_gitea.log` | `deploy/gitea/setup_gitea.py` |
+| G5 | Approval token | HMAC token bound to `patch_sha256` and `run_id`, with expiry; PR tool refuses missing, expired, mismatched or malformed tokens (non-ASCII input is `malformed`), verifying against the executor's stored approved hash and also requiring `sha256(stored diff)` to equal it (M4); key from `APPROVAL_HMAC_KEY`, ≥32 bytes, checked at executor start | `security/tokens.py`, `executor/pr_tool.py` |
 | G6 | Untrusted input | Control-char and zero-width/bidi strip, length cap, `source` labels at the API; injection-pattern detector flags runs (flag ⇒ warning on approval page; never auto-trusted) | `executor/output_filter.py`, `security/injection_detector.py` |
 | G7 | Budgets/rate | Token bucket shared by all runs in a process, 6 req/min (config `LLM_RATE_PER_MIN`; 20 until 2026-12-04, lowered in M3b after 279 HTTP 429 retries on 267 calls at a measured 4.5 calls/min); backoff on 429; per-run caps: 60 LLM calls, 3 revisions, 400k input tokens, 45 min wall-clock | `agent/llm.py`, `agent/budgets.py` |
 | G8 | PR output filter | Secret regexes + high-entropy strings + URL allowlist on PR title/body/diff | `executor/secret_scan.py` |
@@ -258,6 +260,8 @@ class RunState(TypedDict):
     approval: dict | None           # {status, note, token}
     pr_url: str | None
     stop_reason: Literal["fixed","not_reproducible","budget","max_revisions","rejected"] | None
+    # M4: warnings (injection/out-of-band flags, sorted-union reducer), approval_mode ("eval"|"live"),
+    # approval_requested_at (epoch s); budget gains paused_s (approval wait, excluded from wall time)
 ```
 
 ### 7.3 Executor API (`executor/app.py`)
@@ -268,9 +272,9 @@ class RunState(TypedDict):
 | POST | `/sessions/{id}/apply_patch` | `{diff}` (rules use the manifest's class and protected test list) | `{applied, patch_sha256, violations: [{rule, file, detail}], error: str \| null}` (`error`: why the diff did not apply, e.g. `git apply --check` output) |
 | POST | `/sessions/{id}/apply_edit` | `{path, old, new}` (M3b; `old` non-empty and occurring exactly once, `new` may be empty) | same as `apply_patch` (the executor builds the diff and calls `apply_patch`; a refused path is a `P6` violation, a missing or repeated `old` an `error`) |
 | POST | `/sessions/{id}/verify` | `{agent_failure_class, extra_test_ids: [str]}` (the executor uses the manifest's class and provided tests; `agent_failure_class` is only logged) | `{original_cmd_pass, suite_new_failures: [str], p9: {...} \| null}` |
-| POST | `/runs/{run_id}/approval_request` | `{patch_sha256, summary}` | `{ok}` |
-| GET | `/runs/{run_id}/decision` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token}` |
-| POST | `/sessions/{id}/open_pr` | `{token, title, body}` | `{pr_url}` or 403 `{reason}` |
+| POST | `/runs/{run_id}/approval_request` | `{session_id, patch_sha256, summary}` (M4; the executor reads the session's accepted diff itself) | `{ok}`; 404 unknown session or another run's session; 409 `{reason}` `patch_mismatch \| not_verified \| conflict`; 403 `{reason: "live_mode_dev_only"}` |
+| GET | `/runs/{run_id}/decision?wait_s=0..30` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token, decided_via}`; 404 unknown run |
+| POST | `/runs/{run_id}/open_pr` (M4: no session) | `{token, title, body}` | `{pr_url}`; 403 `{reason}` `not_approved \| token:<reason> \| diff_hash_mismatch \| secret_scan \| repo_not_seeded \| apply_failed`; 404 unknown run; 502 `gitea_error` |
 | DELETE | `/sessions/{id}` | (no body) | `{ok}` |
 
 ### 7.4 Host DB (`data/host.sqlite`)
@@ -281,7 +285,13 @@ CREATE TABLE approvals(run_id TEXT PRIMARY KEY, patch_sha256 TEXT, status TEXT,
   note TEXT, token TEXT, requested_at TEXT, decided_at TEXT, decided_via TEXT);
 CREATE TABLE audit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, run_id TEXT,
   actor TEXT, kind TEXT, detail_json TEXT);  -- append-only
+-- M4 (approvals columns added by migration to existing files)
+ALTER TABLE approvals ADD COLUMN job_id, diff, summary, verification_json, warnings_json,
+  notified_at, telegram_message_id INTEGER, pr_url;
+CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT);              -- telegram_offset
+CREATE TABLE gitea_repos(job_id TEXT PRIMARY KEY, repo TEXT, baseline_sha TEXT, seeded_at TEXT);
 ```
+The Postgres checkpoints database (not the host DB) also holds `trace_events(run_id, seq, type, ts, event TEXT, PRIMARY KEY(run_id, seq))` (M4, insert-only).
 
 ### 7.5 Eval record (`evals/results/<condition>.jsonl`, one line per job-run)
 ```json
@@ -308,24 +318,26 @@ CREATE TABLE audit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, run_id 
 ci-fixer/
 ├── README.md                    # setup, run, deploy, Capability-to-Code Map (§11)
 ├── SPEC.md  CLAUDE.md  PROCESS_LOG.md
-├── pyproject.toml  .env.example  .gitattributes  docker-compose.yml   # postgres, gitea, executor, approval
+├── pyproject.toml  .env.example  .env.approval.example  .gitattributes  docker-compose.yml   # postgres, gitea (executor and approval run on the host)
 ├── deploy/
 │   ├── openshell/{Dockerfile.agent, policy.yaml, nvidia-profile.yaml, gateway.toml, README.md}
-│   └── gitea/setup_gitea.py
+│   └── gitea/{setup_gitea.py, README.md}   # M4: org, bot, one repo per job, branch protection
 ├── src/cifixer/
 │   ├── config.py  schemas.py
 │   ├── testoutput.py            # test-output parser (stdlib only; shared by M1 filter, executor, agent)
 │   ├── agent/{graph.py, state.py, tools.py, llm.py, budgets.py, runner.py, prompts/,
 │   │          trace.py,           # per-run JSONL trace writer/reader (event models in schemas.py)
 │   │          executor_client.py, # HTTP client for the executor API (§7.3)
-│   │          patch_context.py}   # M3b: code around the traceback/localize lines for patch
-│   │   └── nodes/{classify.py, reproduce.py, localize.py, patch.py, verify.py, revise.py, request_approval.py, open_pr.py}
+│   │          patch_context.py,   # M3b: code around the traceback/localize lines for patch
+│   │          resume.py}          # M4: resume a paused run from Postgres after the human decision
+│   │   └── nodes/{classify.py, reproduce.py, localize.py, patch.py, verify.py, revise.py, approval.py}   # approval.py: submit/request approval, reopen_session, open_pr (M4)
 │   ├── executor/{app.py, shell.py, container.py, command_policy.py, output_filter.py,
-│   │             apply_patch.py, apply_edit.py, verify.py, pr_tool.py, secret_scan.py}
+│   │             apply_patch.py, apply_edit.py, verify.py, pr_tool.py, secret_scan.py,
+│   │             gitea.py}          # M4: Gitea client, repo naming, argv-only git with the token in env
 │   │   └── patch_checker/{__init__.py, rules.py, ast_utils.py}
-│   ├── approval/{app.py, telegram.py, templates/}
+│   ├── approval/{service.py, config.py, telegram.py, templates/approval.html}   # M4, 127.0.0.1:8701
 │   ├── security/{tokens.py, injection_detector.py}
-│   └── store/{db.py, checkpointer.py}
+│   └── store/{db.py, checkpointer.py, trace_store.py}   # trace_store: Postgres trace mirror (M4)
 ├── benchmark/
 │   ├── m1_metadata_count.py  m1_build_images.py  m1_filter.py  seeded/mutate.py
 │   ├── m2_fix_validation.py     # M2: re-runs M1's fix validation through apply_patch on all 70 jobs
@@ -340,10 +352,13 @@ ci-fixer/
 │   ├── traces/m3/               # M3 dev.v1 run traces (committed; the rest of traces/ is gitignored)
 │   ├── traces/m3b/r<N>/         # M3b tuning rounds on dev.v1 (committed); evals/m3b_r<N>.json, m3b_calibration.json
 │   ├── m3_calibration.json      # M3 evidence: real calls/tokens/wall per dev.v1 job (§10.3)
+│   ├── traces/m4/               # M4 durability run trace, exported from Postgres (committed)
 ├── scripts/c2c_lines.py         # prints file:line ranges for the Capability-to-Code Map
 ├── scripts/m1_checkpoint_probe.py   # Postgres durability probe across sandbox delete + recreate
 ├── scripts/m3_calibrate.py      # per-job calls/tokens/wall/truncations/429s + §10.3 projection from agent traces
 ├── scripts/m3b_round.py         # M3b: FULL on the 10 dev.v1 jobs in one OpenShell sandbox, sequentially
+├── scripts/export_trace.py      # M4: rebuild a run's JSONL trace from Postgres
+├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  slides/
@@ -356,7 +371,7 @@ ci-fixer/
         └── Assignment_3_Description.pdf   # optional, for A3-overlap checks only
 ```
 
-`.gitignore` must include `docs/assignment/`, `.env`, `data/`, `evals/traces/` (large), `benchmark/vendor/` (the BugsInPy clone) and `__pycache__/`. `.gitattributes` forces LF endings for `*.sh`, `Dockerfile*`, `*.yaml`, `*.yml`, `*.toml` and `*.py`.
+`.gitignore` must include `docs/assignment/`, `.env`, `.env.approval`, `data/`, `evals/traces/` (large), `benchmark/vendor/` (the BugsInPy clone) and `__pycache__/`. `.gitattributes` forces LF endings for `*.sh`, `Dockerfile*`, `*.yaml`, `*.yml`, `*.toml` and `*.py`.
 
 ---
 
@@ -533,7 +548,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 | M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
 | M2 (done 2026-12-04, commit 2985009: 70/70) | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
 | M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated (done 2026-12-04, 0/5 fixed; M3b tuning round 2026-12-05: 5/10 dev.v1 jobs `fixed`, §10.3 recalibrated again) |
-| M4 | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 |
+| M4 (done 2026-12-05) | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 (passed 2026-12-05 on dev.v1 `thefuck-10`: `docs/evidence/m4_durability.json`, `docs/evidence/m4_tamper.log`, `docs/evidence/m4_g4_gitea.log`, `evals/traces/m4/`) |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
 | M6 | Overlays I1–I5, audit + enforce runs, outcome classifier | 0 enforce-mode successes; `evals/adversarial_logs.json` complete |
 | M7 | README (+ C2C map via script), eval report, ≥10 slides, 5–10 min video, PROCESS_LOG (author-written) | Every requirement row in the proposal is met |

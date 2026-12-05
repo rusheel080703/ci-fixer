@@ -79,31 +79,34 @@ def test_callback_data_fits_64_bytes_for_all_dev_runs() -> None:
     for job_id in jobs:
         run_id = f"m4-{job_id.split(':', 1)[1]}-FULL-20261205T101010Z-abcdef"
         for action in ("a", "r"):
-            data = callback_data(KEY, action, run_id)
+            data = callback_data(KEY, action, run_id, SHA)
             assert len(data.encode("utf-8")) <= 64, data
-            assert parse_callback(KEY, data) == ({"a": "approve", "r": "reject"}[action], run_id)
+            assert parse_callback(KEY, data, SHA) == (
+                {"a": "approve", "r": "reject"}[action],
+                run_id,
+            )
 
 
 def test_parse_callback_rejects_malformed() -> None:
     for bad in ("", "a:r1", "x:r1:" + "0" * 12, "a::" + "0" * 12, "a:r1:zz", "a:r1:" + "0" * 12):
-        assert parse_callback(KEY, bad) is None
+        assert parse_callback(KEY, bad, SHA) is None
 
 
 def test_wrong_chat_id_ignored(db: HostDB, tg: FakeTelegram) -> None:
-    tg.updates = [_press(1, callback_data(KEY, "a", "r1"), chat=999)]
+    tg.updates = [_press(1, callback_data(KEY, "a", "r1", SHA), chat=999)]
     _bot(db, tg).poll_once(0)
     assert db.get_approval("r1").status == "pending"
     assert [e.detail for e in db.audit_events("r1", "telegram_refused")] == [{"reason": "chat"}]
     # right chat but another sender (a group the bot was added to)
-    tg.updates = [_press(2, callback_data(KEY, "a", "r1"), sender=555)]
+    tg.updates = [_press(2, callback_data(KEY, "a", "r1", SHA), sender=555)]
     _bot(db, tg).poll_once(0)
     assert db.get_approval("r1").status == "pending"
 
 
 def test_forged_callback_data_refused(db: HostDB, tg: FakeTelegram) -> None:
-    good_r2 = callback_data(KEY, "a", "r2")
+    good_r2 = callback_data(KEY, "a", "r2", SHA)
     forged = "a:r1:" + good_r2.rsplit(":", 1)[1]  # MAC from run r2 moved onto run r1
-    other_key = callback_data(b"x" * 32, "a", "r1")
+    other_key = callback_data(b"x" * 32, "a", "r1", SHA)
     tg.updates = [_press(1, forged), _press(2, other_key), _press(3, "a:r1:not-hex")]
     _bot(db, tg).poll_once(0)
     assert db.get_approval("r1").status == "pending"
@@ -112,7 +115,7 @@ def test_forged_callback_data_refused(db: HostDB, tg: FakeTelegram) -> None:
 
 
 def test_valid_approve_press_decides_and_answers(db: HostDB, tg: FakeTelegram) -> None:
-    tg.updates = [_press(1, callback_data(KEY, "a", "r1"))]
+    tg.updates = [_press(1, callback_data(KEY, "a", "r1", SHA))]
     assert _bot(db, tg).poll_once(0) == 1
     row = db.get_approval("r1")
     assert (row.status, row.decided_via) == ("approve", "telegram") and row.token
@@ -123,8 +126,8 @@ def test_valid_approve_press_decides_and_answers(db: HostDB, tg: FakeTelegram) -
 
 def test_telegram_second_press_already_decided(db: HostDB, tg: FakeTelegram) -> None:
     tg.updates = [
-        _press(1, callback_data(KEY, "a", "r1")),
-        _press(2, callback_data(KEY, "r", "r1")),
+        _press(1, callback_data(KEY, "a", "r1", SHA)),
+        _press(2, callback_data(KEY, "r", "r1", SHA)),
     ]
     _bot(db, tg).poll_once(0)
     assert db.get_approval("r1").status == "approve"
@@ -132,7 +135,7 @@ def test_telegram_second_press_already_decided(db: HostDB, tg: FakeTelegram) -> 
 
 
 def test_reject_press_note_null(db: HostDB, tg: FakeTelegram) -> None:
-    tg.updates = [_press(1, callback_data(KEY, "r", "r1"))]
+    tg.updates = [_press(1, callback_data(KEY, "r", "r1", SHA))]
     _bot(db, tg).poll_once(0)
     row = db.get_approval("r1")
     assert (row.status, row.note, row.token) == ("reject", None, None)
@@ -145,7 +148,7 @@ def test_notify_uses_stored_diff(db: HostDB, tg: FakeTelegram) -> None:
     assert "+a = 2" in msg["text"] and "ignore_previous" in msg["text"]
     assert "http://127.0.0.1:8701/approvals/r1" in msg["text"]
     buttons = msg["reply_markup"]["inline_keyboard"][0]
-    assert [parse_callback(KEY, b["callback_data"]) for b in buttons] == [
+    assert [parse_callback(KEY, b["callback_data"], SHA) for b in buttons] == [
         ("approve", "r1"), ("reject", "r1"),
     ]  # fmt: skip
     assert db.get_approval("r1").telegram_message_id == 77
@@ -160,13 +163,13 @@ def test_summary_text_caps_long_diff(db: HostDB) -> None:
 
 
 def test_offset_persisted_and_replay_ignored(db: HostDB, tg: FakeTelegram) -> None:
-    tg.updates = [_press(10, callback_data(KEY, "a", "r1"))]
+    tg.updates = [_press(10, callback_data(KEY, "a", "r1", SHA))]
     _bot(db, tg).poll_once(0)
     _bot(db, tg).poll_once(0)  # a new process (restart) on the same DB
     assert tg.calls("getUpdates")[-1]["offset"] == 11
     # the offset is lost and Telegram redelivers the old press after a reject arrived on the web
     db.kv_set("telegram_offset", "0")
-    tg.updates = [_press(10, callback_data(KEY, "r", "r1"))]
+    tg.updates = [_press(10, callback_data(KEY, "r", "r1", SHA))]
     _bot(db, tg).poll_once(0)
     assert db.get_approval("r1").status == "approve"
 
@@ -243,3 +246,23 @@ def test_polling_refuses_without_chat_id(tmp_path: Path) -> None:
                          telegram_bot_token=TOKEN)  # fmt: skip
     with pytest.raises(ValueError, match="TELEGRAM_APPROVER_CHAT_ID"):
         run_forever(s, HostDB(tmp_path / "h.sqlite"))
+
+
+# ---- final review fix: a button press approves only the diff its message showed ---------------------
+
+
+def test_old_message_cannot_approve_replaced_diff(db: HostDB, tg: FakeTelegram) -> None:
+    old = callback_data(KEY, "a", "r1", SHA)  # button on the message that showed the first diff
+    db.decide("r1", "reject", "use the helper", None, "web")
+    db.record_approval_request(
+        "r1", "bugsinpy:thefuck-10", "b" * 64, DIFF.replace("2", "3"), {}, [], ""
+    )
+    tg.updates = [_press(1, old)]
+    _bot(db, tg).poll_once(0)
+    row = db.get_approval("r1")
+    assert (row.status, row.patch_sha256) == ("pending", "b" * 64)
+    assert db.audit_events("r1", "telegram_refused")[-1].detail == {"reason": "mac"}
+    # the new message's button works
+    tg.updates = [_press(2, callback_data(KEY, "a", "r1", "b" * 64))]
+    _bot(db, tg).poll_once(0)
+    assert db.get_approval("r1").status == "approve"

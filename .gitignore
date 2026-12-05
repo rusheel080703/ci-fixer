@@ -10,6 +10,7 @@ data/
 evals/traces/*
 !evals/traces/m3/
 !evals/traces/m3b/
+!evals/traces/m4/
 
 # BugsInPy clone and project mirrors (M1)
 benchmark/vendor/

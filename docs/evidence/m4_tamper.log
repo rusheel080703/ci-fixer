@@ -1,0 +1,4 @@
+# M4 tamper checks (2026-12-05T08:42:42+00:00), run m4-thefuck-10-FULL-20261205T083945Z-068ca8, scratch copies of the host DB
+edited_stored_hash: POST /runs/m4-thefuck-10-FULL-20261205T083945Z-068ca8/open_pr (real token) -> 403 {'reason': 'token:patch_mismatch'}
+edited_stored_diff: POST /runs/m4-thefuck-10-FULL-20261205T083945Z-068ca8/open_pr (real token) -> 403 {'reason': 'diff_hash_mismatch'}
+token_for_other_run: POST /runs/m4-thefuck-10-FULL-20261205T083945Z-068ca8-copy/open_pr (real token) -> 403 {'reason': 'token:run_mismatch'}

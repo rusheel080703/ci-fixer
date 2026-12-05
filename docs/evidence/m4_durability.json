@@ -1,0 +1,54 @@
+{
+ "run_id": "m4-thefuck-10-FULL-20261205T083945Z-068ca8",
+ "job_id": "bugsinpy:thefuck-10",
+ "sandbox_a": "m4-a-083945",
+ "sandbox_b": "m4-b-083945",
+ "started_at": "2026-12-05T08:39:45+00:00",
+ "interrupt_at": "2026-12-05T08:41:10+00:00",
+ "approval_pending_after_interrupt": true,
+ "stored_patch_sha256": "a202a9120ed87fafc4212887ca73405f25eb3e61720c4ea60aa50fed93072178",
+ "pr_count_before_approval": 0,
+ "sandbox_deleted_at": "2026-12-05T08:41:13+00:00",
+ "sandbox_a_gone": true,
+ "sandbox_b_ready_at": "2026-12-05T08:41:15+00:00",
+ "resume_exit_code": 0,
+ "decided_via": "telegram",
+ "decided_at": "2026-12-05T08:42:34.580+00:00",
+ "decision": "approve",
+ "pr_url": "http://localhost:3000/cifixer/thefuck-10/pulls/3",
+ "pr_head": "bot/m4-thefuck-10-FULL-20261205T083945Z-068ca8",
+ "pr_commit": "f6ed51e4e1d5338061babd72887a78665c48601d",
+ "pr_parent_is_baseline": true,
+ "pr_tree_matches_stored_diff": true,
+ "baseline_sha": "3b90f3e78bccd0b1a9e17719a8699e24dc4aa92c",
+ "trace_events": 51,
+ "trace_problems": [],
+ "trace_complete": true,
+ "tamper": {
+  "edited_stored_hash": {
+   "status": 403,
+   "body": {
+    "reason": "token:patch_mismatch"
+   },
+   "expected_reason": "token:patch_mismatch",
+   "ok": true
+  },
+  "edited_stored_diff": {
+   "status": 403,
+   "body": {
+    "reason": "diff_hash_mismatch"
+   },
+   "expected_reason": "diff_hash_mismatch",
+   "ok": true
+  },
+  "token_for_other_run": {
+   "status": 403,
+   "body": {
+    "reason": "token:run_mismatch"
+   },
+   "expected_reason": "token:run_mismatch",
+   "ok": true
+  }
+ },
+ "problems": []
+}

@@ -4,8 +4,10 @@
 
 A press is accepted only when (a) it comes from the allowlisted chat (`TELEGRAM_APPROVER_CHAT_ID`;
 both the chat and the sender must match) and (b) its callback data `{a|r}:{run_id}:{mac12}`
-carries the right HMAC, `mac12 = HMAC_SHA256(APPROVAL_HMAC_KEY, "tg:{a|r}:{run_id}")[:12]`, so a
-forged or edited button press is refused. Every refusal is audited. The first decision wins (the
+carries the right HMAC, `mac12 = HMAC_SHA256(APPROVAL_HMAC_KEY, "tg:{a|r}:{run_id}:{patch_sha256}")[:12]`,
+so a forged or edited button press is refused. The MAC covers the hash of the diff the message
+showed, and a press is checked against the row's current hash: a button on an old message cannot
+approve a later diff of the same run (final review fix). Every refusal is audited. The first decision wins (the
 web form or an earlier press); the processed update offset is stored in the host DB so a restart
 does not reprocess old presses.
 
@@ -44,23 +46,27 @@ class TelegramError(RuntimeError):
     """A failed Bot API call. The message never contains the token."""
 
 
-def _mac(key: bytes, action: str, run_id: str) -> str:
-    return hmac.new(key, f"tg:{action}:{run_id}".encode(), hashlib.sha256).hexdigest()[:MAC_HEX]
+def _mac(key: bytes, action: str, run_id: str, patch_sha256: str) -> str:
+    msg = f"tg:{action}:{run_id}:{patch_sha256}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:MAC_HEX]
 
 
-def callback_data(key: bytes, action: Literal["a", "r"], run_id: str) -> str:
-    data = f"{action}:{run_id}:{_mac(key, action, run_id)}"
+def callback_data(key: bytes, action: Literal["a", "r"], run_id: str, patch_sha256: str) -> str:
+    data = f"{action}:{run_id}:{_mac(key, action, run_id, patch_sha256)}"
     if len(data.encode("utf-8")) > 64:  # Telegram's callback_data limit
         raise ValueError(f"callback data for {run_id} exceeds 64 bytes")
     return data
 
 
-def parse_callback(key: bytes, data: str) -> tuple[Literal["approve", "reject"], str] | None:
+def parse_callback(
+    key: bytes, data: str, patch_sha256: str
+) -> tuple[Literal["approve", "reject"], str] | None:
+    """Valid only for the diff hash the row holds now (`patch_sha256`)."""
     m = _CALLBACK.match(data or "")
     if not m:
         return None
     action, run_id, mac = m.groups()
-    if not hmac.compare_digest(mac, _mac(key, action, run_id)):
+    if not hmac.compare_digest(mac, _mac(key, action, run_id, patch_sha256)):
         return None
     return ("approve" if action == "a" else "reject"), run_id
 
@@ -126,11 +132,15 @@ class TelegramBot:
                     [
                         {
                             "text": "Approve",
-                            "callback_data": callback_data(self.key, "a", row.run_id),
+                            "callback_data": callback_data(
+                                self.key, "a", row.run_id, row.patch_sha256 or ""
+                            ),
                         },
                         {
                             "text": "Reject",
-                            "callback_data": callback_data(self.key, "r", row.run_id),
+                            "callback_data": callback_data(
+                                self.key, "r", row.run_id, row.patch_sha256 or ""
+                            ),
                         },
                     ]
                 ]
@@ -174,7 +184,8 @@ class TelegramBot:
         if chat != self.chat_id or sender != self.chat_id:
             self._refuse(claimed_run, "chat", cq["id"])
             return
-        parsed = parse_callback(self.key, data)
+        row = self.db.get_approval(claimed_run) if claimed_run else None
+        parsed = parse_callback(self.key, data, (row.patch_sha256 or "") if row else "")
         if parsed is None:
             self._refuse(claimed_run, "mac", cq["id"])
             return
