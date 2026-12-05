@@ -228,7 +228,8 @@ def test_whoami_main_runs_without_chat_id(
     transport = httpx.MockTransport(
         lambda r: httpx.Response(200, json={"ok": True, "result": [upd]})
     )
-    monkeypatch.setattr(telegram.httpx, "Client", lambda **kw: httpx.Client(transport=transport))
+    real_client = httpx.Client
+    monkeypatch.setattr(telegram.httpx, "Client", lambda **kw: real_client(transport=transport))
     telegram.main(["--whoami"])
     out = capsys.readouterr().out
     assert f"chat id {CHAT}" in out and TOKEN not in out
