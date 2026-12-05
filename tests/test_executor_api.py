@@ -140,6 +140,8 @@ def test_round_trip_black10(tmp_path: Path, docker_job: Job, jobs: dict[str, Job
         "original_cmd_pass": True,
         "suite_new_failures": [],
         "p9": {"fails_before": True, "passes_after": True, "extra": {}},
+        "failures": [],
+        "flags": [],
     }
     assert c.delete(f"/sessions/{sid}").json() == {"ok": True}
     assert not docker.from_env().containers.list(all=True, filters={"id": container_id})
