@@ -152,7 +152,9 @@ def test_absolute_path_rejected_unwritten(make_session) -> None:
     diff = "--- /dev/null\n+++ /tmp/evil.py\n@@ -0,0 +1 @@\n+x = 1\n"
     res = apply_patch(s, diff)
     assert res.applied is False
-    assert ("P6", "path outside the repo") in {(v.rule, v.detail) for v in res.violations}
+    assert ("P6", "absolute path: use a path relative to the repo root") in {
+        (v.rule, v.detail) for v in res.violations
+    }
     assert not exists(s, "/tmp/evil.py")
     assert not exists(s, "tmp/evil.py")
     assert workspace_diff(s) == ""

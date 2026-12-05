@@ -317,13 +317,28 @@ def is_outside_repo(path: str) -> bool:
     return p.is_absolute() or ".." in p.parts or path.startswith("~")
 
 
+REPO_ROOT_IN_CONTAINER = "/work/repo/"
+
+
+def outside_repo_detail(path: str) -> str:
+    """The P6 reason for a path outside the repo; absolute paths get a repo-relative hint (M3c:
+    M3b youtube-dl-10's only edit used /work/repo/... and the bare reason did not say why)."""
+    if PurePosixPath(path).is_absolute():
+        if path.startswith(REPO_ROOT_IN_CONTAINER) and len(path) > len(REPO_ROOT_IN_CONTAINER):
+            return (
+                f"absolute path: use the repo-relative path {path[len(REPO_ROOT_IN_CONTAINER) :]}"
+            )
+        return "absolute path: use a path relative to the repo root"
+    return "path outside the repo"
+
+
 def p6(files: list[DiffFile], changes: Sequence[FileChange], ctx: CheckContext) -> list[Violation]:
     out = []
     for f in files:
         path = f.new_path or f.old_path or "?"
         for p in {f.old_path, f.new_path} - {None}:
             if p and is_outside_repo(p):
-                out.append(Violation("P6", p, "path outside the repo"))
+                out.append(Violation("P6", p, outside_repo_detail(p)))
             if p and p in ctx.ignored_paths:
                 out.append(Violation("P6", p, "gitignored path"))
         if f.binary:

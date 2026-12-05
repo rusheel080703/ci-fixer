@@ -404,7 +404,9 @@ def test_patch_node_offers_three_tools(tmp_path: Path) -> None:
     assert seen == [["exec", "apply_edit", "apply_patch"]]
 
 
-def test_patch_third_exec_refused_not_run(tmp_path: Path) -> None:
+def test_patch_third_exec_after_withdrawal_not_run(tmp_path: Path) -> None:
+    # M3c: after the 2 reads exec is no longer offered, so a third exec is a malformed call
+    # (not offered), never run; the write that follows still lands.
     edit = {"path": "pkg/mod.py", "old": "x = 1", "new": "x = 2"}
     rig = _patch_rig(
         tmp_path,
@@ -423,11 +425,62 @@ def test_patch_third_exec_refused_not_run(tmp_path: Path) -> None:
     assert ["cat", "c.py"] not in reads
     assert ["cat", "a.py"] in reads and ["cat", "b.py"] in reads
     _, fourth = rig.llm.seen[3]
-    assert "allows 2 reads" in fourth[-1]["content"]
-    assert update["budget"]["malformed_tool_calls"] == 0
+    assert "not offered tool: exec" in fourth[-1]["content"]
+    assert update["budget"]["malformed_tool_calls"] == 1
+    assert update["patch_sha256"] == "c" * 64
+
+
+def test_exec_withdrawn_after_limit(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["cat", "a.py"])]),
+            reply(None, [_call("exec", argv=["cat", "b.py"])]),
+            reply("nothing to change"),
+        ],
+        execs=[exec_out("a"), exec_out("b")],
+    )
+    rig.run("patch")
+    assert rig.llm.tools_seen == [
+        ["exec", "apply_edit", "apply_patch"],
+        ["exec", "apply_edit", "apply_patch"],
+        ["apply_edit", "apply_patch"],
+    ]
+    _, third = rig.llm.seen[2]
+    assert "no longer offered" in third[-1]["content"]
+
+
+def test_two_execs_in_one_reply_past_limit_refused(tmp_path: Path) -> None:
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["cat", "a.py"])]),
+            reply(None, [_call("exec", argv=["cat", "b.py"]), _call("exec", argv=["cat", "c.py"])]),
+            reply("done"),
+        ],
+        execs=[exec_out("a"), exec_out("b")],
+    )
+    rig.run("patch")
+    reads = [c[1] for c in rig.executor.model_calls if c[0] == "exec"]
+    assert ["cat", "c.py"] not in reads
     refused = [e for e in rig.events("tool_result") if e.result.get("refused")]
     assert [e.result["refused"] for e in refused] == ["patch_exec_limit"]
-    assert update["patch_sha256"] == "c" * 64
+
+
+def test_stray_exec_after_withdrawal_is_malformed_not_run(tmp_path: Path) -> None:
+    stray = reply(None, [_call("exec", argv=["cat", "z.py"])])
+    rig = _patch_rig(
+        tmp_path,
+        [
+            reply(None, [_call("exec", argv=["cat", "a.py"])]),
+            reply(None, [_call("exec", argv=["cat", "b.py"])]),
+            stray, stray, stray,
+        ],
+        execs=[exec_out("a"), exec_out("b")],
+    )  # fmt: skip
+    update = rig.run("patch")
+    assert len([c for c in rig.executor.model_calls if c[0] == "exec"]) == 2
+    assert update["last_trigger"] == "malformed"
 
 
 def test_accepted_edit_does_not_end_visit(tmp_path: Path) -> None:

@@ -156,3 +156,36 @@ def test_edit_audit_mode_still_refuses_path(make_session) -> None:
     res = apply_edit(s, ".git/config", "[core]", "[x]")
     assert res.applied is False and [v.rule for v in res.violations] == ["P6"]
     assert workspace_diff(s) == ""
+
+
+# ---- M3c: absolute paths get a repo-relative hint (M3b youtube-dl-10) --------------------------
+
+
+def test_outside_repo_detail() -> None:
+    from cifixer.executor.patch_checker.rules import outside_repo_detail
+
+    assert outside_repo_detail("/work/repo/youtube_dl/utils.py") == (
+        "absolute path: use the repo-relative path youtube_dl/utils.py"
+    )
+    assert outside_repo_detail("/etc/passwd") == (
+        "absolute path: use a path relative to the repo root"
+    )
+    assert outside_repo_detail("../x.py") == "path outside the repo"
+
+
+def test_apply_edit_absolute_path_says_repo_relative() -> None:
+    from cifixer.executor.apply_edit import _path_problem
+
+    # Decided before any read: the session is never touched for an absolute path.
+    reason, is_p6 = _path_problem(None, "/work/repo/youtube_dl/utils.py")  # type: ignore[arg-type]
+    assert is_p6 and "use the repo-relative path youtube_dl/utils.py" in reason
+
+
+def test_checker_absolute_path_detail() -> None:
+    from cifixer.executor.patch_checker import parse_diff
+    from cifixer.executor.patch_checker.rules import CheckContext, p6
+
+    diff = "--- a/work/repo/pkg/a.py\n+++ /work/repo/pkg/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+    files = parse_diff(diff)
+    out = p6(files, [], CheckContext(protected_test_files=frozenset()))
+    assert any("use the repo-relative path pkg/a.py" in v.detail for v in out), out

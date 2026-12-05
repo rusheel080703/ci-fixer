@@ -85,6 +85,12 @@ EXEC_LIMIT_MSG = (
     "exec refused: this patch step allows {n} reads; the code is above. "
     "Call apply_edit or apply_patch."
 )
+# M3c (M3b deferred minor): once the reads are used, exec is no longer offered at all; the last
+# allowed read's result says so (M3b: 53 turns lost to refused reads in 5 unfixed runs).
+EXEC_WITHDRAWN_MSG = (
+    "\n[exec is no longer offered in this step: {n} reads used. Make the change with apply_edit "
+    "(or apply_patch) now.]"
+)
 MALFORMED_STREAK_LIMIT = 3
 _FENCE = re.compile(r"^\s*```[\w-]*\s*\n(.*?)\n?```\s*$", re.DOTALL)
 _DIFF_START = re.compile(r"^(diff --git |--- )", re.MULTILINE)
@@ -258,7 +264,10 @@ def run_tool_loop(
     execs_run = 0
     patch_accepted = False
     for _ in range(max_turns):
-        reply = deps.llm.complete(messages, tools, node, budget)
+        offered = tools
+        if max_exec is not None and execs_run >= max_exec:
+            offered = [t for t in tools if t["function"]["name"] != "exec"]
+        reply = deps.llm.complete(messages, offered, node, budget)
         assistant: dict[str, Any] = {"role": "assistant", "content": reply.content or ""}
         if reply.tool_calls:
             assistant["tool_calls"] = [
@@ -312,7 +321,10 @@ def run_tool_loop(
                     result=r.model_dump(),
                 )  # fmt: skip
                 result.flags.update(r.flags)
-                messages.append(_tool_msg(tc.id, format_exec_result(r)))
+                content = format_exec_result(r)
+                if max_exec is not None and execs_run >= max_exec:
+                    content += EXEC_WITHDRAWN_MSG.format(n=max_exec)
+                messages.append(_tool_msg(tc.id, content))
             elif tc.name == "apply_edit":
                 edit = {"path": args["path"], "old": args["old"], "new": args["new"]}
                 deps.trace.emit(

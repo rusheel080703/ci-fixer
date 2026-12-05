@@ -16,7 +16,7 @@ from pathlib import PurePosixPath
 from cifixer.executor.apply_patch import ApplyResult, _apply_patch, _audit, patch_sha256
 from cifixer.executor.command_policy import FILE_KIND_ARGV
 from cifixer.executor.patch_checker import Violation
-from cifixer.executor.patch_checker.rules import is_outside_repo
+from cifixer.executor.patch_checker.rules import is_outside_repo, outside_repo_detail
 from cifixer.executor.shell import ShellSession
 
 __all__ = ["apply_edit", "edit_diff", "find_once"]
@@ -51,7 +51,7 @@ def _path_problem(session: ShellSession, path: str) -> tuple[str, bool] | None:
     """(reason, is_p6) when the path may not be edited; None when it may. Nothing is read."""
     p = PurePosixPath(path)
     if is_outside_repo(path) or str(p) in ("", "."):
-        return "path outside the repo", True
+        return outside_repo_detail(path), True
     if ".git" in p.parts:
         return "path under .git", True
     ignored = session.internal(["git", "check-ignore", "--", str(p)])

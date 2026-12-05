@@ -47,6 +47,7 @@ class ScriptedLLM:
         self.replies = list(replies)
         self.trace = trace
         self.seen: list[tuple[str, list[dict[str, Any]]]] = []  # (node, messages sent)
+        self.tools_seen: list[list[str]] = []  # tool names offered per call (M3c)
 
     def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], node: str, budget: Budget
@@ -55,6 +56,7 @@ class ScriptedLLM:
         if not self.replies:
             raise AssertionError(f"script exhausted at node {node}")
         self.seen.append((node, copy.deepcopy(messages)))
+        self.tools_seen.append([t["function"]["name"] for t in tools])
         return finish_call(self.trace, budget, node, self.replies.pop(0), tools)
 
     def assert_done(self) -> None:
