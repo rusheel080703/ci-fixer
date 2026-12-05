@@ -18,3 +18,24 @@ tests/test_g4_gitea_setup.py::test_live_bot_cannot_merge PASSED
 tests/test_g4_gitea_setup.py::test_live_bot_cannot_create_repo_outside_org PASSED
 
 ====================== 5 passed, 11 deselected in 6.34s =======================
+
+# ---- Real instance (compose service cifixer-gitea-1) (2026-12-05T08:37:30Z)
+# Gitea {"version":"1.23.8"} on 127.0.0.1:3000, admin from the install page, after
+# setup_gitea.py --seed-job bugsinpy:thefuck-10 --seed-job bugsinpy:tornado-11 (cifixer/thefuck-10 baseline 3b90f3e78bcc).
+# command: CIFIXER_GITEA=1 GITEA_URL=http://localhost:3000 GITEA_ADMIN_TOKEN=<redacted> pytest tests/test_g4_gitea_setup.py -m gitea -v -s
+============================= test session starts =============================
+collecting ... collected 16 items / 11 deselected / 5 selected
+
+tests/test_g4_gitea_setup.py::test_live_bot_push_to_main_refused remote: 
+remote: Gitea: Not allowed to push to protected branch main        
+To http://localhost:3000/cifixer/thefuck-10.git
+ ! [remote rejected] 579d381ee7f7fdfa5055b9444185fbfe64e190cf -> main (pre-receive hook declined)
+error: failed to push some refs to 'http://localhost:3000/cifixer/thefuck-10.git'
+
+PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_push_bot_branch_allowed PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_push_other_branch_refused PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_cannot_merge PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_cannot_create_repo_outside_org PASSED
+
+====================== 5 passed, 11 deselected in 12.55s ======================
