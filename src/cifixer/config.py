@@ -25,6 +25,10 @@ class Settings:
     host_db_path: Path
     pr_url_allowlist: tuple[str, ...]
     llm_rate_per_min: int = DEFAULT_LLM_RATE_PER_MIN  # G7 shared bucket (SPEC §6.2)
+    # M4 (G4): the executor's Gitea access; the token never enters the sandbox
+    gitea_url: str = "http://localhost:3000"
+    gitea_bot_token: str = field(default="", repr=False)
+    gitea_org: str = "cifixer"
 
     def hmac_key_bytes(self) -> bytes:
         """The G5 signing key. Checked where it is used, so placeholder .env files still load."""
@@ -63,4 +67,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         host_db_path=Path(os.getenv("HOST_DB_PATH", str(REPO_ROOT / "data" / "host.sqlite"))),
         pr_url_allowlist=tuple(h.strip() for h in allowlist.split(",") if h.strip()),
         llm_rate_per_min=rate,
+        gitea_url=os.getenv("GITEA_URL", "http://localhost:3000"),
+        gitea_bot_token=os.getenv("GITEA_BOT_TOKEN", ""),
+        gitea_org=os.getenv("GITEA_ORG", "cifixer"),
     )

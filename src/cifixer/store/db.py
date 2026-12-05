@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS approvals(run_id TEXT PRIMARY KEY, patch_sha256 TEXT,
 CREATE TABLE IF NOT EXISTS audit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT,
   run_id TEXT, actor TEXT, kind TEXT, detail_json TEXT);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS gitea_repos(job_id TEXT PRIMARY KEY, repo TEXT, baseline_sha TEXT,
+  seeded_at TEXT);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events
   BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events
@@ -88,6 +90,16 @@ def _row(r: tuple) -> ApprovalRow:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+@dataclass(frozen=True)
+class GiteaRepo:
+    """The Gitea repo seeded for a job and the image baseline commit its main points at (M4)."""
+
+    job_id: str
+    repo: str
+    baseline_sha: str
+    seeded_at: str
 
 
 @dataclass(frozen=True)
@@ -228,6 +240,33 @@ class HostDB:
         with self._lock:
             self._conn.execute("UPDATE approvals SET pr_url = ? WHERE run_id = ?", (url, run_id))
             self._conn.execute("UPDATE runs SET pr_url = ? WHERE run_id = ?", (url, run_id))
+
+    def record_gitea_repo(self, job_id: str, repo: str, baseline_sha: str) -> bool:
+        """Record a seeded repo. Returns False if already recorded with the same baseline; raises
+        ValueError if it was recorded with a different repo or baseline."""
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT repo, baseline_sha FROM gitea_repos WHERE job_id = ?", (job_id,)
+            ).fetchone()
+            if cur is not None:
+                if tuple(cur) != (repo, baseline_sha):
+                    raise ValueError(
+                        f"{job_id} was seeded as {cur[0]} at {cur[1]}, not {repo} at {baseline_sha}"
+                    )
+                return False
+            self._conn.execute(
+                "INSERT INTO gitea_repos(job_id, repo, baseline_sha, seeded_at) VALUES (?, ?, ?, ?)",
+                (job_id, repo, baseline_sha, _now()),
+            )
+        return True
+
+    def gitea_repo(self, job_id: str) -> GiteaRepo | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT job_id, repo, baseline_sha, seeded_at FROM gitea_repos WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+        return GiteaRepo(*r) if r else None
 
     def kv_get(self, key: str) -> str | None:
         with self._lock:

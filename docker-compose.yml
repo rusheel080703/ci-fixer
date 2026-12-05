@@ -1,4 +1,4 @@
-# Host services. Gitea, executor and approval are added in M2/M4.
+# Host services. The executor and the approval service run on the Windows host (not in compose).
 # Postgres holds LangGraph checkpoints so agent state survives deleting and
 # recreating the OpenShell sandbox. Data lives in a named Docker volume (Linux
 # filesystem inside Docker's VM), never on /mnt/d.
@@ -22,5 +22,21 @@ services:
       timeout: 3s
       retries: 10
 
+  # M4 (G4): Gitea for PRs. First run: open http://127.0.0.1:3000 and finish the install page
+  # (docs/plans/M4-plan.md "Manual steps"), then run deploy/gitea/setup_gitea.py.
+  gitea:
+    image: gitea/gitea:1.23.8
+    restart: unless-stopped
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+      GITEA__server__ROOT_URL: http://localhost:3000/
+      GITEA__service__DISABLE_REGISTRATION: "true"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - gitea-data:/data
+
 volumes:
   checkpoints-data:
+  gitea-data:
