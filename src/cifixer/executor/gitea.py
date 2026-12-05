@@ -54,18 +54,18 @@ GitRunner = Callable[[Sequence[str], Mapping[str, str], str | None], GitResult]
 
 
 def run_git(args: Sequence[str], env: Mapping[str, str], stdin: str | None = None) -> GitResult:
-    """`git <safe config> <args>`; argv only, bounded by GIT_TIMEOUT_S."""
+    """`git <safe config> <args>`; argv only, bounded by GIT_TIMEOUT_S. stdin goes in as UTF-8
+    bytes: text-mode pipes on Windows would turn the diff's LF line endings into CRLF."""
     p = subprocess.run(
         ["git", *_SAFE_CFG, *args],
-        input=stdin,
+        input=None if stdin is None else stdin.encode("utf-8"),
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         env=dict(env),
         timeout=GIT_TIMEOUT_S,
     )
-    return GitResult(p.returncode, p.stdout, p.stderr)
+    return GitResult(
+        p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+    )
 
 
 class GiteaError(RuntimeError):

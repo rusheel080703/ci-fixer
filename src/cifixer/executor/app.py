@@ -29,7 +29,9 @@ from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.executor.apply_edit import apply_edit
 from cifixer.executor.apply_patch import ApplyResult, apply_patch
 from cifixer.executor.container import launch_job_container, remove_job_container
+from cifixer.executor.gitea import GiteaClient, GiteaError
 from cifixer.executor.output_filter import wrap
+from cifixer.executor.pr_tool import PRRefused, UnknownRun, open_pr
 from cifixer.executor.shell import ExecOutcome, ShellSession
 from cifixer.executor.verify import VerifyResult, verification_passed, verify
 from cifixer.schemas import (
@@ -43,6 +45,8 @@ from cifixer.schemas import (
     Job,
     JobManifest,
     OkResponse,
+    OpenPRRequest,
+    OpenPRResponse,
     P9Out,
     PolicyInfo,
     SessionCreate,
@@ -146,10 +150,14 @@ def create_app(
     jobs: Mapping[str, Job],
     manager: Manager | None = None,
     dev_job_ids: frozenset[str] | None = None,
+    gitea: GiteaClient | None = None,
 ) -> FastAPI:
     mgr: Manager = manager if manager is not None else SessionManager(settings, db, jobs)
     # Live approvals (and PRs) only for dev.v1 jobs in M4 (R12): never a jobs.v1 job.
     dev_ids = dev_job_ids if dev_job_ids is not None else frozenset(load_jobs([DEV_MANIFEST]))
+    git_host = gitea or GiteaClient(
+        settings.gitea_url, settings.gitea_org, settings.gitea_bot_token
+    )
     app = FastAPI(title="cifixer executor")
 
     def _get(session_id: str):  # noqa: ANN202
@@ -270,6 +278,23 @@ def create_app(
             time.sleep(DECISION_POLL_S)
         status = row.status if row.status in ("approve", "reject") else "pending"
         return DecisionResponse(status=status, note=row.note, token=row.token)
+
+    @app.post("/runs/{run_id}/open_pr", response_model=None)
+    def open_pull_request(run_id: str, req: OpenPRRequest) -> OpenPRResponse | JSONResponse:
+        # No session (R5): the stored approved diff, the token and the job's seeded repo only.
+        try:
+            url = open_pr(
+                db, settings.hmac_key_bytes(), git_host, jobs, run_id, req.token, req.title,
+                req.body, settings.pr_url_allowlist,
+            )  # fmt: skip
+        except UnknownRun as exc:
+            raise HTTPException(404, f"no approval request for run {run_id}") from exc
+        except PRRefused as exc:
+            return _refuse(403, exc.reason)
+        except GiteaError as exc:
+            db.append_audit(run_id, "executor", "pr_failed", {"error": str(exc)})
+            return _refuse(502, "gitea_error")
+        return OpenPRResponse(pr_url=url)
 
     @app.delete("/sessions/{session_id}")
     def delete_session(session_id: str) -> OkResponse:

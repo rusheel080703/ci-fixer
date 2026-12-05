@@ -104,6 +104,16 @@ class ApprovalRequestBody(_Strict):
     summary: str = Field(default="", max_length=2000)
 
 
+class OpenPRRequest(_Strict):
+    token: str
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(max_length=8000)
+
+
+class OpenPRResponse(_Strict):
+    pr_url: str
+
+
 class DecisionResponse(_Strict):
     status: Literal["pending", "approve", "reject"]
     note: str | None
