@@ -227,6 +227,7 @@ class ToolLoopResult:
     attempts: list[dict[str, Any]] = field(default_factory=list)
     malformed_streak_hit: bool = False
     turns_exhausted: bool = False  # the turn limit ended the loop (no final text)
+    flags: set[str] = field(default_factory=set)  # executor flags on exec results (M4, R2)
 
 
 def _tool_msg(call_id: str, content: str) -> dict[str, Any]:
@@ -310,6 +311,7 @@ def run_tool_loop(
                     "tool_result", call_id=call_id, tool="exec", ok=r.policy.allowed,
                     result=r.model_dump(),
                 )  # fmt: skip
+                result.flags.update(r.flags)
                 messages.append(_tool_msg(tc.id, format_exec_result(r)))
             elif tc.name == "apply_edit":
                 edit = {"path": args["path"], "old": args["old"], "new": args["new"]}

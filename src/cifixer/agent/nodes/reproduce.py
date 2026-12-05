@@ -40,6 +40,7 @@ def reproduce(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
         "observed_signature": observed,
         "failing_output": text[-OUTPUT_KEEP_CHARS:],
         "budget": budget.as_state(),
+        "warnings": sorted(r.flags),
     }
     if not reproduced:
         update["stop_reason"] = "not_reproducible"

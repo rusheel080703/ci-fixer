@@ -97,15 +97,17 @@ def context_windows(
     return windows
 
 
-def load_code_context(state: RunState, deps: Deps, budget: Budget) -> str:
-    """Read the windows through the executor and return them as one message section ("" if none)."""
+def load_code_context(state: RunState, deps: Deps, budget: Budget) -> tuple[str, set[str]]:
+    """Read the windows through the executor; return them as one message section ("" if none) and
+    the executor flags those reads raised (M4, R2)."""
     windows = context_windows(
         state.get("hypotheses") or [], traceback_lines(state.get("failing_output") or "")
     )
     if not windows:
-        return ""
+        return "", set()
     session_id = state["session_id"]
     parts = ["## Code around the suspect lines"]
+    flags: set[str] = set()
     reads: list[list[str]] = [["cd"]] + [["sed", "-n", f"{a},{b}p", f] for f, a, b in windows]
     for k, argv in enumerate(reads):
         budget.check()
@@ -117,7 +119,8 @@ def load_code_context(state: RunState, deps: Deps, budget: Budget) -> str:
         deps.trace.emit(
             "tool_result", call_id=call_id, tool="exec", ok=r.policy.allowed, result=r.model_dump()
         )
+        flags.update(r.flags)
         if k > 0:
             f, a, b = windows[k - 1]
             parts.append(f"### {f} lines {a}-{b}\n{r.stdout}")
-    return "\n".join(parts) + "\n"
+    return "\n".join(parts) + "\n", flags

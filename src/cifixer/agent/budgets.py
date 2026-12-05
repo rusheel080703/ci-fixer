@@ -37,6 +37,7 @@ class Budget:
     tokens_in: int = 0
     tokens_out: int = 0
     malformed_tool_calls: int = 0
+    paused_s: float = 0.0  # M4 D5: time waiting for a human decision, excluded from wall time
     max_calls: int = MAX_LLM_CALLS
     max_tokens_in: int = MAX_TOKENS_IN
     max_wall_s: float = MAX_WALL_S
@@ -54,6 +55,7 @@ class Budget:
             tokens_in=int(d["tokens_in"]),
             tokens_out=int(d["tokens_out"]),
             malformed_tool_calls=int(d.get("malformed_tool_calls", 0)),
+            paused_s=float(d.get("paused_s", 0.0)),
             clock=clock,
         )
 
@@ -64,10 +66,15 @@ class Budget:
             "tokens_out": self.tokens_out,
             "malformed_tool_calls": self.malformed_tool_calls,
             "started_at": self.started_at,
+            "paused_s": self.paused_s,
         }
 
     def elapsed_s(self) -> float:
-        return self.clock() - self.started_at
+        return self.clock() - self.started_at - self.paused_s
+
+    def pause(self, seconds: float) -> None:
+        """Exclude `seconds` (the approval wait) from wall time (M4 D5)."""
+        self.paused_s += max(0.0, seconds)
 
     def check(self) -> None:
         """Raise before work that would start past a cap (LLM calls and tool calls)."""

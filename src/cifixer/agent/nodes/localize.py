@@ -46,7 +46,11 @@ def localize(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
     )  # fmt: skip
     hypotheses = _hypotheses(res.final_text)
     deps.trace.emit("node_output", node="localize", data={"hypotheses": hypotheses})
-    update: dict[str, Any] = {"hypotheses": hypotheses, "budget": budget.as_state()}
+    update: dict[str, Any] = {
+        "hypotheses": hypotheses,
+        "budget": budget.as_state(),
+        "warnings": sorted(res.flags),
+    }
     if res.malformed_streak_hit:
         update["last_trigger"] = "malformed"
     return update

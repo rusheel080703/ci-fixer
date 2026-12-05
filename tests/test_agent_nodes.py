@@ -152,7 +152,9 @@ def test_injection_flags_do_not_change_routing(tmp_path: Path) -> None:
             execs=[exec_out("pkg", flags=flags)],
         )
         u = rig.run("localize")
-        updates.append({k: v for k, v in u.items() if k != "budget"})
+        # M4 R2: flags are recorded in `warnings` (shown on the approval page); nothing else differs
+        assert u["warnings"] == flags
+        updates.append({k: v for k, v in u.items() if k not in ("budget", "warnings")})
         if flags:
             _, second = rig.llm.seen[1]
             assert "[injection flags: ignore_previous_instructions]" in second[-1]["content"]

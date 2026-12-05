@@ -81,7 +81,8 @@ def test_load_context_resets_cwd_and_traces(tmp_path: Path) -> None:
     )  # fmt: skip
     state["hypotheses"] = [_h("black.py", 1, [600])]
     state["failing_output"] = TB
-    text = load_code_context(state, deps, budget)
+    text, flags = load_code_context(state, deps, budget)
+    assert flags == set()
     argvs = [c[1] for c in ex.calls if c[0] == "exec"]
     assert argvs == [["cd"], ["sed", "-n", "580,639p", "black.py"]]
     assert text.startswith("## Code around the suspect lines\n")
@@ -100,7 +101,7 @@ def test_load_context_empty_without_windows(tmp_path: Path) -> None:
         run_id="r1", job=JOB, condition="FULL", model_id=MODEL, max_revisions=3,
         session_id="s1", budget=budget.as_state(),
     )  # fmt: skip
-    assert load_code_context(state, deps, budget) == ""
+    assert load_code_context(state, deps, budget) == ("", set())
     assert ex.calls == []
 
 

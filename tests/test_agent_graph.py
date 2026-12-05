@@ -282,3 +282,36 @@ def test_budget_survives_new_process(tmp_path: Path) -> None:
     assert final["budget"]["tokens_in"] == 3000
     assert final["budget"]["started_at"] == T0
     assert Budget.from_state(final["budget"], clock=clock).elapsed_s() == 120.0
+
+
+# ---- M4 Task 2: warnings from checkpointed state (R2) ----------------------------------------------
+
+LOOK = reply(None, [("exec", json.dumps({"argv": ["cat", "pkg/mod.py"]}))])
+
+
+def test_exec_flags_reach_state_warnings(tmp_path: Path) -> None:
+    rig = Rig(
+        tmp_path, [CLASSIFY, LOOK, HYP, APPLY],
+        execs=[exec_out(FAIL_OUT, exit_code=1, flags=["role_override"]),
+               exec_out("x = 1", flags=["ignore_previous"])],
+        applies=[applied()], verifies=[verified(True)],
+    )  # fmt: skip
+    snap = rig.run()
+    assert snap.values["warnings"] == ["ignore_previous", "role_override"]
+    assert snap.tasks[0].interrupts[0].value["warnings"] == ["ignore_previous", "role_override"]
+
+
+def test_payload_warnings_from_state_not_trace(tmp_path: Path) -> None:
+    from cifixer.agent.nodes.request_approval import approval_payload
+
+    rig = Rig(tmp_path, [], execs=[])
+    rig.trace.path.unlink(missing_ok=True)
+    state = dict(rig.state) | {"warnings": ["ignore_previous"]}
+    assert approval_payload(state, rig.deps)["warnings"] == ["ignore_previous"]
+
+
+def test_merge_warnings_sorted_union() -> None:
+    from cifixer.agent.state import merge_warnings
+
+    assert merge_warnings(["b", "a"], ["c", "a"]) == ["a", "b", "c"]
+    assert merge_warnings([], []) == []

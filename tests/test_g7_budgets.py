@@ -104,6 +104,7 @@ def test_budget_state_round_trip() -> None:
         "tokens_out": 2,
         "malformed_tool_calls": 1,
         "started_at": 1_800_000_000.0,
+        "paused_s": 0.0,  # M4 D5
     }
     clock.t += 120.0
     again = Budget.from_state(state, clock=clock)
@@ -158,3 +159,23 @@ def test_default_rate_is_6() -> None:
     from cifixer.agent.budgets import RATE_PER_MIN
 
     assert RATE_PER_MIN == 6
+
+
+# ---- M4 Task 2 (D5): the approval wait does not count against the wall cap -------------------------
+
+
+def test_budget_pause_excluded_from_elapsed() -> None:
+    t = [1000.0]
+    b = Budget.new(clock=lambda: t[0])
+    t[0] += 3 * 3600
+    b.pause(3 * 3600 - 10)
+    assert b.elapsed_s() == 10
+    b.check()  # no wall_s cap
+
+
+def test_paused_s_round_trips_state() -> None:
+    b = Budget.new(clock=lambda: 5.0)
+    b.pause(7.5)
+    assert Budget.from_state(b.as_state()).paused_s == 7.5
+    old = {k: v for k, v in b.as_state().items() if k != "paused_s"}
+    assert Budget.from_state(old).paused_s == 0.0

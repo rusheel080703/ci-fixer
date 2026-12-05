@@ -29,7 +29,7 @@ PATCH_TOOLS = [EXEC_TOOL, APPLY_EDIT_TOOL, APPLY_PATCH_TOOL]
 
 def patch(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
     messages = build_messages("patch", state, deps.job)
-    code = load_code_context(state, deps, budget)  # M3b: the node's own traced reads
+    code, ctx_flags = load_code_context(state, deps, budget)  # M3b: the node's own traced reads
     if code:
         messages[-1]["content"] += "\n\n" + code
     res = run_tool_loop(
@@ -50,7 +50,11 @@ def patch(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
                 "error": r.error,
             }
         )
-    update: dict[str, Any] = {"patches": patches, "budget": budget.as_state()}
+    update: dict[str, Any] = {
+        "patches": patches,
+        "budget": budget.as_state(),
+        "warnings": sorted(ctx_flags | res.flags),
+    }
     last = res.attempts[-1]["result"] if res.attempts else None
     if last is not None:
         update["last_apply"] = last.model_dump()

@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, TypedDict
+from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from cifixer.agent.llm import LLM
 from cifixer.agent.trace import TraceWriter
@@ -18,6 +18,12 @@ from cifixer.schemas import ApplyPatchResponse, ExecResponse, FailureClass, Job,
 
 Condition = Literal["B0", "FULL", "A1", "A2"]
 StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
+ApprovalMode = Literal["eval", "live"]
+
+
+def merge_warnings(a: list[str], b: list[str]) -> list[str]:
+    """State reducer for `warnings` (M4, R2): sorted union of injection flags seen in the run."""
+    return sorted(set(a or []) | set(b or []))
 
 
 class RunState(TypedDict, total=False):
@@ -51,6 +57,12 @@ class RunState(TypedDict, total=False):
     error: str | None
     last_node: str | None  # node that ran last (for transition tracing)
     budget_cap: str | None  # which G7 cap stopped the run, when stop_reason is budget
+    # M4 additions
+    # executor flags (injection patterns, out-of-band writes) on any exec output in this run;
+    # checkpointed, so a resumed run in a new sandbox still has them (R2)
+    warnings: Annotated[list[str], merge_warnings]
+    approval_mode: ApprovalMode  # eval: stop at the interrupt, never request approval or a PR
+    approval_requested_at: float | None  # epoch s when submit_approval ran (D5)
 
 
 @dataclass(frozen=True)
@@ -99,6 +111,7 @@ def initial_state(
     max_revisions: int,
     session_id: str,
     budget: dict[str, Any],
+    approval_mode: ApprovalMode = "eval",
 ) -> RunState:
     return RunState(
         run_id=run_id,
@@ -126,4 +139,7 @@ def initial_state(
         error=None,
         last_node=None,
         budget_cap=None,
+        warnings=[],
+        approval_mode=approval_mode,
+        approval_requested_at=None,
     )
