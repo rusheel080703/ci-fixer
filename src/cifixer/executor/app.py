@@ -6,20 +6,24 @@ Docker Desktop's host gateway as host.openshell.internal:8700, verified 2026-12-
 No token (SPEC §3 trust boundaries, M2 review decision 4): other local processes are trusted;
 outside access is blocked by the loopback bind, G1, random 128-bit session ids, manifest-only job
 ids and the 4-session cap.
-The approval/decision/open_pr endpoints are added in M4.
+M4: `approval_request` stores the session's accepted cumulative diff (read here, never taken from
+the agent) in the host DB; `decision` long-polls that row for the runner.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.executor.apply_edit import apply_edit
@@ -27,11 +31,13 @@ from cifixer.executor.apply_patch import ApplyResult, apply_patch
 from cifixer.executor.container import launch_job_container, remove_job_container
 from cifixer.executor.output_filter import wrap
 from cifixer.executor.shell import ExecOutcome, ShellSession
-from cifixer.executor.verify import verify
+from cifixer.executor.verify import VerifyResult, verification_passed, verify
 from cifixer.schemas import (
     ApplyEditRequest,
     ApplyPatchRequest,
     ApplyPatchResponse,
+    ApprovalRequestBody,
+    DecisionResponse,
     ExecRequest,
     ExecResponse,
     Job,
@@ -45,12 +51,12 @@ from cifixer.schemas import (
     VerifyResponse,
     ViolationOut,
 )
-from cifixer.store.db import HostDB
+from cifixer.store.db import ApprovalConflict, HostDB
 
-MANIFESTS: tuple[Path, ...] = (
-    REPO_ROOT / "benchmark" / "manifest" / "jobs.v1.json",
-    REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json",
-)
+DEV_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json"
+MANIFESTS: tuple[Path, ...] = (REPO_ROOT / "benchmark" / "manifest" / "jobs.v1.json", DEV_MANIFEST)
+DECISION_POLL_S = 1.0
+MAX_DECISION_WAIT_S = 30
 
 
 def load_jobs(paths: Sequence[Path]) -> dict[str, Job]:
@@ -121,10 +127,29 @@ class SessionManager:
         )
 
 
+def _refuse(status: int, reason: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"reason": reason})
+
+
+def _verification_dict(res: VerifyResult) -> dict[str, object]:
+    p9 = None
+    if res.p9 is not None:
+        p9 = {"fails_before": res.p9.fails_before, "passes_after": res.p9.passes_after,
+              "extra": res.p9.extra}  # fmt: skip
+    return {"original_cmd_pass": res.original_cmd_pass,
+            "suite_new_failures": list(res.suite_new_failures), "p9": p9}  # fmt: skip
+
+
 def create_app(
-    settings: Settings, db: HostDB, jobs: Mapping[str, Job], manager: Manager | None = None
+    settings: Settings,
+    db: HostDB,
+    jobs: Mapping[str, Job],
+    manager: Manager | None = None,
+    dev_job_ids: frozenset[str] | None = None,
 ) -> FastAPI:
     mgr: Manager = manager if manager is not None else SessionManager(settings, db, jobs)
+    # Live approvals (and PRs) only for dev.v1 jobs in M4 (R12): never a jobs.v1 job.
+    dev_ids = dev_job_ids if dev_job_ids is not None else frozenset(load_jobs([DEV_MANIFEST]))
     app = FastAPI(title="cifixer executor")
 
     def _get(session_id: str):  # noqa: ANN202
@@ -188,6 +213,63 @@ def create_app(
             suite_new_failures=res.suite_new_failures,
             p9=p9,
         )
+
+    @app.post("/runs/{run_id}/approval_request", response_model=None)
+    def approval_request(run_id: str, req: ApprovalRequestBody) -> OkResponse | JSONResponse:
+        session = _get(req.session_id)
+        if getattr(session, "run_id", None) != run_id:
+            raise HTTPException(404, f"session {req.session_id} does not belong to run {run_id}")
+        job_id = session.job.job_id
+        if job_id not in dev_ids:
+            db.append_audit(
+                run_id, "executor", "approval_refused", {"reason": "live_mode_dev_only"}
+            )
+            return _refuse(403, "live_mode_dev_only")
+        with session.lock:  # the accepted state, read here: never the agent's copy (R4)
+            diff = session.expected_diff
+            last = session.last_verify
+        sha = hashlib.sha256(diff.encode("utf-8")).hexdigest()
+        reason = None
+        if not diff or sha != req.patch_sha256:
+            reason = "patch_mismatch"
+        elif last is None or last[0] != sha or not verification_passed(last[1]):
+            reason = "not_verified"
+        if reason is not None:
+            db.append_audit(
+                run_id, "executor", "approval_refused",
+                {"reason": reason, "patch_sha256": req.patch_sha256},
+            )  # fmt: skip
+            return _refuse(409, reason)
+        assert last is not None
+        flags: set[str] = set()
+        for e in db.audit_events(run_id, kind="injection_flag"):
+            flags.update(e.detail.get("flags", []))
+        try:
+            result = db.record_approval_request(
+                run_id, job_id, sha, diff, _verification_dict(last[1]), sorted(flags), req.summary
+            )
+        except ApprovalConflict as exc:
+            db.append_audit(run_id, "executor", "approval_refused", {"reason": exc.reason})
+            return _refuse(409, exc.reason)
+        db.append_audit(
+            run_id, "executor", "approval_requested", {"patch_sha256": sha, "result": result}
+        )
+        return OkResponse(ok=True)
+
+    @app.get("/runs/{run_id}/decision")
+    def decision(
+        run_id: str, wait_s: int = Query(default=MAX_DECISION_WAIT_S, ge=0, le=MAX_DECISION_WAIT_S)
+    ) -> DecisionResponse:
+        deadline = time.monotonic() + wait_s
+        while True:
+            row = db.get_approval(run_id)
+            if row is None:
+                raise HTTPException(404, f"no approval request for run {run_id}")
+            if row.status in ("approve", "reject") or time.monotonic() >= deadline:
+                break
+            time.sleep(DECISION_POLL_S)
+        status = row.status if row.status in ("approve", "reject") else "pending"
+        return DecisionResponse(status=status, note=row.note, token=row.token)
 
     @app.delete("/sessions/{session_id}")
     def delete_session(session_id: str) -> OkResponse:

@@ -148,6 +148,9 @@ class ShellSession:
             p for xy, p in self._status() if xy == "!!"
         )
         self.expected_diff = ""
+        # M4: (sha256 of the diff verify ran on, its result); approval_request requires a pass on
+        # the current accepted diff (D8). Typed loosely to avoid importing verify (cycle).
+        self.last_verify: tuple[str, object] | None = None
         self.expected_state = self.workspace_state()
 
     # ---- executor-internal commands --------------------------------------------------------

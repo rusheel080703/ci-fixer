@@ -6,6 +6,7 @@ re-exported here, so the M1 filter, the executor and the agent parse test output
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -143,11 +144,20 @@ class _Fresh:
         return list(argv) in self.timeouts
 
 
+def verification_passed(res: VerifyResult) -> bool:
+    """The agent's `verify_ok` rule (nodes/verify.py), on the executor's own result (M4 D8)."""
+    p9_ok = res.p9 is None or (res.p9.fails_before and res.p9.passes_after)
+    return res.original_cmd_pass and not res.suite_new_failures and p9_ok
+
+
 def verify(
     session: ShellSession, agent_failure_class: str | None, extra_test_ids: list[str]
 ) -> VerifyResult:
     with session.lock:
-        return _verify(session, agent_failure_class, extra_test_ids)
+        diff = session.expected_diff
+        res = _verify(session, agent_failure_class, extra_test_ids)
+        session.last_verify = (hashlib.sha256(diff.encode("utf-8")).hexdigest(), res)
+        return res
 
 
 def _verify(

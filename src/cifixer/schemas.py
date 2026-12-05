@@ -96,6 +96,20 @@ class SessionCreated(_Strict):
     session_id: str
 
 
+class ApprovalRequestBody(_Strict):
+    """M4 (R4): the executor reads the diff itself; `patch_sha256` is only checked against it."""
+
+    session_id: str = Field(min_length=1)
+    patch_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    summary: str = Field(default="", max_length=2000)
+
+
+class DecisionResponse(_Strict):
+    status: Literal["pending", "approve", "reject"]
+    note: str | None
+    token: str | None
+
+
 class ExecRequest(_Strict):
     argv: list[str] = Field(min_length=1)
     timeout_s: int = Field(default=600, ge=1, le=600)
