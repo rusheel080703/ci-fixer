@@ -9,7 +9,7 @@ the bot token is written to `.env` as `GITEA_BOT_TOKEN` and never printed.
 G4 as built (Gitea 1.23.8, probe 2026-12-05):
 - The bot belongs only to team `bots` (write on all repos of org `cifixer`) and owns no repos.
   Gitea tokens cannot be limited to one org, so the org scope comes from membership; the token's
-  scopes are `write:repository,read:organization`. The bot cannot create repos (403) and sees no
+  scopes are `write:repository,read:organization,read:user`. The bot cannot create repos (403) and sees no
   other org's repos.
 - Per repo, three protection rules in priority order: `main` (push and merge allowlist: the admin
   only; 1 approval), `bot/**` (push allowed to writers, i.e. the bot), `**` (push allowlist: the
@@ -45,7 +45,9 @@ from cifixer.store.db import HostDB
 
 BOT_USER = "cifixer-bot"
 TEAM = "bots"
-BOT_SCOPES = ["write:repository", "read:organization"]
+# read:user only lets the token read its own profile (GET /user), which setup uses to check that
+# the token in .env still belongs to the bot; without it real Gitea answers 403 there.
+BOT_SCOPES = ["write:repository", "read:organization", "read:user"]
 DOCKER_TIMEOUT_S = 300
 
 

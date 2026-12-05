@@ -47,6 +47,7 @@ class FakeGitea:
         self.repos: set[str] = set()
         self.protections: dict[str, list[dict]] = {}
         self.tokens: dict[str, str] = {ADMIN_TOKEN: "cifixer-admin"}
+        self.scopes: dict[str, list[str]] = {ADMIN_TOKEN: ["all"]}
         self.writes: list[tuple[str, str]] = []
 
     def handler(self, req: httpx.Request) -> httpx.Response:
@@ -65,6 +66,12 @@ class FakeGitea:
             if login is None:
                 return httpx.Response(401)
         if (m, p) == ("GET", "/user"):
+            # real Gitea: a token without read:user (or all) gets 403 here
+            tok = auth.removeprefix("token ")
+            if not auth.startswith("Basic ") and not {"all", "read:user", "write:user"} & set(
+                self.scopes.get(tok, [])
+            ):
+                return httpx.Response(403, json={"message": "token does not have required scope"})
             return httpx.Response(200, json={"login": login})
         if m == "GET" and p.startswith("/orgs/") and p.count("/") == 2:
             return httpx.Response(200 if p.split("/")[2] in self.orgs else 404, json={})
@@ -98,6 +105,7 @@ class FakeGitea:
         if m == "POST" and p.startswith("/users/") and p.endswith("/tokens"):
             tok = f"bot-token-{len(self.tokens)}"
             self.tokens[tok] = p.split("/")[2]
+            self.scopes[tok] = body.get("scopes", [])
             return httpx.Response(201, json={"sha1": tok})
         if m == "GET" and p.startswith("/repos/") and p.count("/") == 3:
             return httpx.Response(200 if p[7:] in self.repos else 404, json={})
