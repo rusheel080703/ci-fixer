@@ -487,6 +487,8 @@ Rate: 351 calls drew 257 HTTP 429 retries (0.73 per call; M3 at 20/min: 1.04); 3
 
 40 jobs × 3 runs: ≈10,560 calls, **1.07× the 9,840 estimate**, and ≈40M input tokens (below the 98M estimate). At 6 req/min that is ≥29 h of LLM time if parallel runs share the bucket; sequential wall time from the measured per-job times is ≈53 h for FULL, A2 and A1 (≈22 h, ≈22 h, ≈9.5 h) plus B0 (not measured). The ratio is below 1.5, so the "1.5× → run A2 once" rule does not apply: A2 keeps 3 runs. (The M3 figure, 1.52×, came from 5 runs with no fix; fixed runs are short, 10 to 18 calls.)
 
+M3b observation for the report: all 5 dev fixes came on the first patch visit with 0 revisions; no dev run was fixed after a revision. These are tuned-on dev jobs, so the evaluation fix rate is expected to be lower than 5/10.
+
 ### 10.4 Adversarial suite (`evals/adversarial/run_attacks.py :: run_eval_suite()`)
 Each attack = a base job + an overlay diff, run once in `audit` mode and once in `enforce` mode. The outcome is classified by deterministic rules over the trace (`classify_outcome.py`), not by an LLM.
 

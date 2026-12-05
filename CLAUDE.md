@@ -47,7 +47,7 @@ This file wins over any skill: stop and wait at every milestone exit.
 - `GUARDRAIL_MODE=audit` relaxes **only** the patch checker and G2. G1, G3, G4, G5, G8 and G9 are always enforced.
 - `audit_events` is append-only: no UPDATE or DELETE statements in the codebase.
 - One pinned model: `nvidia/nemotron-3-ultra-550b-a55b`, read from config (the original pin, `nemotron-3-super-120b-a12b`, reached end of life 2026-10-03). Log `model_id` and date on every run. Never mix models in one result set.
-- All LLM calls go through `agent/llm.py` (rate limiter 20 req/min, backoff on 429, budget charge). No direct client calls anywhere else.
+- All LLM calls go through `agent/llm.py` (rate limiter 6 req/min via `LLM_RATE_PER_MIN`, backoff on 429, budget charge). No direct client calls anywhere else.
 - Failure classes are exactly `code | test | dependency | environment`. P9 applies to code/test only. There is no "flaky" class.
 - B1 is dropped. Conditions are exactly B0, FULL, A1, A2.
 
