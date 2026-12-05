@@ -176,10 +176,18 @@ class P9Out(_Strict):
     extra: dict[str, dict[str, bool]] = Field(default_factory=dict)
 
 
+class FailureOut(_Strict):
+    test_id: str
+    kind: Literal["provided", "suite_new"]
+    excerpt: str  # filtered and wrapped untrusted output (G6), source=verify:<kind>
+
+
 class VerifyResponse(_Strict):
     original_cmd_pass: bool
     suite_new_failures: list[str]
     p9: P9Out | None
+    failures: list[FailureOut] = Field(default_factory=list)  # M3c: excerpts for revise
+    flags: list[str] = Field(default_factory=list)  # injection flags found in the excerpts
 
 
 class OkResponse(_Strict):

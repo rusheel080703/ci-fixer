@@ -47,6 +47,7 @@ from cifixer.schemas import (
     OkResponse,
     OpenPRRequest,
     OpenPRResponse,
+    FailureOut,
     P9Out,
     PolicyInfo,
     SessionCreate,
@@ -220,6 +221,10 @@ def create_app(
             original_cmd_pass=res.original_cmd_pass,
             suite_new_failures=res.suite_new_failures,
             p9=p9,
+            failures=[
+                FailureOut(test_id=f.test_id, kind=f.kind, excerpt=f.excerpt) for f in res.failures
+            ],
+            flags=list(res.flags),
         )
 
     @app.post("/runs/{run_id}/approval_request", response_model=None)

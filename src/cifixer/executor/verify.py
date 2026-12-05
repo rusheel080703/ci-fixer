@@ -11,14 +11,18 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Literal
 
 from cifixer.executor.command_policy import command_lines, evaluate_command, verbose_line
 from cifixer.executor.container import launch_job_container, remove_job_container, run_in_container
+from cifixer.executor.output_filter import filter_output
 from cifixer.executor.patch_checker import Violation, parse_diff
 from cifixer.executor.patch_checker.ast_utils import is_test_path
 from cifixer.executor.shell import ShellSession
 from cifixer.testoutput import (  # re-exported: M1 filter, apply_patch and tests import them here
+    EXCERPT_CHARS,
     Signature,
+    failure_excerpt,
     node_file,
     parse_failure_signature,
     reported_passed,
@@ -26,9 +30,12 @@ from cifixer.testoutput import (  # re-exported: M1 filter, apply_patch and test
 )
 
 __all__ = [
+    "MAX_FAILURES",
+    "FailureExcerpt",
     "P9Result",
     "Signature",
     "VerifyResult",
+    "build_failures",
     "node_file",
     "p9_applies",
     "parse_failure_signature",
@@ -91,12 +98,45 @@ class P9Result:
     extra: dict[str, dict[str, bool]] = field(default_factory=dict)
 
 
+MAX_FAILURES = 5
+
+
+@dataclass(frozen=True)
+class FailureExcerpt:
+    """One failing test after the patch with its output (M3c): `excerpt` is filtered (G6) and
+    wrapped untrusted, `source=verify:<kind>`."""
+
+    test_id: str
+    kind: Literal["provided", "suite_new"]
+    excerpt: str
+
+
+def build_failures(
+    provided_failing: Sequence[str], cmd_out: str, new_failures: Sequence[str], suite_out: str
+) -> tuple[list[FailureExcerpt], tuple[str, ...]]:
+    """Excerpts for the provided tests still failing (from the failing command's output) and the
+    new suite failures (from the suite output), provided first, at most MAX_FAILURES. A test with
+    no failure block in the output (e.g. `<timeout>`) gets the output's tail."""
+    wanted = [(t, "provided", cmd_out) for t in provided_failing]
+    wanted += [(t, "suite_new", suite_out) for t in new_failures]
+    failures: list[FailureExcerpt] = []
+    flags: set[str] = set()
+    for test_id, kind, out in wanted[:MAX_FAILURES]:
+        raw = failure_excerpt(out, test_id) or out[-EXCERPT_CHARS:]
+        f = filter_output(raw, f"verify:{kind}")
+        flags.update(f.flags)
+        failures.append(FailureExcerpt(test_id, kind, f.wrapped()))  # type: ignore[arg-type]
+    return failures, tuple(sorted(flags))
+
+
 @dataclass(frozen=True)
 class VerifyResult:
     original_cmd_pass: bool
     suite_new_failures: list[str]
     p9: P9Result | None
     violations: list[Violation]
+    failures: list[FailureExcerpt] = field(default_factory=list)
+    flags: tuple[str, ...] = ()
 
 
 class _Fresh:
@@ -180,7 +220,7 @@ def _verify(
     session.require_usable()
     diff = session.expected_diff
     with _Fresh(session, "verify", diff) as patched:
-        code, _out = patched.run(job.failing_command)
+        code, cmd_out = patched.run(job.failing_command)
         original_cmd_pass = code == 0 and not patched.timed_out(job.failing_command)
         # The pass check reads each test's reported status from a verbose run of each line.
         passed: set[str] = set()
@@ -195,6 +235,15 @@ def _verify(
             job.baseline_failures_on_fixed,
             timed_out=patched.timed_out(job.full_suite_command),
         )
+        missing = [t for t in job.provided_failing_tests if t not in passed]
+        if not original_cmd_pass:
+            missing = list(job.provided_failing_tests)
+        failures, flags = build_failures(missing, cmd_out, new_failures, suite_out)
+        if flags:
+            session.db.append_audit(
+                session.run_id, "executor", "injection_flag",
+                {"argv": ["<verify>"], "flags": list(flags), "source": "verify"},
+            )  # fmt: skip
         extra_after = {}
         for t in extra_test_ids:
             ecode, eout = patched.run(["python", "-m", "pytest", "-v", t])
@@ -239,4 +288,4 @@ def _verify(
             else {"fails_before": p9.fails_before, "passes_after": p9.passes_after},
         },
     )
-    return VerifyResult(original_cmd_pass, new_failures, p9, violations)
+    return VerifyResult(original_cmd_pass, new_failures, p9, violations, failures, flags)

@@ -139,6 +139,59 @@ def parse_failure_signature(output: str) -> Signature:
     return frozenset(_unittest_blocks(lines))
 
 
+EXCERPT_CHARS = 1500
+
+
+def _pytest_section_text(lines: list[str], test_id: str) -> str | None:
+    for i, line in enumerate(lines):
+        m = _SECTION_HEADER.match(line)
+        if not m or set(m.group(1)) <= {"_", " "}:
+            continue
+        end = i + 1
+        while end < len(lines) and not lines[end].startswith("="):
+            h = _SECTION_HEADER.match(lines[end])
+            if h and not set(h.group(1)) <= {"_", " "}:
+                break
+            end += 1
+        body = lines[i + 1 : end]
+        loc = next((lm for lm in (_LOCATION.match(b) for b in body) if lm), None)
+        name = m.group(1)
+        for prefix in _SECTION_PREFIXES:
+            name = name.removeprefix(prefix)
+        if loc and _section_node_id(name, loc.group(1)) == test_id:
+            return "\n".join(lines[i:end]).strip()
+    return None
+
+
+def _unittest_block_text(lines: list[str], test_id: str) -> str | None:
+    for i, line in enumerate(lines):
+        m = _UNITTEST_HEADER.match(line)
+        if not m:
+            continue
+        test, dotted = m.group(1), m.group(2)
+        if dotted.rsplit(".", 1)[-1] == test:
+            dotted = dotted.rsplit(".", 1)[0]
+        if to_node_id(f"{dotted}.{test}") != test_id:
+            continue
+        end = i + 1
+        if end < len(lines) and lines[end].startswith("-" * 10):
+            end += 1  # the separator right under the header
+        while end < len(lines) and not lines[end].startswith(("=" * 10, "-" * 10)):
+            end += 1
+        return "\n".join(lines[i:end]).strip()
+    return None
+
+
+def failure_excerpt(output: str, test_id: str, max_chars: int = EXCERPT_CHARS) -> str | None:
+    """The pytest failure section or unittest FAIL/ERROR block for `test_id`, its last `max_chars`
+    characters (the exception is at the end), or None when the output has no block for it (M3c)."""
+    lines = output.replace("\r\n", "\n").split("\n")
+    text = _pytest_section_text(lines, test_id) or _unittest_block_text(lines, test_id)
+    if text is None:
+        return None
+    return text[-max_chars:]
+
+
 # ---- reported test status (P9 pass definition) --------------------------------------------------
 # A provided test passes only if the verbose runner output reports it as passed (pytest `PASSED`,
 # unittest `ok`) and reports nothing else for it. Skipped, xfail, xpass, expected failure and

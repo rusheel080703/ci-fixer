@@ -299,6 +299,22 @@ def test_verify_records_result(tmp_path: Path) -> None:
     assert rig.executor.calls == [("verify", "code")]
 
 
+def test_verify_node_adds_failure_flags_to_warnings(tmp_path: Path) -> None:
+    from cifixer.schemas import FailureOut
+
+    v = verified(False).model_copy(
+        update={
+            "failures": [FailureOut(test_id="t::a", kind="provided", excerpt="<<x>>")],
+            "flags": ["injection:ignore_previous"],
+        }
+    )
+    rig = Rig(tmp_path, verifies=[v])
+    rig.state["failure_class"] = "code"
+    update = rig.run("verify")
+    assert "injection:ignore_previous" in update["warnings"]
+    assert update["verification"]["failures"][0]["test_id"] == "t::a"
+
+
 # ---- helpers and prompts -------------------------------------------------------------------------
 
 

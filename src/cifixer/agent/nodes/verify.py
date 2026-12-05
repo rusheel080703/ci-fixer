@@ -36,4 +36,5 @@ def verify(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
         "verification": result,
         "last_trigger": None if ok else "test_failure",
         "budget": budget.as_state(),
+        "warnings": sorted(v.flags),  # M3c: injection flags in the failure excerpts
     }
