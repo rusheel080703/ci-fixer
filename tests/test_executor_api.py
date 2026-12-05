@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,9 @@ HUMAN_FIX = REPO / "benchmark" / "fixes" / "black-10.diff"
 
 
 class FakeShell:
+    expected_diff = ""  # M3c: the accepted cumulative diff the diff endpoint returns
+    lock = threading.Lock()
+
     def exec(self, argv: list[str], timeout_s: int = 600) -> ExecOutcome:
         return ExecOutcome(-1, "", "refused", False, PolicyDecision(False, "refused:x"), [])
 
@@ -244,3 +248,44 @@ def test_apply_edit_endpoint_shape(client: TestClient, monkeypatch: pytest.Monke
         ).status_code
         == 422
     )
+
+
+# ---- GET /sessions/{id}/diff (M3c Task 2) ---------------------------------------------------------
+
+
+def test_workspace_diff_returns_accepted_diff(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    diff = "diff --git a/pkg/a.py b/pkg/a.py\n--- a/pkg/a.py\n+++ b/pkg/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+    monkeypatch.setattr(FakeShell, "expected_diff", diff)
+    r = client.get("/sessions/s1/diff")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["diff"].startswith("<<untrusted source=executor:diff>>")
+    assert "+y" in body["diff"]
+    assert body["patch_sha256"] == hashlib.sha256(diff.encode("utf-8")).hexdigest()
+    assert body["truncated"] is False and body["flags"] == []
+
+
+def test_workspace_diff_empty(client: TestClient) -> None:
+    body = client.get("/sessions/s1/diff").json()
+    assert body["diff"] == "" and body["truncated"] is False
+
+
+def test_workspace_diff_truncates_but_hashes_full(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    diff = "diff --git a/a.py b/a.py\n" + "+" + "z" * 20000 + "\n"
+    monkeypatch.setattr(FakeShell, "expected_diff", diff)
+    body = client.get("/sessions/s1/diff").json()
+    assert body["truncated"] is True and "chars truncated" in body["diff"]
+    assert len(body["diff"]) < 9000
+    assert body["patch_sha256"] == hashlib.sha256(diff.encode("utf-8")).hexdigest()
+
+
+def test_workspace_diff_unknown_session_404(client: TestClient) -> None:
+    assert client.get("/sessions/zz/diff").status_code == 404

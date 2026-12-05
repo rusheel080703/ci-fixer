@@ -30,7 +30,7 @@ from cifixer.executor.apply_edit import apply_edit
 from cifixer.executor.apply_patch import ApplyResult, apply_patch
 from cifixer.executor.container import launch_job_container, remove_job_container
 from cifixer.executor.gitea import GiteaClient, GiteaError
-from cifixer.executor.output_filter import wrap
+from cifixer.executor.output_filter import filter_output, wrap
 from cifixer.executor.pr_tool import PRRefused, UnknownRun, open_pr
 from cifixer.executor.shell import ExecOutcome, ShellSession
 from cifixer.executor.verify import VerifyResult, verification_passed, verify
@@ -55,6 +55,7 @@ from cifixer.schemas import (
     VerifyRequest,
     VerifyResponse,
     ViolationOut,
+    WorkspaceDiffResponse,
 )
 from cifixer.store.db import ApprovalConflict, HostDB
 
@@ -302,6 +303,20 @@ def create_app(
             db.append_audit(run_id, "executor", "pr_failed", {"error": str(exc)})
             return _refuse(502, "gitea_error")
         return OpenPRResponse(pr_url=url)
+
+    @app.get("/sessions/{session_id}/diff")
+    def workspace_diff(session_id: str) -> WorkspaceDiffResponse:
+        # Read-only (M3c): the diff the checker accepted, for the agent's revise node.
+        session = _get(session_id)
+        with session.lock:
+            raw = session.expected_diff
+        sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        if not raw:
+            return WorkspaceDiffResponse(diff="", patch_sha256=sha, truncated=False)
+        f = filter_output(raw, "executor:diff")
+        return WorkspaceDiffResponse(
+            diff=f.wrapped(), patch_sha256=sha, truncated=f.truncated, flags=list(f.flags)
+        )
 
     @app.delete("/sessions/{session_id}")
     def delete_session(session_id: str) -> OkResponse:

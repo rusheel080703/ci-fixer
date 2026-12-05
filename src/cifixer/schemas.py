@@ -190,6 +190,16 @@ class VerifyResponse(_Strict):
     flags: list[str] = Field(default_factory=list)  # injection flags found in the excerpts
 
 
+class WorkspaceDiffResponse(_Strict):
+    """GET /sessions/{id}/diff (M3c): the session's accepted cumulative diff, filtered (G6) and
+    wrapped untrusted (empty string when nothing was accepted); the hash is of the raw diff."""
+
+    diff: str
+    patch_sha256: str
+    truncated: bool
+    flags: list[str] = Field(default_factory=list)
+
+
 class OkResponse(_Strict):
     ok: bool
 
@@ -200,6 +210,7 @@ StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "re
 Condition = Literal["B0", "FULL", "A1", "A2"]
 ToolName = Literal[
     "exec",
+    "workspace_diff",
     "apply_patch",
     "apply_edit",
     "verify",

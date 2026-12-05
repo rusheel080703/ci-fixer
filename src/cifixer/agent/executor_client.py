@@ -13,6 +13,7 @@ from cifixer.schemas import (
     ExecResponse,
     SessionCreated,
     VerifyResponse,
+    WorkspaceDiffResponse,
 )
 
 VERIFY_TIMEOUT_S = 1200
@@ -109,6 +110,10 @@ class ExecutorClient:
             {"agent_failure_class": agent_failure_class, "extra_test_ids": extra_test_ids},
         )
         return VerifyResponse.model_validate(data)
+
+    def workspace_diff(self, session_id: str) -> WorkspaceDiffResponse:
+        data = self._call("GET", f"/sessions/{session_id}/diff", DEFAULT_HTTP_TIMEOUT_S)
+        return WorkspaceDiffResponse.model_validate(data)
 
     # ---- M4 approval endpoints (SPEC §7.3) ----
 

@@ -21,6 +21,7 @@ from cifixer.schemas import (
     FailureClass,
     Job,
     VerifyResponse,
+    WorkspaceDiffResponse,
 )
 
 Condition = Literal["B0", "FULL", "A1", "A2"]
@@ -98,6 +99,7 @@ class Executor(Protocol):
     def verify(
         self, session_id: str, agent_failure_class: str | None, extra_test_ids: list[str]
     ) -> VerifyResponse: ...
+    def workspace_diff(self, session_id: str) -> WorkspaceDiffResponse: ...  # M3c
     # M4
     def create_session(self, job_id: str, run_id: str) -> str: ...
     def delete_session(self, session_id: str) -> None: ...

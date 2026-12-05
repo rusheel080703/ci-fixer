@@ -110,3 +110,17 @@ def test_client_apply_edit_posts_body() -> None:
     res = _client(handler).apply_edit("s1", "black.py", "a", "b")
     assert res.applied is True and res.patch_sha256 == "a" * 64
     assert seen == [("/sessions/s1/apply_edit", {"path": "black.py", "old": "a", "new": "b"})]
+
+
+def test_workspace_diff_round_trip() -> None:
+    seen: list[tuple[str, str]] = []
+    body = {"diff": "<<untrusted source=executor:diff>>\nd\n<<end source=executor:diff>>",
+            "patch_sha256": "b" * 64, "truncated": False, "flags": []}  # fmt: skip
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((req.method, req.url.path))
+        return httpx.Response(200, json=body)
+
+    r = _client(handler).workspace_diff("s1")
+    assert r.patch_sha256 == "b" * 64 and r.diff == body["diff"]
+    assert seen == [("GET", "/sessions/s1/diff")]

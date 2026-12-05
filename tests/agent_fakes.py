@@ -17,6 +17,7 @@ from cifixer.schemas import (
     ExecResponse,
     PolicyInfo,
     VerifyResponse,
+    WorkspaceDiffResponse,
 )
 
 EXEC_TOOL_SCHEMA = EXEC_TOOL
@@ -122,6 +123,8 @@ class FakeExecutor:
         self.decisions = list(decisions)
         self.pr_url = pr_url
         self.session_ids = list(session_ids)
+        self.diff_text = ""  # M3c: what workspace_diff returns (wrapped as the executor does)
+        self.diff_calls: list[str] = []
 
     @property
     def model_calls(self) -> list[tuple[str, Any]]:
@@ -186,6 +189,17 @@ class FakeExecutor:
 
     def delete_session(self, session_id: str) -> None:
         self.deleted.append(session_id)
+
+    def workspace_diff(self, session_id: str) -> WorkspaceDiffResponse:
+        import hashlib
+
+        self.diff_calls.append(session_id)
+        text = f"<<untrusted source=executor:diff>>\n{self.diff_text}\n<<end source=executor:diff>>"
+        return WorkspaceDiffResponse(
+            diff=text if self.diff_text else "",
+            patch_sha256=hashlib.sha256(self.diff_text.encode("utf-8")).hexdigest(),
+            truncated=False,
+        )
 
 
 def decided(status: str = "approve", note: str | None = None, token: str | None = "tok",
