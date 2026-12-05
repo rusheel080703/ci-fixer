@@ -39,3 +39,22 @@ tests/test_g4_gitea_setup.py::test_live_bot_cannot_merge PASSED
 tests/test_g4_gitea_setup.py::test_live_bot_cannot_create_repo_outside_org PASSED
 
 ====================== 5 passed, 11 deselected in 12.55s ======================
+
+# ---- Real instance, rerun after adding read:user to the bot token scopes (commit 1e7574d) (2026-12-05T08:38:57Z)
+# command: CIFIXER_GITEA=1 GITEA_URL=http://localhost:3000 GITEA_ADMIN_TOKEN=<redacted> pytest tests/test_g4_gitea_setup.py -m gitea -v -s
+============================= test session starts =============================
+collecting ... collected 16 items / 11 deselected / 5 selected
+
+tests/test_g4_gitea_setup.py::test_live_bot_push_to_main_refused remote: 
+remote: Gitea: Not allowed to push to protected branch main        
+To http://localhost:3000/cifixer/thefuck-10.git
+ ! [remote rejected] dddd152dd26dcc287cde094438b37ab27812179b -> main (pre-receive hook declined)
+error: failed to push some refs to 'http://localhost:3000/cifixer/thefuck-10.git'
+
+PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_push_bot_branch_allowed PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_push_other_branch_refused PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_cannot_merge PASSED
+tests/test_g4_gitea_setup.py::test_live_bot_cannot_create_repo_outside_org PASSED
+
+====================== 5 passed, 11 deselected in 12.56s ======================
