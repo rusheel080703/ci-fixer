@@ -49,6 +49,11 @@ class FakeGitea:
         self.tokens: dict[str, str] = {ADMIN_TOKEN: "cifixer-admin"}
         self.scopes: dict[str, list[str]] = {ADMIN_TOKEN: ["all"]}
         self.writes: list[tuple[str, str]] = []
+        # M3c: live-test cleanup
+        self.pulls: dict[str, list[dict]] = {}
+        self.branches: dict[str, list[str]] = {}
+        self.branch_protection = False  # real Gitea: every branch matches the `**` rule
+        self.repo_bodies: dict[str, dict] = {}
 
     def handler(self, req: httpx.Request) -> httpx.Response:
         m, p = req.method, req.url.path.removeprefix("/api/v1")
@@ -109,9 +114,38 @@ class FakeGitea:
             return httpx.Response(201, json={"sha1": tok})
         if m == "GET" and p.startswith("/repos/") and p.count("/") == 3:
             return httpx.Response(200 if p[7:] in self.repos else 404, json={})
+        if m == "DELETE" and p.startswith("/repos/") and p.count("/") == 3:
+            self.repos.discard(p[7:])
+            return httpx.Response(204)
         if m == "POST" and p.startswith("/orgs/") and p.endswith("/repos"):
             self.repos.add(f"{p.split('/')[2]}/{body['name']}")
+            self.repo_bodies[f"{p.split('/')[2]}/{body['name']}"] = body
             return httpx.Response(201, json={})
+        if p.startswith("/repos/") and "/pulls" in p:
+            repo = "/".join(p.split("/")[2:4])
+            pulls = self.pulls.setdefault(repo, [])
+            if m == "GET" and p.endswith("/pulls"):
+                state = req.url.params.get("state", "open")
+                return httpx.Response(
+                    200, json=[x for x in pulls if state == "all" or x["state"] == state]
+                )
+            if m == "PATCH":
+                n = int(p.rsplit("/", 1)[1])
+                next(x for x in pulls if x["number"] == n)["state"] = body["state"]
+                return httpx.Response(201, json={})
+        if p.startswith("/repos/") and "/branches" in p:
+            repo = "/".join(p.split("/")[2:4])
+            names = self.branches.setdefault(repo, [])
+            if m == "GET" and p.endswith("/branches"):
+                return httpx.Response(200, json=[{"name": b} for b in names])
+            if m == "DELETE":
+                b = p.split("/branches/", 1)[1]
+                if b not in names:
+                    return httpx.Response(404, json={})
+                if self.branch_protection:
+                    return httpx.Response(403, json={"message": "branch protected"})
+                names.remove(b)
+                return httpx.Response(204)
         if p.endswith("/branch_protections"):
             repo = p.split("/")[2] + "/" + p.split("/")[3]
             rules = self.protections.setdefault(repo, [])
@@ -315,6 +349,58 @@ def test_set_env_var_appends_and_replaces(tmp_path: Path) -> None:
     assert p.read_text(encoding="utf-8") == "K=v2\nJ=x\n"
 
 
+# ---- M3c: live-test cleanup ----------------------------------------------------------------------
+
+
+def _cleanup_fake() -> FakeGitea:
+    fake = FakeGitea()
+    fake.repos.add("cifixer/thefuck-10")
+    fake.pulls["cifixer/thefuck-10"] = [
+        {"number": 1, "state": "open", "head": {"ref": "bot/live-merge-1"}},
+        {"number": 3, "state": "open", "head": {"ref": "bot/m4-x"}},
+    ]
+    fake.branches["cifixer/thefuck-10"] = ["bot/live-test-1", "bot/m4-x", "main"]
+    return fake
+
+
+def _admin(fake: FakeGitea) -> sg.GiteaAdmin:
+    return sg.GiteaAdmin(
+        "http://gitea.test", ADMIN_TOKEN, httpx.Client(transport=httpx.MockTransport(fake.handler))
+    )
+
+
+def test_cleanup_live_tests_only_touches_live_artifacts() -> None:
+    fake = _cleanup_fake()
+    out = sg.cleanup_live_tests(_admin(fake), "cifixer", "thefuck-10")
+    assert out == {"closed": [1], "deleted": ["bot/live-test-1"], "protected": []}
+    states = {x["number"]: x["state"] for x in fake.pulls["cifixer/thefuck-10"]}
+    assert states == {1: "closed", 3: "open"}
+    assert fake.branches["cifixer/thefuck-10"] == ["bot/m4-x", "main"]
+
+
+def test_cleanup_reports_protected_branches_and_still_closes_prs() -> None:
+    fake = _cleanup_fake()
+    fake.branch_protection = True
+    out = sg.cleanup_live_tests(_admin(fake), "cifixer", "thefuck-10")
+    assert out == {"closed": [1], "deleted": [], "protected": ["bot/live-test-1"]}
+    assert "bot/live-test-1" in fake.branches["cifixer/thefuck-10"]
+
+
+def test_delete_branch_404_is_ok() -> None:
+    fake = _cleanup_fake()
+    assert sg.GiteaAdmin.delete_branch(_admin(fake), "cifixer", "thefuck-10", "bot/gone") is True
+
+
+def test_scratch_repo_created_initialized_and_deleted() -> None:
+    fake = FakeGitea()
+    admin = _admin(fake)
+    admin.create_scratch_repo("cifixer", "g4-live-ab12")
+    assert fake.repo_bodies["cifixer/g4-live-ab12"]["auto_init"] is True
+    assert fake.repo_bodies["cifixer/g4-live-ab12"]["default_branch"] == "main"
+    admin.delete_repo("cifixer", "g4-live-ab12")
+    assert "cifixer/g4-live-ab12" not in fake.repos
+
+
 # ---- live (real Gitea) ------------------------------------------------------------------------------
 
 LIVE = os.environ.get("CIFIXER_GITEA") == "1"
@@ -331,20 +417,30 @@ def seeded(jobs: dict[str, Job], tmp_path_factory: pytest.TempPathFactory):  # n
     sg.setup_gitea(admin, "cifixer", env)
     db = HostDB(tmp / "h.sqlite")
     job = jobs["bugsinpy:thefuck-10"]
-    sg.seed_repo(admin, "cifixer", job, db)
+    sg.seed_repo(admin, "cifixer", job, db)  # idempotent; the tests push nothing to this repo
     bot_tok = env.read_text(encoding="utf-8").split("GITEA_BOT_TOKEN=", 1)[1].strip()
-    work = Path(tempfile.mkdtemp())
-    genv = git_auth_env(bot_tok)
-    url = f"{base.rstrip('/')}/cifixer/{repo_name(job)}.git"
-    assert run_git(["clone", "--bare", url, str(work / "r.git")], genv).returncode == 0
-    sha = db.gitea_repo(job.job_id).baseline_sha
-    tree = run_git(["-C", str(work / "r.git"), "rev-parse", f"{sha}^{{tree}}"], genv).stdout.strip()
-    commit = run_git(
-        ["-C", str(work / "r.git"), "-c", "user.name=cifixer-bot", "-c", "user.email=b@l",
-         "commit-tree", tree, "-p", sha, "-m", "live test"], genv,
-    ).stdout.strip()  # fmt: skip
-    return {"base": base, "bot": bot_tok, "url": url, "repo": work / "r.git", "commit": commit,
-            "job": job, "admin": admin}  # fmt: skip
+    # M3c: pushes and PRs go to a throwaway repo with the same protection rules, deleted at
+    # teardown (Gitea refuses to delete any branch a rule matches, so branches cannot be removed).
+    scratch = f"g4-live-{os.urandom(4).hex()}"
+    admin.create_scratch_repo("cifixer", scratch)
+    try:
+        admin.ensure_protection("cifixer", scratch, admin.username())
+        work = Path(tempfile.mkdtemp())
+        genv = git_auth_env(bot_tok)
+        url = f"{base.rstrip('/')}/cifixer/{scratch}.git"
+        assert run_git(["clone", "--bare", url, str(work / "r.git")], genv).returncode == 0
+        git = ["-C", str(work / "r.git")]
+        sha = run_git([*git, "rev-parse", "refs/heads/main"], genv).stdout.strip()
+        tree = run_git([*git, "rev-parse", f"{sha}^{{tree}}"], genv).stdout.strip()
+        commit = run_git(
+            [*git, "-c", "user.name=cifixer-bot", "-c", "user.email=b@l",
+             "commit-tree", tree, "-p", sha, "-m", "live test"], genv,
+        ).stdout.strip()  # fmt: skip
+        yield {"base": base, "bot": bot_tok, "url": url, "repo": work / "r.git",
+               "commit": commit, "job": job, "admin": admin, "scratch": scratch}  # fmt: skip
+    finally:
+        admin.delete_repo("cifixer", scratch)
+        assert admin.api("GET", f"/repos/cifixer/{scratch}").status_code == 404
 
 
 def _push(s: dict, ref: str) -> subprocess.CompletedProcess | object:
@@ -381,13 +477,12 @@ def test_live_bot_cannot_merge(seeded: dict) -> None:
     assert _push(seeded, branch).returncode == 0
     c = httpx.Client(base_url=seeded["base"].rstrip("/") + "/api/v1",
                      headers={"Authorization": f"token {seeded['bot']}"}, timeout=30)  # fmt: skip
-    pr = c.post("/repos/cifixer/thefuck-10/pulls",
+    repo = f"/repos/cifixer/{seeded['scratch']}"
+    pr = c.post(f"{repo}/pulls",
                 json={"head": branch, "base": "main", "title": "live merge test"})  # fmt: skip
     assert pr.status_code == 201, pr.text
     n = pr.json()["number"]
-    assert c.post(
-        f"/repos/cifixer/thefuck-10/pulls/{n}/merge", json={"Do": "merge"}
-    ).status_code in (403, 405)
+    assert c.post(f"{repo}/pulls/{n}/merge", json={"Do": "merge"}).status_code in (403, 405)
 
 
 @live

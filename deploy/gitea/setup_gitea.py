@@ -170,6 +170,38 @@ class GiteaAdmin:
         )  # fmt: skip
         return True
 
+    def create_scratch_repo(self, org: str, name: str) -> None:
+        """A throwaway repo with one initial commit on main (M3c: the live G4 tests run in one and
+        delete it afterwards, since Gitea refuses to delete any branch a protection rule matches)."""
+        self._ok(
+            self.api("POST", f"/orgs/{org}/repos",
+                     json={"name": name, "private": True, "auto_init": True,
+                           "default_branch": "main"}),
+            "create scratch repo",
+        )  # fmt: skip
+
+    def delete_repo(self, org: str, name: str) -> None:
+        r = self.api("DELETE", f"/repos/{org}/{name}")
+        if r.status_code != 404:
+            self._ok(r, "delete repo")
+
+    def close_pull(self, org: str, repo: str, number: int) -> None:
+        self._ok(
+            self.api("PATCH", f"/repos/{org}/{repo}/pulls/{number}", json={"state": "closed"}),
+            "close pull request",
+        )
+
+    def delete_branch(self, org: str, repo: str, branch: str) -> bool:
+        """True when the branch is gone (deleted or never there); False when Gitea refuses
+        because a protection rule matches it."""
+        r = self.api("DELETE", f"/repos/{org}/{repo}/branches/{branch}")
+        if r.status_code in (204, 404):
+            return True
+        if r.status_code == 403:
+            return False
+        self._ok(r, "delete branch")
+        return True
+
     def ensure_protection(self, org: str, name: str, admin_user: str) -> list[str]:
         have = {
             r["rule_name"]
@@ -186,6 +218,31 @@ class GiteaAdmin:
                 )
                 created.append(rule["rule_name"])
         return created
+
+
+LIVE_TEST_PREFIX = "bot/live-"
+
+
+def cleanup_live_tests(admin: GiteaAdmin, org: str, repo: str) -> dict[str, list[Any]]:
+    """Close the open PRs from `bot/live-*` branches and try to delete those branches (M3c: the
+    M4 live G4 tests left them in the job repo). Nothing else is touched."""
+    pulls = admin._ok(
+        admin.api("GET", f"/repos/{org}/{repo}/pulls", params={"state": "open", "limit": 50}),
+        "list pull requests",
+    ).json()
+    closed = []
+    for pr in pulls:
+        if pr["head"]["ref"].startswith(LIVE_TEST_PREFIX):
+            admin.close_pull(org, repo, pr["number"])
+            closed.append(pr["number"])
+    branches = admin._ok(
+        admin.api("GET", f"/repos/{org}/{repo}/branches", params={"limit": 50}), "list branches"
+    ).json()
+    deleted, protected = [], []
+    for b in (x["name"] for x in branches):
+        if b.startswith(LIVE_TEST_PREFIX):
+            (deleted if admin.delete_branch(org, repo, b) else protected).append(b)
+    return {"closed": sorted(closed), "deleted": deleted, "protected": protected}
 
 
 @dataclass
@@ -306,6 +363,10 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Gitea setup for G4 (org, bot, protection, repos)")
     ap.add_argument("--seed-job", action="append", default=[], help="dev.v1 job id to seed")
     ap.add_argument("--env-file", type=Path, default=REPO_ROOT / ".env")
+    ap.add_argument(
+        "--cleanup-live-tests", metavar="REPO",
+        help="close PRs from bot/live-* branches in REPO and try to delete those branches",
+    )  # fmt: skip
     args = ap.parse_args(argv)
     token = (
         dotenv_values(args.env_file).get("GITEA_ADMIN_TOKEN")
@@ -316,6 +377,12 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("GITEA_ADMIN_TOKEN is not set in .env (see the manual steps)")
     settings = load_settings(args.env_file)
     admin = GiteaAdmin(settings.gitea_url, token)
+    if args.cleanup_live_tests:
+        out = cleanup_live_tests(admin, settings.gitea_org, args.cleanup_live_tests)
+        print(f"closed PRs: {out['closed']}; deleted branches: {out['deleted']}")
+        if out["protected"]:
+            print(f"refused (protected; a rule matches every branch): {out['protected']}")
+        return
     report = setup_gitea(admin, settings.gitea_org, args.env_file)
     dev = load_jobs([MANIFESTS[1]])
     db = HostDB(settings.host_db_path)

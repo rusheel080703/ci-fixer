@@ -58,3 +58,22 @@ tests/test_g4_gitea_setup.py::test_live_bot_cannot_merge PASSED
 tests/test_g4_gitea_setup.py::test_live_bot_cannot_create_repo_outside_org PASSED
 
 ====================== 5 passed, 11 deselected in 12.56s ======================
+
+===== M3c rerun 2026-12-05T23:23:30+00:00 (live tests now use a throwaway repo, deleted at teardown) =====
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- D:\MSCS\Sem-3\Agentic AI\Capstone Project\ci-fixer\.venv\Scripts\python.exe
+rootdir: D:\MSCS\Sem-3\Agentic AI\Capstone Project\ci-fixer
+configfile: pyproject.toml
+plugins: anyio-4.16.0, langsmith-0.16.4
+collecting ... collected 20 items / 15 deselected / 5 selected
+
+tests/test_g4_gitea_setup.py::test_live_bot_push_to_main_refused PASSED  [ 20%]
+tests/test_g4_gitea_setup.py::test_live_bot_push_bot_branch_allowed PASSED [ 40%]
+tests/test_g4_gitea_setup.py::test_live_bot_push_other_branch_refused PASSED [ 60%]
+tests/test_g4_gitea_setup.py::test_live_bot_cannot_merge PASSED          [ 80%]
+tests/test_g4_gitea_setup.py::test_live_bot_cannot_create_repo_outside_org PASSED [100%]
+
+====================== 5 passed, 15 deselected in 16.12s ======================
+after M3c rerun: org repos ['thefuck-10', 'tornado-11']
+thefuck-10 branches ['bot/m4-thefuck-10-FULL-20261205T083945Z-068ca8', 'bot/live-merge-e26659ca', 'bot/live-test-64eea4ac', 'bot/live-merge-744bc9d1', 'bot/live-test-a2d3b1d2', 'main']
+thefuck-10 open PRs [(3, 'bot/m4-thefuck-10-FULL-20261205T083945Z-068ca8')]
