@@ -1,6 +1,7 @@
 """M3b tuning round: FULL on all 10 dev.v1 jobs, one after another, in one OpenShell sandbox.
 
     python scripts/m3b_round.py 1        # traces -> evals/traces/m3b/r1/, log -> data/m3b/r1.log
+    python scripts/m3b_round.py --series m3c 1   # M3c: evals/traces/m3c/r1/, data/m3c/r1.log
 
 Needs the executor on the host (`python -m cifixer.executor.app`), the compose Postgres, the
 `nvidia-cifixer` provider, and `cifixer-agent:dev` built at the current commit (README §8). Jobs run
@@ -52,15 +53,32 @@ def evaluation_order() -> list[str]:
     return json.loads(DEV_MANIFEST.read_text(encoding="utf-8"))["evaluation_order"]
 
 
+def round_paths(series: str, n: int) -> tuple[Path, Path, Path]:
+    """(trace dir, raw download dir, log file) for round `n` of `series`."""
+    return (
+        REPO_ROOT / "evals" / "traces" / series / f"r{n}",
+        REPO_ROOT / "data" / series / f"r{n}_raw",
+        REPO_ROOT / "data" / series / f"r{n}.log",
+    )
+
+
+def parse_args(argv: list[str]) -> tuple[str, int, list[str]]:
+    """`[--series NAME] N [job ...]` -> (series, round, jobs); series defaults to m3b."""
+    series = "m3b"
+    if argv[:1] == ["--series"]:
+        series, argv = argv[1], argv[2:]
+    if not re.fullmatch(r"[a-z0-9]+", series):
+        raise SystemExit(f"bad series name: {series!r}")
+    return series, int(argv[0]), argv[1:]
+
+
 def main() -> None:
-    n = int(sys.argv[1])
-    jobs = sys.argv[2:] or evaluation_order()
-    out_dir = REPO_ROOT / "evals" / "traces" / "m3b" / f"r{n}"
-    raw = REPO_ROOT / "data" / "m3b" / f"r{n}_raw"
-    log_path = REPO_ROOT / "data" / "m3b" / f"r{n}.log"
+    series, n, jobs = parse_args(sys.argv[1:])
+    jobs = jobs or evaluation_order()
+    out_dir, raw, log_path = round_paths(series, n)
     out_dir.mkdir(parents=True, exist_ok=True)
     raw.mkdir(parents=True, exist_ok=True)
-    name = f"m3b-r{n}"
+    name = f"{series}-r{n}"
     with log_path.open("a", encoding="utf-8") as log:
 
         def note(msg: str) -> None:
