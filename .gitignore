@@ -3,6 +3,7 @@ docs/assignment/
 
 # Secrets
 .env
+.env.approval
 
 # Runtime state and large outputs
 data/
