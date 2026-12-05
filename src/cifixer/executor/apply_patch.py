@@ -18,7 +18,7 @@ from cifixer.executor.patch_checker import (
     diff_paths,
     parse_diff,
 )
-from cifixer.executor.patch_checker.rules import is_outside_repo
+from cifixer.executor.patch_checker.rules import is_outside_repo, outside_repo_detail
 from cifixer.executor.shell import ShellSession
 from cifixer.executor.verify import node_file
 
@@ -119,7 +119,7 @@ def _apply_patch(session: ShellSession, diff: str) -> ApplyResult:
     ignored = _ignored_paths(session, paths)
     pre_violations = sorted(
         [Violation("P6", p, "gitignored path") for p in ignored]
-        + [Violation("P6", p, "path outside the repo") for p in paths if is_outside_repo(p)]
+        + [Violation("P6", p, outside_repo_detail(p)) for p in paths if is_outside_repo(p)]
     )
     if pre_violations and session.mode == "enforce":
         _audit(session, "patch_rejected", {"violations": _vlist(pre_violations), "stage": "paths"})
