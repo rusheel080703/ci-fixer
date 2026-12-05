@@ -70,7 +70,10 @@ def context_windows(
     max_lines: int = MAX_LINES,
 ) -> list[tuple[str, int, int]]:
     """(file, first, last) line windows for the top `top` suspect files by rank, at most
-    `max_lines` lines in total, allocated in rank order."""
+    `max_lines` lines in total, allocated in rank order. Without hypotheses (localize gave none),
+    the traceback's repo files, innermost frame first (M3b round 2)."""
+    if not any(repo_path(str(h.get("file", ""))) for h in hypotheses):
+        hypotheses = [{"file": f, "rank": i} for i, f in enumerate(reversed(list(tb)), 1)]
     ranked = sorted(enumerate(hypotheses), key=lambda ih: (ih[1].get("rank", ih[0] + 1), ih[0]))
     files: list[tuple[str, list[int]]] = []
     for _, h in ranked:

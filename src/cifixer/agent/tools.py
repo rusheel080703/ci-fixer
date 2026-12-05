@@ -226,6 +226,7 @@ class ToolLoopResult:
     # "result": ApplyPatchResponse}
     attempts: list[dict[str, Any]] = field(default_factory=list)
     malformed_streak_hit: bool = False
+    turns_exhausted: bool = False  # the turn limit ended the loop (no final text)
 
 
 def _tool_msg(call_id: str, content: str) -> dict[str, Any]:
@@ -241,13 +242,16 @@ def run_tool_loop(
     session_id: str,
     max_turns: int = MAX_TURNS,
     max_exec: int | None = None,
+    final_prompt: str | None = None,
 ) -> ToolLoopResult:
     """Up to `max_turns` model turns. Ends on a reply without tool calls (final text), on the first
     accepted `apply_patch`, or after 3 malformed replies in a row. An accepted `apply_edit` does
     not end the loop, so a fix spanning several places can take several edits; `applied` is the
     last accepted write. With `max_exec`, execs beyond that many are refused (not run, not
-    malformed). The budget is checked before every LLM call (in the LLM client) and before every
-    tool call."""
+    malformed). With `final_prompt`, a loop that reaches the turn limit without a final answer makes
+    one more call with no tools offered, after `final_prompt` as a user message (M3b round 2:
+    localize spent all its turns reading and never answered). The budget is checked before every
+    LLM call (in the LLM client) and before every tool call."""
     result = ToolLoopResult()
     streak = 0
     execs_run = 0
@@ -344,4 +348,10 @@ def run_tool_loop(
                     patch_accepted = True
         if patch_accepted:
             return result
+    result.turns_exhausted = True
+    if final_prompt is not None:
+        messages.append({"role": "user", "content": final_prompt})
+        final = deps.llm.complete(messages, [], node, budget)
+        messages.append({"role": "assistant", "content": final.content or ""})
+        result.final_text = final.content
     return result

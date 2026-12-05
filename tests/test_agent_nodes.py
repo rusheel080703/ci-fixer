@@ -500,3 +500,33 @@ def test_localize_parses_lines(tmp_path: Path) -> None:
     hyps = rig.run("localize")["hypotheses"]
     assert hyps[0]["lines"] == [3, 5]
     assert hyps[1]["lines"] == []
+
+
+# ---- M3b round 2: localize always answers ---------------------------------------------------------
+
+
+def test_localize_turn_limit_forces_json_answer(tmp_path: Path) -> None:
+    turns = [reply(None, [_call("exec", argv=["ls"])]) for _ in range(8)]
+    rig = Rig(tmp_path, [*turns, reply(HYP)], execs=[exec_out("x")] * 8)
+    tools_seen: list[list] = []
+    orig = rig.llm.complete
+
+    def spy(messages, tools, node, budget):  # noqa: ANN001, ANN202
+        tools_seen.append(tools)
+        return orig(messages, tools, node, budget)
+
+    rig.llm.complete = spy  # type: ignore[method-assign]
+    update = rig.run("localize")
+    assert update["hypotheses"][0]["file"] == "pkg/mod.py"
+    assert tools_seen[-1] == [] and len(tools_seen) == 9
+    _, last = rig.llm.seen[-1]
+    assert last[-1]["role"] == "user" and "turn limit" in last[-1]["content"].lower()
+    rig.llm.assert_done()
+
+
+def test_localize_answer_within_turns_makes_no_extra_call(tmp_path: Path) -> None:
+    rig = Rig(
+        tmp_path, [reply(None, [_call("exec", argv=["ls"])]), reply(HYP)], execs=[exec_out("x")]
+    )
+    rig.run("localize")
+    assert len(rig.llm.seen) == 2

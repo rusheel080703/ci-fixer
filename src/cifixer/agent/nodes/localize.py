@@ -11,6 +11,10 @@ from cifixer.agent.state import Deps, RunState
 from cifixer.agent.tools import EXEC_TOOL, run_tool_loop
 
 MAX_LINES_PER_FILE = 10
+FINAL_PROMPT = (
+    "Turn limit reached: no more tool calls. Reply now with the JSON object only, "
+    'in the format asked above: {"hypotheses": [...]}.'
+)
 
 
 def _hypotheses(text: str | None) -> list[dict[str, Any]]:
@@ -36,7 +40,10 @@ def _hypotheses(text: str | None) -> list[dict[str, Any]]:
 
 def localize(state: RunState, deps: Deps, budget: Budget) -> dict[str, Any]:
     messages = build_messages("localize", state, deps.job)
-    res = run_tool_loop("localize", messages, [EXEC_TOOL], deps, budget, state["session_id"])
+    res = run_tool_loop(
+        "localize", messages, [EXEC_TOOL], deps, budget, state["session_id"],
+        final_prompt=FINAL_PROMPT,
+    )  # fmt: skip
     hypotheses = _hypotheses(res.final_text)
     deps.trace.emit("node_output", node="localize", data={"hypotheses": hypotheses})
     update: dict[str, Any] = {"hypotheses": hypotheses, "budget": budget.as_state()}

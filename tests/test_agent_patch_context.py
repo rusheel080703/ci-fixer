@@ -102,3 +102,12 @@ def test_load_context_empty_without_windows(tmp_path: Path) -> None:
     )  # fmt: skip
     assert load_code_context(state, deps, budget) == ""
     assert ex.calls == []
+
+
+def test_windows_fall_back_to_traceback_files() -> None:
+    # M3b round 2: localize gave no hypotheses -> the traceback's repo files, innermost first.
+    assert context_windows([], {"a.py": [10], "b.py": [20]}) == [("b.py", 1, 40), ("a.py", 1, 30)]
+
+
+def test_no_windows_without_hypotheses_or_traceback() -> None:
+    assert context_windows([], {}) == []
