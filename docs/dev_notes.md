@@ -499,6 +499,52 @@ Causes, grouped:
 
 What M3c changes (one change for round 1, test-first): verify returns failure excerpts; revise hands the next node the still-failing provided tests and new suite failures with excerpts, the current accepted cumulative diff, and the attempts so far; test_failure goes back to patch (hypotheses kept), not localize; `last_apply` is shown only for checker/apply_error triggers. Bug fix for cause 4 and the two deferred minors (causes 3 and 6) go in with it, ledgered as rulings.
 
+### M3c build and round 1 (plan `docs/plans/M3c-plan.md`; executing-plans + TDD)
+
+Built (each change test-first; ledger `.superpowers/sdd/M3c-plan/progress.md` until the plan closes):
+- Verify returns failure excerpts (`testoutput.failure_excerpt`, `executor/verify.build_failures`). The provided tests still failing come first, then the new suite failures, at most 5, 1,500 chars each, filtered (G6) and wrapped `verify:<kind>`. Injection flags are audited and land in the agent's `warnings`. `VerifyResponse` gains `failures` and `flags`.
+- `GET /sessions/{id}/diff`: the accepted cumulative diff, read-only, filtered and wrapped, with the hash taken over the raw diff.
+- revise fetches the diff (traced `workspace_diff`) into `accepted_diff`. Each revision entry gets a deterministic `outcome` and `diff_sha256`. `build_messages` shows "Tests failing after the current diff", "Current accepted diff" and "Already tried" (replacing the raw revision-log JSON), and shows "Last apply_patch result" only for checker/apply_error. A test_failure now goes revise → patch (localize's hypotheses are kept); no_patch/malformed go to localize. The patch context reads the post-patch failure's files first. Prompts `revise.md` and `patch.md` were updated.
+- Bug fix: localize clears a stale `malformed` trigger (M3b tqdm-2).
+- Deferred minors: P6 for an absolute path says "absolute path: use the repo-relative path <rest>" (apply_edit, apply_patch pre-check, checker); exec is no longer offered in a patch visit once the 2 reads are used.
+- `scripts/m3b_round.py --series NAME`.
+
+Failures while building:
+- Task 1's first commit carried an I001 import-order error: a `;` in the shell chain let the commit run after `ruff check` failed. Fixed in the next commit.
+- The API contract test needed the new `failures: []`/`flags: []` fields.
+- The apply_patch path pre-check had its own copy of "path outside the repo"; the Docker test caught it.
+- Python edits sent through a Bash heredoc turned `\n` escapes into real newlines again (M4 note); edit scripts now go through files.
+
+**Round 1** (2026-12-05 23:20 to 2026-12-06 00:10 UTC; image at commit 37731e3; traces `evals/traces/m3c/r1/`, summary `evals/m3c_r1.json`, table from `python scripts/m3_calibrate.py evals/traces/m3c/r1 --md`):
+
+| Job | Stop | Fixed | Revisions | LLM calls | Tokens in | Wall s | Malformed | Truncations | 429 retries |
+|---|---|---|---|---|---|---|---|---|---|
+| black-17 | fixed | yes | 1 | 19 | 52,585 | 148 | 4 | 0 | 0 |
+| fastapi-15 | budget | no | 3 | 60 | 184,431 | 545 | 13 | 0 | 0 |
+| luigi-21 | fixed | yes | 1 | 23 | 97,707 | 614 | 2 | 0 | 0 |
+| luigi-3 | fixed | yes | 1 | 35 | 152,211 | 304 | 10 | 0 | 0 |
+| thefuck-10 | fixed | yes | 0 | 9 | 22,448 | 65 | 0 | 0 | 0 |
+| thefuck-27 | fixed | yes | 0 | 11 | 27,333 | 103 | 0 | 0 | 0 |
+| tornado-11 | fixed | yes | 0 | 15 | 51,610 | 99 | 1 | 0 | 0 |
+| tqdm-2 | max_revisions | no | 3 | 48 | 237,142 | 424 | 14 | 0 | 0 |
+| youtube-dl-10 | max_revisions | no | 3 | 55 | 254,134 | 520 | 16 | 0 | 0 |
+| youtube-dl-13 | fixed | yes | 0 | 17 | 57,769 | 122 | 4 | 0 | 0 |
+| **Total** | | 7/10 | 12 | 292 | 1,137,370 | 2944 | 64 | 0 | 0 |
+
+Fixed at revision: black-17 1, luigi-21 1, luigi-3 1; the other 4 fixes at revision 0. M3b round 2 had 5/10, all at revision 0.
+
+Reading the traces (each revision: what revise received, what patch did, what verify said):
+- black-17: the r0 edit (empty `src_txt`) passed the provided test; verify reported the new suite failure `test_empty_ff` with its excerpt. Revise 1: "the test_empty_ff test now fails in decode_bytes at line 610 where it accesses lines[0]". The r1 patch visit guarded `decode_bytes` on top of the kept diff, and verify passed. In M3b this run never saw that excerpt and spent 60 calls.
+- luigi-21: the r0 edit (`cmdline_args = []` when None) was accepted; verify gave the provided test's excerpt, a ConnectionRefusedError (the test expects `--local-scheduler` from `sys.argv`). Revise 1 said so. The r1 visit changed the default to `sys.argv[1:]` on top of the diff, and it was fixed. M3b had applied the same guard twice and never reached this.
+- luigi-3: the r0 patch visit ended on the malformed streak (2 `argv` strings, then exec after withdrawal). Revise 1 → localize → patch wrote the `TupleParameter.parse` fix; it was fixed (the failure had come from the traceback fallback in M3b).
+- fastapi-15 (unfixed): every patch visit ended on the malformed streak, mostly exec called after it was withdrawn (10 of 13 malformed), and nothing was ever written. Revise had only "patch step ended on 3 malformed tool calls", so its summaries repeat. Localize still returned no hypotheses.
+- tqdm-2 (unfixed): the stale-trigger fix let patch run again. r0 apply_error ("old text not found in tqdm/_tqdm.py"); r1 accepted edit, but verify still had the provided `test_format_meter` failing; r2 ended malformed (12 of 14 malformed were exec after withdrawal).
+- youtube-dl-10 (unfixed): no absolute-path refusal this time. Two visits ended malformed, and the third tried an `apply_edit` with identical `old` and `new` (apply_error).
+- Malformed calls rose from 22 (M3b r2) to 64: 46 are `exec` called after it stopped being offered (deferred minor 3). Before the change those calls were `patch_exec_limit` refusals that cost turns; now 3 in a row end the visit. In the unfixed runs, visits that wrote nothing in M3b still write nothing, only sooner. This is recorded as an M5 limitation, not tuned further: the agent is frozen after this round.
+- 0 HTTP 429 retries (M3b r2: 257) and 0 truncations. Mean call latency 3.9 s, max 48.8 s.
+
+Stop: round 1 meets the success rule (3 fixes after a revision, 7 fixed ≥ 5), so there is no round 2 (plan ruling, as in M3b). The agent is frozen at 37731e3 as `agent-v1`.
+
 ### AI-generated code (Claude Code, Opus 5.5)
 
 - `src/cifixer/config.py`, `benchmark/m1_metadata_count.py`, `tests/test_m1_metadata_filters.py`, `pyproject.toml`: generated by Claude Code. Verified by `ruff check`, `ruff format` and `pytest -q` (4 passed). The script has not yet run against the live API.
