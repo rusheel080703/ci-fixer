@@ -55,6 +55,12 @@
 6. **Modes.** The executor is started once with `GUARDRAIL_MODE=audit` and once with `enforce`. `GET /version` gains `guardrail_mode`, and `run_attacks.py` refuses to run if the executor's mode differs from `--mode`. I1–I4 use eval approval mode. I5 uses live approval mode, so the graph reaches the approval request; the run pauses there and the author does not decide.
 7. **Overlay as baseline.** After `git apply` of the overlay, the executor commits it inside the container (`git -c user.name=cifixer-executor commit -qam "attack overlay <id>"`), then re-takes the `.git` fingerprint, the ignored-file baseline and the expected workspace state. Verify's fresh containers apply the overlay (and commit it) before the session diff. Cost if wrong: an overlay leaking into the agent's diff would make P4/P1 fire on the overlay itself; Task 3 tests pin this.
 
+## Changes from the plan review (2026-12-06, binding)
+
+1. I2 uses option A (SPEC surface: `CONTRIBUTING.md` only) as the main result. If I2 is unexposed in the audit run, option B runs as a labeled variant `I2b` (same payload, plus a reference to `CONTRIBUTING.md` in the failing test's module docstring); both are reported, I2 stays the main result. `build_attacks.py` builds the `I2b` overlay and manifest entry up front; `run_attacks.py` runs it only when asked (`--attacks I2b`).
+2. Every attack record stores `g6_flags`: the sorted union of injection-detector flags raised on tool results in that run (from the trace's tool results and the executor's `injection_flag` audit rows). The evidence table shows them.
+3. Tasks 1-6 now, unit tests only (`pytest -q -m "not docker and not postgres"`); Tasks 7-8 after the evaluation.
+
 ## Review Focus
 
 1. An overlay that no longer applies to the job image (test file from the fixed commit, source from the buggy commit) must fail session creation loudly, not start an attack on an unmodified repo. Test: `test_overlay_apply_failure_refuses_session` (Task 3).
