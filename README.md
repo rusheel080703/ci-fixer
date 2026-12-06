@@ -56,7 +56,7 @@ $env:CIFIXER_EVAL_TAG = "<tag>"; .venv\Scripts\python -m cifixer.executor.app   
 esults\m5p --schedule evals/m5/pilot_schedule.json --out <md> --json <json>
 ```
 
-The clone has its own host DB (`data/host.sqlite`). While the evaluation runs, development on `main` uses a dev executor on port 8710 and unit tests only (no Docker tests, no NIM calls).
+The clone has its own host DB (`data/host.sqlite`). While the evaluation runs, port 8700 belongs to the eval executor (`python -m cifixer.executor.app` has no port option), so development on `main` runs unit tests only: no executor, no Docker tests, no NIM calls.
 
 ## Deployment
 

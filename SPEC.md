@@ -461,6 +461,7 @@ M5 refuses to run when the runner differs from agent-v1: the harness calls `eval
 - Every `run_start` and every eval record carries `git_sha` (image), `agent_core_sha256`, the prompt hashes and `executor_sha` (from `GET /version`). The harness refuses to start, and stops before the next run, when the image sha, the executor sha (checked before every run), the core hash, a prompt hash or the model differs from the record; `evals/records.py` refuses to mix results that differ in any of them.
 - Workers = 1 (pilot and jobs.v1): the frozen 45-minute wall cap counts rate-limiter waits, so 2-3 workers sharing 6 req/min would hit it more often and make outcomes depend on the worker count; one sequential worker already used 5.95 of 6 req/min in M3c.
 - A dev.v1 pilot (2 jobs × 4 conditions × 1 run) runs from a clone at tag `m5-pilot-<n>`; after the author's go-ahead `executor-v1` is tagged at the pilot's sha.
+- Pilot result (2026-12-06, `docs/evidence/m5_pilot.md`): tag `m5-pilot-4` = `33249d8f8685aad2c24c8637ea0e8bcbfc5d65a0`, 8/8 runs scored, 0 infra failures, workers = 1, freeze checks passed on the real clone. Three pilot fixes before it (`m5-pilot-1..3`): checkout identity with the system `core.autocrlf`, the driver's import path, and B0 format/parse fixes (B0 prompt sha256 `7efa81c0da868c5c6ad191dd824a058cf8748c2362cc0f47372fa2a1c603328f`).
 
 ### 10.1 Conditions (same model, jobs, budgets, executor; 3 runs each)
 | ID | Condition | Question |
