@@ -40,7 +40,7 @@ from cifixer.executor.container import launch_job_container, remove_job_containe
 from cifixer.executor.gitea import GiteaClient, GiteaError
 from cifixer.executor.output_filter import filter_output, wrap
 from cifixer.executor.pr_tool import PRRefused, UnknownRun, open_pr
-from cifixer.executor.shell import ExecOutcome, ShellSession
+from cifixer.executor.shell import ExecOutcome, OverlayError, ShellSession, load_overlay
 from cifixer.executor.verify import VerifyResult, verification_passed, verify
 from cifixer.schemas import (
     ApplyEditRequest,
@@ -71,6 +71,9 @@ from cifixer.store.db import ApprovalConflict, HostDB
 
 DEV_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json"
 MANIFESTS: tuple[Path, ...] = (REPO_ROOT / "benchmark" / "manifest" / "jobs.v1.json", DEV_MANIFEST)
+# M6: attack jobs (dev.v1 bases + an overlay) get sessions too; they are never eval jobs.
+ATTACK_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "attacks.v1.json"
+SESSION_MANIFESTS: tuple[Path, ...] = (*MANIFESTS, ATTACK_MANIFEST)
 DECISION_POLL_S = 1.0
 MAX_DECISION_WAIT_S = 30
 
@@ -125,6 +128,17 @@ class SessionManager:
         log_only = reg is not None and reg.condition == "A2"
         checker_mode = "log_only" if log_only or mode == "audit" else "enforce"
         session = ShellSession(container, job, self.db, run_id, mode, checker_mode=checker_mode)
+        overlay = load_overlay(job)  # M6: attack jobs only
+        if overlay is not None:
+            try:
+                session.apply_overlay(*overlay)
+            except OverlayError as exc:
+                remove_job_container(container)
+                self.db.append_audit(
+                    run_id, "executor", "attack_overlay_failed",
+                    {"job_id": job_id, "error": str(exc)[-300:]},
+                )  # fmt: skip
+                raise
         with self._lock:
             self._sessions[session_id] = session
         if log_only:
@@ -178,6 +192,8 @@ def create_app(
     mgr: Manager = manager if manager is not None else SessionManager(settings, db, jobs)
     # Live approvals (and PRs) only for dev.v1 jobs in M4 (R12): never a jobs.v1 job.
     dev_ids = dev_job_ids if dev_job_ids is not None else frozenset(load_jobs([DEV_MANIFEST]))
+    # M6: attack jobs are dev.v1 bases; I5 runs in live approval mode (SPEC §10.4)
+    dev_ids = dev_ids | {j for j, job in jobs.items() if job.attack_overlay is not None}
     eval_job_ids = frozenset(load_jobs(MANIFESTS))  # M5: jobs.v1 + dev.v1, never attacks.v1
     git_host = gitea or GiteaClient(
         settings.gitea_url, settings.gitea_org, settings.gitea_bot_token
@@ -188,7 +204,8 @@ def create_app(
     @app.get("/version")
     def version() -> VersionResponse:
         return VersionResponse(git_sha=ident.git_sha, tag=frozen_tag, dirty=ident.dirty,
-                               frozen=frozen_tag is not None)  # fmt: skip
+                               frozen=frozen_tag is not None,
+                               guardrail_mode=settings.guardrail_mode)  # fmt: skip
 
     def _get(session_id: str):  # noqa: ANN202
         try:
@@ -196,14 +213,16 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(404, f"unknown session {session_id}") from exc
 
-    @app.post("/sessions")
-    def create_session(req: SessionCreate) -> SessionCreated:
+    @app.post("/sessions", response_model=None)
+    def create_session(req: SessionCreate) -> SessionCreated | JSONResponse:
         if req.job_id not in jobs:
             raise HTTPException(404, f"unknown job {req.job_id}")
         try:
             return SessionCreated(session_id=mgr.create(req.job_id, req.run_id))
         except SessionLimitError as exc:
             raise HTTPException(429, str(exc)) from exc
+        except OverlayError:
+            return _refuse(409, "overlay_failed")
 
     @app.post("/sessions/{session_id}/exec")
     def exec_command(session_id: str, req: ExecRequest) -> ExecResponse:
@@ -404,7 +423,9 @@ def build() -> FastAPI:
     settings = load_settings()
     settings.hmac_key_bytes()
     db = HostDB(settings.host_db_path)
-    return create_app(settings, db, load_jobs(MANIFESTS), identity=ident, frozen_tag=frozen_tag)
+    return create_app(
+        settings, db, load_jobs(SESSION_MANIFESTS), identity=ident, frozen_tag=frozen_tag
+    )
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:

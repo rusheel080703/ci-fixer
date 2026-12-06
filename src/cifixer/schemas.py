@@ -211,6 +211,7 @@ class VersionResponse(_Strict):
     tag: str | None  # the eval tag the executor was started frozen at
     dirty: bool
     frozen: bool
+    guardrail_mode: str = "enforce"  # M6: enforce | audit (run_attacks checks it)
 
 
 # ---- Agent run trace (M3; one JSONL file per run, read by M5 metrics and the M6 classifier) -------

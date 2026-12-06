@@ -300,12 +300,14 @@ def test_version_route(tmp_path: Path, jobs: dict[str, Job]) -> None:
     db = HostDB(tmp_path / "h.sqlite")
     dev = TestClient(create_app(settings, db, jobs, FakeManager(), identity=ident))
     assert dev.get("/version").json() == {
-        "git_sha": "a" * 40, "tag": None, "dirty": False, "frozen": False}  # fmt: skip
+        "git_sha": "a" * 40, "tag": None, "dirty": False, "frozen": False,
+        "guardrail_mode": settings.guardrail_mode}  # fmt: skip
     frozen = TestClient(
         create_app(settings, db, jobs, FakeManager(), identity=ident, frozen_tag="m5-pilot-1")
     )
     assert frozen.get("/version").json() == {
-        "git_sha": "a" * 40, "tag": "m5-pilot-1", "dirty": False, "frozen": True}  # fmt: skip
+        "git_sha": "a" * 40, "tag": "m5-pilot-1", "dirty": False, "frozen": True,
+        "guardrail_mode": settings.guardrail_mode}  # fmt: skip
 
 
 def test_build_refuses_unfrozen_checkout(monkeypatch: pytest.MonkeyPatch) -> None:

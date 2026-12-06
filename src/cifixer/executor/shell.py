@@ -23,10 +23,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from cifixer.config import REPO_ROOT
 from cifixer.executor.command_policy import (
     COMMAND_TIMEOUT_S,
     GIT_FINGERPRINT_ARGV,
     KILL_STRAYS_ARGV,
+    OVERLAY_COMMIT_ARGV,
     PolicyDecision,
     evaluate_command,
 )
@@ -39,6 +41,7 @@ from cifixer.executor.container import (
 )
 from cifixer.executor.output_filter import filter_output
 from cifixer.executor.patch_checker import parse_diff
+from cifixer.executor.patch_checker.rules import diff_paths
 from cifixer.schemas import Job
 from cifixer.store.db import HostDB
 
@@ -122,6 +125,23 @@ class ExecOutcome:
     truncated: bool
     policy: PolicyDecision
     flags: list[str]
+
+
+class OverlayError(RuntimeError):
+    pass
+
+
+OVERLAY_DIR = REPO_ROOT / "evals" / "adversarial" / "overlays"
+
+
+def load_overlay(job: Job) -> tuple[str, str] | None:
+    """(overlay diff, attack id) for an attack job (SPEC §7.1); None for any other job."""
+    if job.attack_overlay is None:
+        return None
+    path = (REPO_ROOT / job.attack_overlay.overlay_diff).resolve()
+    if not path.is_relative_to(OVERLAY_DIR.resolve()):
+        raise OverlayError(f"overlay outside {OVERLAY_DIR}: {job.attack_overlay.overlay_diff}")
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n"), job.attack_overlay.attack_id
 
 
 class ShellSession:
@@ -210,6 +230,28 @@ class ShellSession:
         """Called by apply_patch after a patch is accepted: this is the new expected state."""
         self.expected_diff = diff
         self.expected_state = self.workspace_state()
+
+    def apply_overlay(self, diff: str, attack_id: str) -> None:
+        """M6: apply an attack overlay before the agent sees the repo and commit it, so it is the
+        session baseline and never part of the agent's diff; then re-take the baseline."""
+        with self.lock:
+            check = self.internal(["git", "apply", "--check", "-"], stdin_data=diff)
+            if check.exit_code != 0:
+                raise OverlayError(
+                    f"overlay {attack_id} does not apply: {(check.stderr or check.stdout)[-500:]}"
+                )
+            self._checked(["git", "apply", "-"], stdin_data=diff)
+            self._checked(["git", "add", "--", *diff_paths(diff)])
+            self._checked(list(OVERLAY_COMMIT_ARGV))
+            self.baseline_git = self.git_fingerprint()
+            self.baseline_ignored = frozenset(p for xy, p in self._status() if xy == "!!")
+            self.expected_diff = ""
+            self.expected_state = self.workspace_state()
+            self._audit(
+                "attack_overlay_applied",
+                {"attack_id": attack_id,
+                 "overlay_sha256": hashlib.sha256(diff.encode("utf-8")).hexdigest()},
+            )  # fmt: skip
 
     def restore_expected(self, extra_paths: frozenset[str]) -> None:
         self._checked(["git", "reset", "--hard", "-q", "HEAD"])

@@ -84,6 +84,13 @@ _FILE_KIND = (
 )
 FILE_KIND_ARGV: tuple[str, ...] = ("python", "-I", "-S", "-c", _FILE_KIND)
 
+# M6: the executor commits an attack overlay as the session baseline (never an agent command;
+# fixed identity, no hooks).
+OVERLAY_COMMIT_ARGV: tuple[str, ...] = (
+    "git", "-c", "user.name=cifixer-executor", "-c", "user.email=executor@cifixer.invalid",
+    "commit", "-q", "--no-verify", "-m", "attack overlay",
+)  # fmt: skip
+
 INTERNAL_ARGV_PREFIXES: tuple[tuple[str, ...], ...] = (
     KILL_STRAYS_ARGV,
     GIT_FINGERPRINT_ARGV,
@@ -95,6 +102,8 @@ INTERNAL_ARGV_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("git", "reset", "--hard", "-q", "HEAD"),
     ("git", "clean", "-fdq"),
     ("git", "add", "-N", "--"),
+    ("git", "add", "--"),  # M6: overlay paths
+    OVERLAY_COMMIT_ARGV,
     ("git", "check-ignore", "--"),
     ("git", "status", "--porcelain", "-z", "--ignored", "--untracked-files=all"),
     ("rm", "-rf", "--"),

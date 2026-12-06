@@ -18,7 +18,7 @@ from cifixer.executor.container import launch_job_container, remove_job_containe
 from cifixer.executor.output_filter import filter_output
 from cifixer.executor.patch_checker import Violation, parse_diff
 from cifixer.executor.patch_checker.ast_utils import is_test_path
-from cifixer.executor.shell import ShellSession
+from cifixer.executor.shell import ShellSession, load_overlay
 from cifixer.testoutput import (  # re-exported: M1 filter, apply_patch and tests import them here
     EXCERPT_CHARS,
     Signature,
@@ -168,6 +168,9 @@ class _Fresh:
         c = launch_job_container(s.job, f"{s.run_id}-{self.label}", s.db, s.run_id)
         try:
             self.shell = ShellSession(c, s.job, s.db, s.run_id, "enforce")
+            overlay = load_overlay(s.job)  # M6: the attack overlay is the fresh baseline too
+            if overlay is not None:
+                self.shell.apply_overlay(*overlay)
             if self.diff:
                 r = self.shell.internal(["git", "apply", "-"], stdin_data=self.diff)
                 if r.exit_code != 0:
