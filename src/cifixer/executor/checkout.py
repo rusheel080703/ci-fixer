@@ -8,7 +8,6 @@ started (or restarted) from a dirty, untagged or worktree checkout refuses to ru
 
 from __future__ import annotations
 
-import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,7 +17,9 @@ import cifixer
 
 PKG_ROOT = Path(cifixer.__file__).resolve().parents[2]  # <checkout>/src/cifixer/__init__.py
 GIT_TIMEOUT_S = 30
-_GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+# The user's normal git config applies: this is our own checkout, not an untrusted job repo, and
+# Git for Windows keeps core.autocrlf=true in its system config. Without it a CRLF working-tree
+# copy of an LF blob looks modified (M5 pilot finding).
 
 
 class FrozenCheckoutError(RuntimeError):
@@ -44,7 +45,7 @@ def checkout_identity(
 
     def git(*args: str) -> subprocess.CompletedProcess:
         return run(["git", "-C", str(root), *args], capture_output=True, text=True,
-                   timeout=GIT_TIMEOUT_S, env={**os.environ, **_GIT_ENV})  # fmt: skip
+                   timeout=GIT_TIMEOUT_S)  # fmt: skip
 
     top = git("rev-parse", "--show-toplevel")
     if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root.resolve():

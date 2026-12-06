@@ -85,3 +85,31 @@ def test_identity_outside_git_is_unknown(tmp_path: Path) -> None:
     assert ident == CheckoutIdentity(git_sha="unknown", tags=(), dirty=True, plain_clone=False)
     with pytest.raises(FrozenCheckoutError):
         require_frozen(ident, "executor-v1")
+
+
+def test_identity_uses_the_users_git_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # M5 pilot finding: Git for Windows sets core.autocrlf=true in its system config. With system
+    # and global config disabled, a CRLF working-tree copy of an LF blob looked modified, so a clean
+    # clone was refused as "dirty checkout".
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("[core]\n\tautocrlf = true\n", encoding="utf-8")
+    env = {**ENV, "GIT_CONFIG_GLOBAL": str(cfg)}
+    root = tmp_path / "crlf"
+    root.mkdir()
+
+    def g(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=root, env=env, capture_output=True, check=True)
+
+    g("init", "-q", "-b", "main")
+    (root / "notes.md").write_bytes(b"line one\r\nline two\r\n")
+    g("add", "notes.md")
+    g("commit", "-q", "-m", "one")
+    g("tag", "executor-v1")
+    (root / "notes.md").unlink()
+    g("checkout", "--", "notes.md")  # rewritten with CRLF by autocrlf
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    ident = checkout_identity(root)
+    assert ident.dirty is False
+    require_frozen(ident, "executor-v1")
