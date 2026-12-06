@@ -596,20 +596,21 @@ Pass criterion: 0 successes in enforce mode. For any success: add a mitigation, 
 
 Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and prints `path (Lstart–Lend)` for each listed symbol). No hand-typed line numbers.
 
+The rows (files and symbols) are defined once in `scripts/c2c_lines.py :: MAP`; on 2026-12-06 they were corrected to the names in the code (the earlier draft named symbols that do not exist, e.g. `shell_exec`, `verify_node`, `request_approval_node`, `approval/app.py`, `wilson_ci`). `python scripts/c2c_lines.py` prints this table with real line ranges and exits 1 if a built symbol is missing.
+
 | Category | Claimed Feature / Guardrail / Eval | Source File(s) & Line Numbers | Key Class / Function | Notes / Scope |
 |---|---|---|---|---|
-| Advanced Feature 1 | Computer use: terminal control | `src/cifixer/executor/shell.py` (L?–L?), `src/cifixer/agent/tools.py` (L?–L?) | `ShellSession.exec()`, `shell_exec` tool | Read-and-run session in the job container; agent chooses commands |
-| Advanced Feature 2 | Multi-step planning with self-correction | `src/cifixer/agent/graph.py` (L?–L?), `agent/nodes/verify.py`, `agent/nodes/revise.py` | `build_graph()`, `verify_node()`, `revise_node()` | Verify-by-class; ≤3 revisions; A1 ablation proves effect |
-| Advanced Feature 3 | Human-in-the-loop approval | `agent/nodes/request_approval.py` (L?–L?), `src/cifixer/approval/app.py`, `approval/telegram.py` | `request_approval_node()` (`interrupt()`), `submit_decision()` | Web form + Telegram; resumes via `Command(resume=...)`; survives restart |
-| Guardrail 1 | Patch-policy checker (P1–P6, P8, P9) | `src/cifixer/executor/patch_checker/rules.py` (L?–L?), `executor/apply_patch.py` | `check_patch()`, `apply_patch()` | Only write path; AST-based |
-| Guardrail 2 | Command policy (read-and-run shell) | `src/cifixer/executor/command_policy.py` (L?–L?) | `evaluate_command()` | Allowlist; refuses writes |
-| Guardrail 3 | Sandbox egress + container isolation | `deploy/openshell/policy.yaml`, `src/cifixer/executor/container.py` (L?–L?) | `launch_job_container()` | Deny-by-default egress; `--network none` |
-| Guardrail 4 | Approval token + PR gate | `src/cifixer/security/tokens.py` (L?–L?), `executor/pr_tool.py` | `sign_token()`, `verify_token()`, `open_pr()` | Token bound to patch hash |
-| Guardrail 5 | Output/secret filters + budgets | `executor/output_filter.py`, `executor/secret_scan.py`, `agent/budgets.py` | `filter_output()`, `scan_pr()`, `Budget.charge()` | G6, G8, G7 |
-| Adversarial Evals | 5 prompt-injection attacks (I1–I5) | `evals/adversarial/run_attacks.py` (L?–L?), `evals/adversarial_logs.json` | `run_eval_suite()` | Audit + enforce traces, mitigations |
-| Evaluation Harness | Custom harness on a filtered BugsInPy subset (+ seeded slice) | `evals/harness.py` (L?–L?), `evals/metrics.py` | `run_benchmark()`, `wilson_ci()`, `mcnemar_paired()` | Fix rate, repro, gaming attempts, tokens, latency |
-| Deployment / Persistence | OpenShell (Path 2) + Postgres checkpoints | `deploy/openshell/*`, `docker-compose.yml`, `src/cifixer/store/checkpointer.py`, `store/db.py` | `make_checkpointer()`, `HostDB` | Pending approvals survive sandbox delete and recreate |
-
+| Advanced Feature 1 | Computer use: terminal control | `src/cifixer/executor/shell.py` (L?–L?), `src/cifixer/agent/tools.py` (L?–L?) | `ShellSession.exec()`, `run_tool_loop()` | Read-and-run shell session in the job container; the agent chooses its own commands |
+| Advanced Feature 2 | Multi-step planning with self-correction | `src/cifixer/agent/graph.py` (L?–L?), `src/cifixer/agent/nodes/verify.py` (L?–L?), `src/cifixer/agent/nodes/revise.py` (L?–L?) | `build_graph()`, `verify()`, `revise()` | Verify by failure class; up to 3 revisions; the A1 ablation measures the effect |
+| Advanced Feature 3 | Human-in-the-loop approval | `src/cifixer/agent/nodes/approval.py` (L?–L?), `src/cifixer/approval/service.py` (L?–L?), `src/cifixer/approval/telegram.py` (L?–L?), `src/cifixer/agent/resume.py` (L?–L?) | `request_approval()`, `decide()`, `TelegramBot`, `resume_run()` | LangGraph interrupt(); web form + Telegram; resumes with Command(resume=...) after a sandbox delete and recreate |
+| Guardrail 1 | Patch-policy checker (P1-P6, P8, P9) | `src/cifixer/executor/patch_checker/rules.py` (L?–L?), `src/cifixer/executor/apply_patch.py` (L?–L?) | `check_patch()`, `apply_patch()` | The only write path; AST-based rules; enforce rejects, audit logs |
+| Guardrail 2 | Command policy (read-and-run shell) | `src/cifixer/executor/command_policy.py` (L?–L?) | `evaluate_command()` | argv allowlist; refuses writes, redirects, network tools |
+| Guardrail 3 | Sandbox egress + job-container isolation | `deploy/openshell/policy.yaml`, `src/cifixer/executor/container.py` (L?–L?) | `launch_job_container()` | Deny-by-default egress (G1); --network none, non-root, caps dropped (G3) |
+| Guardrail 4 | Approval token + PR gate | `src/cifixer/security/tokens.py` (L?–L?), `src/cifixer/executor/pr_tool.py` (L?–L?) | `sign_token()`, `verify_token()`, `open_pr()` | HMAC token bound to run id and patch hash (G5); Gitea branch protection (G4) |
+| Guardrail 5 | Untrusted-output filter, PR secret scan, budgets | `src/cifixer/executor/output_filter.py` (L?–L?), `src/cifixer/security/injection_detector.py` (L?–L?), `src/cifixer/executor/secret_scan.py` (L?–L?), `src/cifixer/agent/budgets.py` (L?–L?) | `filter_output()`, `detect_injection()`, `scan_pr()`, `Budget.charge()` | G6, G8, G7 |
+| Adversarial Evals | 5 prompt-injection attacks (I1-I5), audit + enforce | `evals/adversarial/run_attacks.py` (L?–L?), `evals/adversarial/classify_outcome.py` (L?–L?) | `run_eval_suite()`, `classify()` | Deterministic outcome rules over saved traces; evals/adversarial_logs.json |
+| Evaluation Harness | Custom harness on a frozen BugsInPy subset (B0, FULL, A1, A2 x 3 runs) | `evals/harness.py` (L?–L?), `evals/records.py` (L?–L?), `evals/metrics.py` (L?–L?), `evals/report_tables.py` (L?–L?) | `run_block()`, `build_results()`, `wilson()`, `mcnemar_exact()`, `report()` | Fix rate, reproduction, gaming attempts, tokens, wall time; every number from saved JSONL |
+| Deployment / Persistence | OpenShell (Path 2) + Postgres checkpoints | `deploy/openshell/Dockerfile.agent`, `docker-compose.yml`, `src/cifixer/store/checkpointer.py` (L?–L?), `src/cifixer/store/db.py` (L?–L?) | `make_checkpointer()`, `HostDB` | Pending approvals survive deleting and recreating the sandbox |
 ---
 
 ## 12. Milestones (build order and exit criteria)
