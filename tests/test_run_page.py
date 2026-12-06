@@ -1,0 +1,241 @@
+"""M7 run page served by the approval service: GET /runs/{run_id}, GET /approvals/{run_id} (same
+page) and GET /runs/{run_id}/live.json. The POST decision route, form token and Origin check are
+unchanged (tests/test_approval_service.py runs unmodified)."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cifixer.approval.config import ApprovalSettings
+from cifixer.approval.run_view import TraceUnavailable
+from cifixer.approval.service import TEMPLATE_DIR, create_app, form_token
+from cifixer.store.db import HostDB
+from tests.conftest import REPO
+
+KEY = b"k" * 32
+FIXTURE = REPO / "tests" / "fixtures" / "demo" / "trace_excerpt.jsonl"
+EVENTS = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+RUN = EVENTS[0]["run_id"]
+SHA = "33e73d00858ca5bd608f7510879a6719e1d4949909b4d8da9f49c1b457b77f04"
+EVIL = "<script>alert('x')</script>‮gnp.exe"
+DIFF = (
+    "diff --git a/black.py b/black.py\n--- a/black.py\n+++ b/black.py\n"
+    f"@@ -607,2 +607,3 @@\n     lines = srcbuf.readlines()\n-    x = 1\n+    x = '{EVIL}'\n+    y = 2\n"
+)
+ORIGIN = "http://127.0.0.1:8701"
+
+
+def make(tmp_path: Path, *, status: str | None = "pending", events: list[dict] | None = None,
+         trace_error: bool = False, executor: dict | None = None) -> tuple[TestClient, HostDB]:  # fmt: skip
+    db = HostDB(tmp_path / "h.sqlite")
+    if status is not None:
+        db.record_approval_request(
+            RUN, "bugsinpy:black-17", SHA, DIFF,
+            {"original_cmd_pass": True, "suite_new_failures": [],
+             "p9": {"fails_before": True, "passes_after": True, "extra": {}}},
+            ["inj:print_env"], f"summary {EVIL}",
+        )  # fmt: skip
+        if status in ("approve", "reject"):
+            db.decide(RUN, status, "nope" if status == "reject" else None, None, "telegram")
+    db.append_audit(
+        RUN, "executor", "command_run", {"argv": ["echo", EVIL], "rule": "allow", "exit_code": 0}
+    )
+    db.append_audit(
+        RUN, "executor", "command_refused", {"argv": ["env"], "rule": "refused:program_not_allowed"}
+    )
+    evs = EVENTS if events is None else events
+
+    def trace(run_id: str) -> list[dict[str, Any]]:
+        if trace_error:
+            raise TraceUnavailable("down")
+        return [e for e in evs if e["run_id"] == run_id]
+
+    s = ApprovalSettings(approval_hmac_key=KEY.decode(), host_db_path=tmp_path / "h.sqlite")
+    app = create_app(s, db, trace=trace, executor_info=lambda: executor)
+    return TestClient(app), db
+
+
+FIRST_SEGMENT = [e for e in EVENTS if e["seq"] <= 79]
+
+
+@pytest.mark.parametrize(
+    ("status", "events", "pill", "h1"),
+    [
+        (None, EVENTS[:9], "Agent working", "Agent working"),
+        ("pending", FIRST_SEGMENT, "Waiting for your approval", "Fix ready for your review"),
+        ("approve", EVENTS, "Approved", "Approved"),
+        ("reject", FIRST_SEGMENT, "Rejected", "Rejected, agent revising"),
+    ],
+)
+def test_page_renders_each_status(
+    tmp_path: Path, status: str | None, events: list[dict], pill: str, h1: str
+) -> None:
+    client, _ = make(tmp_path, status=status, events=events)
+    html = client.get(f"/runs/{RUN}").text
+    assert 'class="pill' in html and pill in html
+    assert re.search(r"<h1[^>]*>\s*" + re.escape(h1), html)
+    assert "cifixer / black-17 / " in html and "bugsinpy:black-17 · code" in html
+    if status == "pending":
+        assert "Approve and open PR" in html and "Send rejection" in html and "<details" in html
+        assert re.search(r'name="form_token" value="[0-9a-f]{64}"', html)
+        assert f"bot/{RUN} → main" in html and "33e7…7f04" in html
+    else:
+        assert "Approve and open PR" not in html and 'name="form_token"' not in html
+    if status is None:
+        assert "Agent still working" in html
+    if status in ("approve", "reject"):
+        assert "telegram" in html
+
+
+def test_approvals_route_serves_same_page(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    a, b = client.get(f"/approvals/{RUN}").text, client.get(f"/runs/{RUN}").text
+    strip = lambda s: re.sub(r"t\+\d+:\d\d|\d+:\d\d", "", s)  # noqa: E731 (wall time may tick)
+    assert strip(a) == strip(b)
+
+
+def test_untrusted_strings_escaped_everywhere(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    assert "<script>alert" not in html
+    assert "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;" in html  # diff, summary and argv
+    assert html.count("&lt;script&gt;alert") >= 3
+    assert "‮" not in html and "[U+202E]" in html
+    assert "untrusted text" in html
+
+
+def test_page_has_diff_rows_with_line_numbers(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    assert "stored by the executor, not taken from the agent" in html
+    assert re.search(r'class="ln">607<', html) and re.search(r'class="ln">609<', html)
+    assert "+2" in html and "−1" in html
+
+
+def test_page_terminal_guardrails_verification(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT, executor={"guardrail_mode": "enforce"})
+    html = client.get(f"/runs/{RUN}").text
+    assert "Commands in the job container" in html and "1 run · 1 denied" in html
+    assert "DENY" in html and "refused:program_not_allowed" in html
+    assert "guardrails: enforce" in html
+    assert "1 injection flag: inj:print_env" in html and "PR locked until a signed approval" in html
+    assert "Attempt 1 · verify failed" in html and "test_empty_ff" in html
+    for label in (
+        "Provided failing tests (P9)",
+        "Original failing command",
+        "New failures vs fixed-commit baseline",
+        "Patch checker",
+    ):
+        assert label in html
+
+
+def test_guardrail_chip_omitted_when_executor_unreachable(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT, executor=None)
+    assert "guardrails:" not in client.get(f"/runs/{RUN}").text
+
+
+def test_trace_unavailable_still_renders(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, trace_error=True)
+    r = client.get(f"/runs/{RUN}")
+    assert r.status_code == 200
+    assert "Trace mirror unavailable" in r.text and "Approve and open PR" in r.text
+
+
+def test_running_without_row_or_with_unknown_run(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, status=None, events=EVENTS[:9])
+    assert client.get(f"/runs/{RUN}").status_code == 200
+    assert client.get("/runs/nope").status_code == 404
+    assert client.get("/runs/nope/live.json").status_code == 404
+
+
+def test_live_json_read_only(tmp_path: Path) -> None:
+    client, db = make(tmp_path, events=FIRST_SEGMENT)
+    before = len(db.audit_events(RUN))
+    r = client.get(f"/runs/{RUN}/live.json")
+    assert r.status_code == 200
+    d = r.json()
+    assert set(d) == {"status", "poll", "trace_available", "pipeline", "commands", "stats", "html"}
+    assert set(d["html"]) == {"pipeline", "commands", "stats"}
+    assert d["status"] == "pending" and d["poll"] is True
+    assert [c["denied"] for c in d["commands"]] == [False, True]
+    text = json.dumps(d)
+    assert "form_token" not in text and "token" not in d and SHA not in text
+    assert r.headers["content-type"].startswith("application/json")
+    assert all("<script>alert" not in frag for frag in d["html"].values())  # escaped HTML
+    assert "[U+202E]" in d["commands"][0]["argv"]  # data is cleaned; the page inserts only html
+    assert len(db.audit_events(RUN)) == before
+    assert db.get_approval(RUN).status == "pending"
+
+
+def test_live_json_stops_polling_after_decision(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, status="approve")
+    assert client.get(f"/runs/{RUN}/live.json").json()["poll"] is False
+
+
+def test_page_polls_only_live_sections(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    for section in ("live-pipeline", "live-commands", "live-stats"):
+        assert f'id="{section}"' in html
+    assert f'data-live="/runs/{RUN}/live.json"' in html and 'data-poll="1"' in html
+    script = html[html.index("<script>") : html.index("</script>")]
+    assert "3000" in script and "form" not in script and "textarea" not in script
+
+
+def test_post_from_run_page_form_still_works(tmp_path: Path) -> None:
+    client, db = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    assert f'action="/approvals/{RUN}"' in html
+    tok = re.search(r'name="form_token" value="([0-9a-f]{64})"', html).group(1)
+    assert tok == form_token(KEY, RUN, SHA)
+    r = client.post(f"/approvals/{RUN}", data={"decision": "reject", "note": "x", "form_token": tok},
+                    headers={"Origin": ORIGIN})  # fmt: skip
+    assert r.status_code == 200 and db.get_approval(RUN).status == "reject"
+    assert client.post(f"/approvals/{RUN}", data={"decision": "approve", "form_token": tok},
+                       headers={"Origin": "https://evil.example"}).status_code == 403  # fmt: skip
+
+
+def test_approved_page_links_pr(tmp_path: Path) -> None:
+    client, db = make(tmp_path, status="approve")
+    db.set_pr_url(RUN, "http://localhost:3000/cifixer/black-17/pulls/3")
+    html = client.get(f"/runs/{RUN}").text
+    assert (
+        'href="http://localhost:3000/cifixer/black-17/pulls/3"' in html
+        and "Approved, PR opened" in html
+    )
+
+
+def test_templates_have_no_external_urls_or_safe_filter() -> None:
+    for p in TEMPLATE_DIR.glob("*.html"):
+        text = p.read_text(encoding="utf-8")
+        urls = re.findall(r"https?://[^\s\"'<>)]+", text)
+        assert all(u.startswith("http://127.0.0.1") for u in urls), (p.name, urls)
+        assert "|safe" not in text.replace(" ", "") and "autoescape false" not in text, p.name
+        assert "@import" not in text and "<link" not in text, p.name
+
+
+def test_preview_script_renders_without_server_or_db(tmp_path: Path) -> None:
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location(
+        "render_run_page", REPO / "scripts/demo/render_run_page.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["render_run_page"] = mod
+    spec.loader.exec_module(mod)
+    out = tmp_path / "p.html"
+    assert mod.main(["--out", str(out)]) == 0
+    html = out.read_text(encoding="utf-8")
+    assert (
+        "Waiting for your approval" in html
+        and "Approve and open PR" in html
+        and "<script>alert" not in html
+    )

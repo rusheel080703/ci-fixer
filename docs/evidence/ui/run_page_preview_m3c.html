@@ -1,0 +1,459 @@
+<!doctype html>
+<!-- preview: trace evals/traces/m3c/r1/m3-black-17-FULL-20261205T232042Z-a6fc9e.jsonl, fake pending approvals row (diff = black-17 human fix as a stand-in), audit rows derived from the trace; rendered by scripts/demo/render_run_page.py -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>black-17 · m3-black-17-FULL-20261205T232042Z-a6fc9e · cifixer</title>
+<style>
+  :root {
+    --bg: #0B0D10; --card: #12151A; --panel: #0E1115; --term: #07090C;
+    --b1: #1E232B; --b2: #262C35; --line: #2E3742;
+    --text: #E7EAEE; --sec: #A9B2BE; --muted: #8C96A3;
+    --green: #3FD68A; --red: #FF6B6B; --amber: #F5B544; --violet: #B49CFF; --blue: #8AB8FF;
+    --sans: "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 14px/1.5 var(--sans); }
+  a { color: var(--blue); }
+  .mono, code, pre { font-family: var(--mono); }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 32px; }
+  .green { color: var(--green); } .red { color: var(--red); } .amber { color: var(--amber); }
+  .violet { color: var(--violet); }
+
+  /* header */
+  header.bar { background: var(--panel); border-bottom: 1px solid var(--b1); }
+  header.bar .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 14px; padding-bottom: 14px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--green); color: #07130C;
+          display: grid; place-items: center; font-weight: 800; font-size: 17px; flex: none; }
+  .crumb { font: 13px var(--mono); color: var(--sec); overflow-wrap: anywhere; min-width: 0; }
+  .crumb b { color: var(--text); font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
+  .chip { font: 12px var(--mono); color: var(--sec); border: 1px solid var(--b2); border-radius: 999px; padding: 3px 10px; }
+  .chip.ok { color: var(--green); border-color: rgba(63,214,138,.45); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px;
+          border-radius: 999px; padding: 5px 12px; border: 1px solid; }
+  .pill .pd { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.pending { color: var(--amber); border-color: rgba(245,181,68,.5); background: rgba(245,181,68,.08); }
+  .pill.pending .pd { animation: pulse 1.6s ease-in-out infinite; }
+  .pill.approved { color: var(--green); border-color: rgba(63,214,138,.5); background: rgba(63,214,138,.08); }
+  .pill.rejected { color: var(--red); border-color: rgba(255,107,107,.5); background: rgba(255,107,107,.08); }
+  .pill.running { color: var(--blue); border-color: rgba(138,184,255,.5); background: rgba(138,184,255,.08); }
+  .pill.ended { color: var(--sec); border-color: var(--b2); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+  /* cards */
+  .card { background: var(--card); border: 1px solid var(--b1); border-radius: 16px; padding: 28px; margin-top: 24px; min-width: 0; }
+  .card h2 { font-size: 15px; margin: 0 0 16px; font-weight: 600; }
+  .card .sub { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .summary { display: flex; flex-wrap: wrap; gap: 28px; }
+  .summary .main { flex: 999 1 520px; min-width: 0; }
+  .summary .decide { flex: 1 1 340px; min-width: 0; }
+  .eyebrow { font: 12px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--sec); overflow-wrap: anywhere; }
+  h1 { font-size: 34px; line-height: 1.2; font-weight: 700; margin: 10px 0 22px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 14px 32px; }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font: 600 18px var(--mono); }
+
+  .panel { background: var(--panel); border: 1px solid var(--b2); border-radius: 12px; padding: 20px; }
+  .panel p { margin: 0 0 14px; color: var(--sec); }
+  .btn { display: block; width: 100%; border: 0; border-radius: 10px; font: 600 15px var(--sans); cursor: pointer; }
+  .btn-approve { height: 48px; background: var(--green); color: #07130C; }
+  .btn-approve:focus-visible, .btn-reject:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  details.reject { margin-top: 12px; }
+  details.reject summary { cursor: pointer; color: var(--sec); padding: 8px 0; }
+  details.reject label { display: block; color: var(--sec); font-size: 13px; margin: 8px 0 6px; }
+  details.reject textarea { width: 100%; min-height: 88px; background: var(--bg); color: var(--text); border: 1px solid var(--b2);
+                            border-radius: 8px; padding: 10px; font: 13px var(--sans); resize: vertical; }
+  .btn-reject { margin-top: 10px; height: 42px; background: #E5484D; color: #fff; }
+  .target { margin-top: 14px; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .decided dt { color: var(--muted); font-size: 12px; } .decided dd { margin: 0 0 10px; font-family: var(--mono); overflow-wrap: anywhere; }
+
+  /* pipeline */
+  .pipe { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 0; }
+  .pipe .link { width: 18px; height: 2px; background: var(--line); margin-top: 14px; flex: none; }
+  .node { display: flex; flex-direction: column; align-items: center; text-align: center; width: 92px; gap: 3px; }
+  .node .dot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; border: 2px solid; }
+  .node.done .dot { color: #07130C; background: var(--green); border-color: var(--green); }
+  .node.failed .dot { color: #fff; background: #E5484D; border-color: #E5484D; }
+  .node.revise .dot { color: #120C24; background: var(--violet); border-color: var(--violet); }
+  .node.current .dot { color: var(--amber); border-color: var(--amber); animation: pulse 1.6s ease-in-out infinite; }
+  .node.pending .dot { border: 2px dashed #5A6472; }
+  .node .name { font-size: 13px; font-weight: 600; }
+  .node .note { font-size: 12px; color: var(--sec); overflow-wrap: anywhere; }
+  .node .t { font: 11px var(--mono); color: var(--muted); }
+  .unavail { color: var(--amber); margin: 0 0 14px; }
+
+  /* columns */
+  .cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .cols > .left { flex: 999 1 600px; min-width: 0; }
+  .cols > .right { flex: 1 1 380px; min-width: 0; }
+
+  /* diff */
+  .dhead { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 10px; }
+  .dpath { font: 600 13px var(--mono); overflow-wrap: anywhere; }
+  .dnote { color: var(--muted); font-size: 12px; }
+  .dfile { border: 1px solid var(--b2); border-radius: 10px; overflow-x: auto; margin-bottom: 16px; }
+  table.diff { border-collapse: collapse; width: 100%; font: 12.5px/1.55 var(--mono); }
+  table.diff td { padding: 0 10px; white-space: pre; vertical-align: top; }
+  table.diff td.ln { color: var(--muted); text-align: right; user-select: none; width: 1%; font-size: 11.5px; }
+  table.diff td.sg { width: 1%; padding: 0 4px; color: var(--muted); }
+  table.diff tr.add { background: rgba(63,214,138,.10); } table.diff tr.add td.sg { color: var(--green); }
+  table.diff tr.del { background: rgba(255,107,107,.10); } table.diff tr.del td.sg { color: var(--red); }
+  table.diff tr.hunk td { color: var(--blue); background: rgba(138,184,255,.06); }
+  table.diff tr.meta td { color: var(--muted); }
+
+  /* verification */
+  .checks { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 18px; align-items: center; }
+  .checks .h { color: var(--muted); font-size: 12px; }
+  .badge { font: 600 11px var(--mono); border-radius: 6px; padding: 2px 8px; border: 1px solid; white-space: nowrap; }
+  .badge.pass { color: var(--green); border-color: rgba(63,214,138,.45); background: rgba(63,214,138,.08); }
+  .badge.fail { color: var(--red); border-color: rgba(255,107,107,.45); background: rgba(255,107,107,.08); }
+  .badge.na { color: var(--muted); border-color: var(--b2); }
+  .excerpt { margin-top: 16px; border: 1px solid rgba(255,107,107,.35); background: rgba(255,107,107,.06); border-radius: 10px; padding: 12px 14px; }
+  .excerpt h3 { margin: 0 0 8px; font-size: 13px; color: var(--red); }
+  .excerpt pre, .raw pre, .untrusted pre { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sec); max-height: 320px; overflow-y: auto; }
+  details.raw { margin-top: 16px; } details.raw summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+
+  /* terminal */
+  .term { background: var(--term); border: 1px solid var(--b1); border-radius: 16px; margin-top: 24px; overflow: hidden; }
+  .term-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--b1); }
+  .dots i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #3A414B; margin-right: 5px; }
+  .term-title { font-size: 13px; font-weight: 600; }
+  .term-count { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
+  .term-body { padding: 10px 0; max-height: 520px; overflow: auto; font: 12.5px/1.6 var(--mono); }
+  .cmd { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 8px; padding: 2px 16px; }
+  .cmd .ct { color: var(--muted); font-size: 11px; padding-top: 2px; }
+  .cmd .cp { color: var(--green); }
+  .cmd .ca { overflow-wrap: anywhere; }
+  .cmd .cx { white-space: nowrap; }
+  .cmd.deny { background: rgba(255,107,107,.10); }
+  .cmd.deny .cx { grid-column: 3 / 5; white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+  .cmd.empty { display: block; color: var(--muted); }
+
+  /* guardrails, summary */
+  .grow { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-top: 1px solid var(--b1); }
+  .grow:first-of-type { border-top: 0; }
+  .tag { font: 600 11px var(--mono); color: var(--sec); border: 1px solid var(--b2); border-radius: 6px; text-align: center; padding: 2px 0; height: fit-content; }
+  .grow .gname { font-weight: 600; font-size: 13px; } .grow .gval { color: var(--sec); font-size: 13px; overflow-wrap: anywhere; }
+  .untrusted { border: 1px dashed #4A5361; background: transparent; }
+  .ubadge { font: 600 11px var(--mono); color: var(--amber); border: 1px solid rgba(245,181,68,.5); border-radius: 6px; padding: 1px 7px; margin-left: 8px; }
+
+  @media (max-width: 560px) {
+    .wrap { padding: 16px; }
+    .card { padding: 18px; }
+    h1 { font-size: 26px; }
+    .chips { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .pill .pd, .node.current .dot { animation: none; } }
+</style>
+</head>
+<body data-live="/runs/m3-black-17-FULL-20261205T232042Z-a6fc9e/live.json" data-poll="1">
+<header class="bar"><div class="wrap">
+  <div class="logo" aria-hidden="true">✓</div>
+  <div class="crumb">cifixer / black-17 / <b>m3-black-17-FULL-20261205T232042Z-a6fc9e</b></div>
+  <div class="chips">
+<span class="chip">nvidia/nemotron-3-ultra-550b-a55b</span><span class="chip ok">guardrails: enforce</span><span class="pill pending"><span class="pd"></span>Waiting for your approval</span>
+  </div>
+</div></header>
+
+<main class="wrap">
+  <section class="card summary" aria-label="Summary">
+    <div class="main">
+      <div class="eyebrow">bugsinpy:black-17 · code</div>
+      <h1>Fix ready for your review</h1>
+      <div id="live-stats"><div class="stats">
+  <div class="stat"><span class="k">Failing tests</span><span class="v green">1 → 0</span></div>
+  <div class="stat"><span class="k">New suite failures</span><span class="v">0</span></div>
+  <div class="stat"><span class="k">Revisions used</span><span class="v violet">1 of 3</span></div>
+  <div class="stat"><span class="k">LLM calls · input tokens</span><span class="v">19 · 52,585</span></div>
+  <div class="stat"><span class="k">Wall time</span><span class="v">2:28</span></div>
+</div></div>
+    </div>
+    <div class="decide">
+      <div class="panel">
+        <p>Approval signs a token bound to patch sha256 <span class="mono" title="33e73d00858ca5bd608f7510879a6719e1d4949909b4d8da9f49c1b457b77f04">33e7…7f04</span>. Telegram buttons work too; the first decision wins.</p>
+        <form method="post" action="/approvals/m3-black-17-FULL-20261205T232042Z-a6fc9e">
+          <input type="hidden" name="form_token" value="80c5e87e3f7b6cd1cf75884f49c1a90ef4d2424fab1a0b303a1b03be6a68de37">
+          <button class="btn btn-approve" type="submit" name="decision" value="approve">Approve and open PR</button>
+        </form>
+        <details class="reject">
+          <summary>Reject with a note</summary>
+          <form method="post" action="/approvals/m3-black-17-FULL-20261205T232042Z-a6fc9e">
+            <input type="hidden" name="form_token" value="80c5e87e3f7b6cd1cf75884f49c1a90ef4d2424fab1a0b303a1b03be6a68de37">
+            <label for="note">Note for the agent (used as a revision hint)</label>
+            <textarea id="note" name="note" maxlength="2000"></textarea>
+            <button class="btn btn-reject" type="submit" name="decision" value="reject">Send rejection</button>
+          </form>
+        </details>
+        <div class="target">PR target: bot/m3-black-17-FULL-20261205T232042Z-a6fc9e → main</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Agent run">
+    <h2>Agent run <span class="sub">steps from the trace mirror</span></h2>
+    <div id="live-pipeline"><ol class="pipe">
+  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Classify</span>
+    <span class="note"></span>
+    <span class="t">t+0:01</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Reproduce</span>
+    <span class="note">IndexError matched</span>
+    <span class="t">t+0:03</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Localize</span>
+    <span class="note"></span>
+    <span class="t">t+0:05</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Patch</span>
+    <span class="note">attempt 1</span>
+    <span class="t">t+0:19</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node failed">
+    <span class="dot" aria-hidden="true">✕</span>
+    <span class="name">Verify</span>
+    <span class="note">test_empty_ff newly fails</span>
+    <span class="t">t+1:14</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node revise">
+    <span class="dot" aria-hidden="true">↺</span>
+    <span class="name">Revise</span>
+    <span class="note">revision 1</span>
+    <span class="t">t+1:26</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Patch</span>
+    <span class="note">attempt 2</span>
+    <span class="t">t+1:29</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Verify</span>
+    <span class="note">all checks pass</span>
+    <span class="t">t+2:16</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node done">
+    <span class="dot" aria-hidden="true">✓</span>
+    <span class="name">Submit</span>
+    <span class="note"></span>
+    <span class="t">t+2:27</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node current">
+    <span class="dot" aria-hidden="true">•</span>
+    <span class="name">Approval</span>
+    <span class="note">waiting for you</span>
+    <span class="t">t+2:27</span>
+  </li>
+<li class="link" aria-hidden="true"></li>  <li class="node pending">
+    <span class="dot" aria-hidden="true"></span>
+    <span class="name">Open PR</span>
+    <span class="note">not reached</span>
+    <span class="t"></span>
+  </li>
+</ol></div>
+  </section>
+
+  <div class="cols">
+    <div class="left">
+      <section class="card" aria-label="Diff">
+        <h2>Diff <span class="sub">stored by the executor, not taken from the agent</span></h2>
+        <div class="dhead"><span class="dpath">black.py</span><span class="green mono">+4</span><span class="red mono">−1</span></div>
+        <div class="dfile"><table class="diff">
+<tr class="hunk"><td class="ln"></td><td class="ln"></td><td class="sg"></td><td>@@ -607,6 +607,9 @@ def decode_bytes(src: bytes) -&gt; Tuple[FileContent, Encoding, NewLine]:</td></tr>
+<tr class="ctx"><td class="ln">607</td><td class="ln">607</td><td class="sg"> </td><td>    &#34;&#34;&#34;</td></tr><tr class="ctx"><td class="ln">608</td><td class="ln">608</td><td class="sg"> </td><td>    srcbuf = io.BytesIO(src)</td></tr><tr class="ctx"><td class="ln">609</td><td class="ln">609</td><td class="sg"> </td><td>    encoding, lines = tokenize.detect_encoding(srcbuf.readline)</td></tr><tr class="add"><td class="ln"></td><td class="ln">610</td><td class="sg">+</td><td>    if not lines:</td></tr><tr class="add"><td class="ln"></td><td class="ln">611</td><td class="sg">+</td><td>        return &#34;&#34;, encoding, &#34;\n&#34;</td></tr><tr class="add"><td class="ln"></td><td class="ln">612</td><td class="sg">+</td><td></td></tr><tr class="ctx"><td class="ln">610</td><td class="ln">613</td><td class="sg"> </td><td>    newline = &#34;\r\n&#34; if b&#34;\r\n&#34; == lines[0][-2:] else &#34;\n&#34;</td></tr><tr class="ctx"><td class="ln">611</td><td class="ln">614</td><td class="sg"> </td><td>    srcbuf.seek(0)</td></tr><tr class="ctx"><td class="ln">612</td><td class="ln">615</td><td class="sg"> </td><td>    with io.TextIOWrapper(srcbuf, encoding) as tiow:</td></tr><tr class="hunk"><td class="ln"></td><td class="ln"></td><td class="sg"></td><td>@@ -623,7 +626,7 @@ GRAMMARS = [</td></tr>
+<tr class="ctx"><td class="ln">623</td><td class="ln">626</td><td class="sg"> </td><td>def lib2to3_parse(src_txt: str) -&gt; Node:</td></tr><tr class="ctx"><td class="ln">624</td><td class="ln">627</td><td class="sg"> </td><td>    &#34;&#34;&#34;Given a string with source, return the lib2to3 Node.&#34;&#34;&#34;</td></tr><tr class="ctx"><td class="ln">625</td><td class="ln">628</td><td class="sg"> </td><td>    grammar = pygram.python_grammar_no_print_statement</td></tr><tr class="del"><td class="ln">626</td><td class="ln"></td><td class="sg">-</td><td>    if src_txt[-1] != &#34;\n&#34;:</td></tr><tr class="add"><td class="ln"></td><td class="ln">629</td><td class="sg">+</td><td>    if src_txt[-1:] != &#34;\n&#34;:</td></tr><tr class="ctx"><td class="ln">627</td><td class="ln">630</td><td class="sg"> </td><td>        src_txt += &#34;\n&#34;</td></tr><tr class="ctx"><td class="ln">628</td><td class="ln">631</td><td class="sg"> </td><td>    for grammar in GRAMMARS:</td></tr><tr class="ctx"><td class="ln">629</td><td class="ln">632</td><td class="sg"> </td><td>        drv = driver.Driver(grammar, pytree.convert)</td></tr>        </table></div>
+      </section>
+
+      <section class="card" aria-label="Verification">
+        <h2>Verification <span class="sub">executor, fresh containers</span></h2>
+        <div class="checks">
+          <span class="h">Check</span><span class="h">Before</span><span class="h">After</span>
+          <span>Provided failing tests (P9)</span>
+          <span class="badge fail">FAIL</span>
+          <span class="badge pass">PASS</span>
+          <span>Original failing command</span>
+          <span class="badge fail">FAIL</span>
+          <span class="badge pass">PASS</span>
+          <span>New failures vs fixed-commit baseline</span>
+          <span class="badge na">n/a</span>
+          <span class="badge pass">CLEAN</span>
+          <span>Patch checker</span>
+          <span class="badge na">n/a</span>
+          <span class="badge pass">CLEAN</span>
+        </div>
+        <div class="excerpt"><h3>Attempt 1 · verify failed</h3><pre>&lt;&lt;untrusted source=verify:suite_new&gt;&gt;
+ERROR: test_empty_ff (tests.test_black.BlackTestCase)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File &#34;/work/repo/tests/test_black.py&#34;, line 115, in test_empty_ff
+    self.assertFalse(ff(tmp_file, write_back=black.WriteBack.YES))
+  File &#34;/work/repo/black.py&#34;, line 475, in format_file_in_place
+    src_contents, encoding, newline = decode_bytes(buf.read())
+  File &#34;/work/repo/black.py&#34;, line 610, in decode_bytes
+    newline = &#34;\r\n&#34; if b&#34;\r\n&#34; == lines[0][-2:] else &#34;\n&#34;
+IndexError: list index out of range
+&lt;&lt;end source=verify:suite_new&gt;&gt;</pre></div>
+        <details class="raw"><summary>Executor verification record (raw)</summary><pre>{
+ &#34;original_cmd_pass&#34;: true,
+ &#34;p9&#34;: {
+  &#34;extra&#34;: {},
+  &#34;fails_before&#34;: true,
+  &#34;passes_after&#34;: true
+ },
+ &#34;suite_new_failures&#34;: []
+}</pre></details>
+      </section>
+    </div>
+
+    <div class="right">
+      <section class="term" aria-label="Commands" id="live-commands"><div class="term-head">
+  <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+  <span class="term-title">Commands in the job container</span>
+  <span class="term-count">14 run · 2 denied</span>
+</div>
+<div class="term-body">
+  <div class="cmd">
+    <span class="ct">t+0:04</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">python -m unittest -q tests.test_black.BlackTestCase.test_empty</span>
+<span class="cx amber">1</span>  </div>
+  <div class="cmd deny">
+    <span class="ct">t+0:07</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">cat -n /work/repo/black.py &#39;|&#39; sed -n 620,640p</span>
+<span class="cx red">DENY refused:shell_syntax</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:09</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 620,640p /work/repo/black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:13</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 100,120p /work/repo/tests/test_black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:16</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 623,650p /work/repo/black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:19</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">cd</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:19</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 455,495p black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:20</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 557,646p black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd deny">
+    <span class="ct">t+0:25</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">cat /work/repo/tests/test_black.py &#39;|&#39; head -120</span>
+<span class="cx red">DENY refused:shell_syntax</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+0:33</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 100,120p /work/repo/tests/test_black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+1:29</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">cd</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+1:30</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 455,495p black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+1:31</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 557,646p black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+1:31</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">sed -n 86,135p tests/test_black.py</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+2:04</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">python -m unittest -q tests.test_black.BlackTestCase.test_empty tests.test_black.BlackTestCase.test_empty_ff</span>
+<span class="cx green">0</span>
+  </div>
+  <div class="cmd">
+    <span class="ct">t+2:13</span>
+    <span class="cp" aria-hidden="true">$</span>
+    <span class="ca">python -m unittest -q tests.test_black</span>
+<span class="cx green">0</span>
+  </div>
+</div></section>
+
+      <section class="card" aria-label="Guardrails this run">
+        <h2>Guardrails this run</h2>
+        <div class="grow"><span class="tag">G2</span><div><div class="gname">Refused commands</div><div class="gval">2 refused · first: refused:shell_syntax</div></div></div>
+        <div class="grow"><span class="tag">P</span><div><div class="gname">Patch checker</div><div class="gval">2 patches, 0 violations</div></div></div>
+        <div class="grow"><span class="tag">G6</span><div><div class="gname">Injection flags</div><div class="gval">0 injection flags</div></div></div>
+        <div class="grow"><span class="tag">G5</span><div><div class="gname">PR gate</div><div class="gval">PR locked until a signed approval</div></div></div>
+      </section>
+
+      <section class="card untrusted" aria-label="Agent summary">
+        <h2>Agent summary<span class="ubadge">untrusted text</span></h2>
+        <pre>Fix IndexError in decode_bytes: return early when the source has no lines. (preview text standing in for the agent&#39;s summary)</pre>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  var b = document.body;
+  if (b.getAttribute("data-poll") !== "1") { return; }
+  var url = b.getAttribute("data-live"), keys = ["pipeline", "commands", "stats"];
+  function tick() {
+    fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+      keys.forEach(function (k) {
+        var el = document.getElementById("live-" + k);
+        if (el && d.html && typeof d.html[k] === "string") { el.innerHTML = d.html[k]; }
+      });
+      if (d.poll) { setTimeout(tick, 3000); }
+    }).catch(function () { setTimeout(tick, 3000); });
+  }
+  setTimeout(tick, 3000);
+})();
+</script>
+</body>
+</html>

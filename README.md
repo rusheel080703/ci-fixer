@@ -95,7 +95,7 @@ openshell sandbox delete a1
 
 ```bash
 openshell sandbox exec -n a1 -- python3.12 -m cifixer.agent.runner --job bugsinpy:thefuck-10 --approval live
-# The run pauses at the approval request; Approve or Reject on Telegram or at http://127.0.0.1:8701/approvals/<run_id>
+# The run pauses at the approval request; Approve or Reject on Telegram or on the run page http://127.0.0.1:8701/runs/<run_id> (also /approvals/<run_id>)
 openshell sandbox exec -n a1 -- python3.12 -m cifixer.agent.resume --run-id <run_id>
 python scripts/export_trace.py --run-id <run_id> --out evals/traces/m4/<run_id>.jsonl
 ```

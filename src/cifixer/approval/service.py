@@ -4,8 +4,13 @@ or a Telegram button press (`approval/telegram.py`), never from code.
 
     python -m cifixer.approval.service
 
-Everything shown comes from the executor's approvals row (stored diff, executor verification,
-executor injection flags) and from `audit_events`; the agent's summary is shown labeled untrusted.
+M7 run page: `GET /runs/{run_id}` (and the same page at `GET /approvals/{run_id}`, the Telegram
+link) renders `templates/run_page.html` from `run_view.build_view`: the executor's approvals row
+(stored diff, verification, injection flags), `audit_events`, the trace from the Postgres mirror
+(read-only connection) and the executor's `GET /version` (guardrail mode). The page works before
+an approval row exists (agent still working) and polls `GET /runs/{run_id}/live.json` every 3 s,
+replacing only the pipeline, command stream and stats. The agent's summary is shown labeled
+untrusted; Jinja autoescape is on and run text is passed through `run_view.clean`.
 
 The form is protected against cross-site posts from the approver's own browser (M4 D11): a POST
 needs `form_token = HMAC(key, "form:{run_id}:{patch_sha256}")` from the page, and a POST whose
@@ -18,25 +23,34 @@ import argparse
 import hashlib
 import hmac
 import html
-import json
 import threading
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
-from string import Template
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import parse_qs, quote
 
+import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from cifixer.approval.config import DEFAULT_HOST, ApprovalSettings, load_approval_settings
+from cifixer.approval.run_view import PgTraceReader, RunView, TraceUnavailable, build_view
 from cifixer.security.tokens import sign_token
 from cifixer.store.db import ApprovalRow, Decision, HostDB, Via
 
-TEMPLATE = Template(
-    (Path(__file__).parent / "templates" / "approval.html").read_text(encoding="utf-8")
-)
+TEMPLATE_DIR = Path(__file__).parent / "templates"
+JINJA = Environment(
+    loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True, undefined=StrictUndefined,
+    trim_blocks=True, lstrip_blocks=True,
+)  # fmt: skip
+EXECUTOR_VERSION_URL = "http://127.0.0.1:8700/version"
 MAX_NOTE_CHARS = 2000
+TraceFn = Callable[[str], list[dict[str, Any]]]
+ExecutorInfoFn = Callable[[], dict[str, Any] | None]
 # Audit kinds shown in the page's command stream (what the executor and this service write).
 STREAM_KINDS = frozenset(
     {
@@ -71,43 +85,52 @@ def decide(
     return "decided"
 
 
-def _page(row: ApprovalRow, key: bytes) -> str:
-    e = html.escape
-    warnings = (
-        "<ul>" + "".join(f'<li class="warn">{e(w)}</li>' for w in row.warnings) + "</ul>"
-        if row.warnings
-        else "<p>none</p>"
-    )
-    if row.status == "pending":
-        tok = form_token(key, row.run_id, row.patch_sha256 or "")
-        form = (
-            f'<h2>Decision</h2><form method="post" action="/approvals/{e(quote(row.run_id))}">'
-            f'<input type="hidden" name="form_token" value="{tok}">'
-            "<p><label>Note (sent to the agent as a revision hint on reject)<br>"
-            f'<textarea name="note" maxlength="{MAX_NOTE_CHARS}"></textarea></label></p>'
-            '<button name="decision" value="approve">Approve</button>'
-            '<button name="decision" value="reject">Reject</button></form>'
-        )
-        decided = ""
-    else:
-        form = ""
-        decided = e(f"({row.decided_via}, {row.decided_at})")
-    return TEMPLATE.substitute(
-        run_id=e(row.run_id),
-        run_id_js=quote(row.run_id, safe=""),
-        job_id=e(row.job_id or ""),
-        patch_sha256=e(row.patch_sha256 or ""),
-        status=e(row.status or ""),
-        decided=decided,
-        diff=e(row.diff or ""),
-        verification=e(json.dumps(row.verification, indent=1, sort_keys=True)),
-        warnings=warnings,
-        summary=e(row.summary or ""),
-        form=form,
-    )
+def executor_version(url: str = EXECUTOR_VERSION_URL) -> dict[str, Any] | None:
+    """The executor's GET /version (guardrail mode chip); None when it is not reachable."""
+    try:
+        r = httpx.get(url, timeout=0.5)
+    except httpx.HTTPError:
+        return None
+    return r.json() if r.status_code == 200 else None
 
 
-def create_app(settings: ApprovalSettings, db: HostDB) -> FastAPI:
+def render_page(view: RunView, key: bytes | None) -> str:
+    """The run page. A form token only for a pending row (key None: preview without forms)."""
+    tok = (
+        form_token(key, view.run_id, view.sha)
+        if key is not None and view.status == "pending"
+        else None
+    )
+    run_q = quote(view.run_id, safe="")
+    return JINJA.get_template("run_page.html").render(
+        v=view, form_token=tok, post_url=f"/approvals/{run_q}", live_url=f"/runs/{run_q}/live.json",
+        max_note=MAX_NOTE_CHARS,
+    )  # fmt: skip
+
+
+def live_payload(view: RunView) -> dict[str, Any]:
+    """Read-only data for the page's 3-second poll: pipeline, commands and stats (plus the same
+    sections as escaped HTML fragments). No form token, no hash, no approval token."""
+    frag = {
+        k: JINJA.get_template(f"_{k}.html").render(v=view)
+        for k in ("pipeline", "commands", "stats")
+    }
+    return {
+        "status": view.status, "poll": view.poll, "trace_available": view.trace_available,
+        "pipeline": [asdict(n) for n in view.pipeline],
+        "commands": [asdict(c) for c in view.commands],
+        "stats": asdict(view.stats), "html": frag,
+    }  # fmt: skip
+
+
+def create_app(
+    settings: ApprovalSettings,
+    db: HostDB,
+    *,
+    trace: TraceFn | None = None,
+    executor_info: ExecutorInfoFn | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> FastAPI:
     key = settings.hmac_key_bytes()
     origins = {f"http://127.0.0.1:{settings.port}", f"http://localhost:{settings.port}"}
     app = FastAPI(title="cifixer approval service")
@@ -118,9 +141,31 @@ def create_app(settings: ApprovalSettings, db: HostDB) -> FastAPI:
             raise HTTPException(404, f"no approval request for run {run_id}")
         return row
 
+    def _view(run_id: str, with_executor: bool) -> RunView:
+        row = db.get_approval(run_id)
+        events: list[dict[str, Any]] | None = None
+        if trace is not None:
+            try:
+                events = trace(run_id)
+            except TraceUnavailable:
+                events = None
+        audit = db.audit_events(run_id)
+        if row is None and not events and not audit:
+            raise HTTPException(404, f"no approval request or trace for run {run_id}")
+        info = executor_info() if (with_executor and executor_info is not None) else None
+        return build_view(run_id, row, events, audit, executor_info=info, now=clock())
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def run_page(run_id: str) -> str:
+        return render_page(_view(run_id, True), key)
+
     @app.get("/approvals/{run_id}", response_class=HTMLResponse)
     def page(run_id: str) -> str:
-        return _page(_row(run_id), key)
+        return render_page(_view(run_id, True), key)
+
+    @app.get("/runs/{run_id}/live.json")
+    def live(run_id: str) -> dict[str, Any]:
+        return live_payload(_view(run_id, False))
 
     @app.post("/approvals/{run_id}", response_class=HTMLResponse)
     async def post(run_id: str, request: Request) -> HTMLResponse:
@@ -174,7 +219,19 @@ def main(argv: list[str] | None = None) -> None:
     settings = load_approval_settings()
     db = HostDB(settings.host_db_path)
     start_telegram(settings, db)
-    uvicorn.run(create_app(settings, db), host=DEFAULT_HOST, port=settings.port)
+    uvicorn.run(
+        create_app(settings, db, trace=_trace_reader(), executor_info=executor_version),
+        host=DEFAULT_HOST, port=settings.port,
+    )  # fmt: skip
+
+
+def _trace_reader() -> TraceFn | None:
+    """The Postgres trace mirror (read-only), from the main `.env`'s CHECKPOINT_DB_URL."""
+    from cifixer.config import load_settings
+    from cifixer.store.checkpointer import checkpoint_url
+
+    settings = load_settings()
+    return PgTraceReader(checkpoint_url(settings)) if settings.checkpoint_db_url else None
 
 
 if __name__ == "__main__":

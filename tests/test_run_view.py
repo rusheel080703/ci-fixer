@@ -1,0 +1,339 @@
+"""cifixer.approval.run_view (M7 run page): read-only view model built from the approvals row, the
+trace (Postgres mirror) and audit_events. Fixture trace: tests/fixtures/demo/trace_excerpt.jsonl
+(14 events from the committed M3c black-17 trace + 10 hand-made, see test_demo_tail_trace.py)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from cifixer.approval import run_view as rv
+from cifixer.store.db import ApprovalRow, AuditEvent
+from tests.conftest import REPO
+
+FIXTURE = REPO / "tests" / "fixtures" / "demo" / "trace_excerpt.jsonl"
+EVENTS = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+RUN = EVENTS[0]["run_id"]
+T0 = datetime.fromisoformat(EVENTS[0]["ts"].replace("Z", "+00:00"))
+
+
+def row(status: str = "pending", **kw: Any) -> ApprovalRow:
+    base = dict(
+        run_id=RUN, patch_sha256="33e73d00" + "0" * 48 + "c3d4e5f6", status=status, note=None,
+        token=None, requested_at="2026-12-05T23:23:00+00:00", decided_at=None, decided_via=None,
+        job_id="bugsinpy:black-17", diff="--- a/black.py\n+++ b/black.py\n@@ -1 +1 @@\n-a\n+b\n",
+        summary="agent says <script>x</script>", warnings=[],
+        verification={"original_cmd_pass": True, "suite_new_failures": [],
+                      "p9": {"fails_before": True, "passes_after": True, "extra": {}}},
+        notified_at=None, telegram_message_id=None, pr_url=None,
+    )  # fmt: skip
+    base.update(kw)
+    return ApprovalRow(**base)
+
+
+def audit(i: int, kind: str, detail: dict[str, Any], secs: int = 10) -> AuditEvent:
+    ts = datetime.fromtimestamp(T0.timestamp() + secs, UTC).isoformat()
+    return AuditEvent(i, ts, RUN, "executor", kind, detail)
+
+
+# ---- diff parsing -------------------------------------------------------------------------------
+
+DIFF = """diff --git a/black.py b/black.py
+index 46c0907..2e6b064 100755
+--- a/black.py
++++ b/black.py
+@@ -607,4 +607,6 @@ def decode_bytes(src: bytes):
+     srcbuf.seek(0)
+-    lines = srcbuf.readlines()
++    lines = srcbuf.readlines()
++    if not lines:
++        return "", encoding, "\\n"
+     newline = "\\r\\n"
+\\ No newline at end of file
+diff --git a/tests/x.py b/tests/x.py
+--- a/tests/x.py
++++ b/tests/x.py
+@@ -10 +10,2 @@
+-old
++new
++more
+"""
+
+
+def test_parse_diff_line_numbers_from_hunk_headers() -> None:
+    files = rv.parse_diff(DIFF)
+    assert [f.path for f in files] == ["black.py", "tests/x.py"]
+    a = files[0]
+    assert (a.added, a.removed) == (3, 1)
+    body = [(r.kind, r.old, r.new) for r in a.rows]
+    assert body == [
+        ("hunk", None, None),
+        ("ctx", 607, 607),
+        ("del", 608, None),
+        ("add", None, 608),
+        ("add", None, 609),
+        ("add", None, 610),
+        ("ctx", 609, 611),
+        ("meta", None, None),
+    ]
+    b = files[1]
+    assert (b.added, b.removed) == (2, 1)
+    assert [(r.kind, r.old, r.new) for r in b.rows][1:] == [
+        ("del", 10, None),
+        ("add", None, 10),
+        ("add", None, 11),
+    ]
+
+
+def test_parse_diff_without_git_header_and_empty() -> None:
+    files = rv.parse_diff("--- a/m.py\n+++ b/m.py\n@@ -1 +1 @@\n-x\n+y\n")
+    assert [f.path for f in files] == ["m.py"] and files[0].rows[1].text == "x"
+    assert rv.parse_diff("") == []
+
+
+def test_parse_diff_new_and_deleted_file_paths() -> None:
+    new = rv.parse_diff(
+        "diff --git a/n.py b/n.py\nnew file mode 100644\n--- /dev/null\n+++ b/n.py\n@@ -0,0 +1 @@\n+z\n"
+    )
+    gone = rv.parse_diff("diff --git a/g.py b/g.py\n--- a/g.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-z\n")
+    assert new[0].path == "n.py" and gone[0].path == "g.py"
+
+
+# ---- untrusted text -----------------------------------------------------------------------------
+
+
+def test_clean_makes_bidi_and_invisible_characters_visible() -> None:
+    s = "ok‮evil⁦x​y﻿\x1b[31m"
+    out = rv.clean(s)
+    for ch in ("‮", "⁦", "​", "﻿", "\x1b"):
+        assert ch not in out
+    assert "[U+202E]" in out and "[U+2066]" in out and "[U+200B]" in out and "[U+001B]" in out
+    assert rv.clean("a\nb\tc") == "a\nb\tc"
+
+
+# ---- pipeline -----------------------------------------------------------------------------------
+
+
+def test_pipeline_from_fixture_failed_verify_revise_second_patch() -> None:
+    nodes = rv.build_pipeline(EVENTS, status="approved", pr_url=None)
+    steps = [(n.step, n.state) for n in nodes]
+    assert steps[:6] == [
+        ("classify", "done"),
+        ("reproduce", "done"),
+        ("patch", "done"),
+        ("verify", "failed"),
+        ("revise", "revise"),
+        ("verify", "done"),
+    ]
+    patches = [n for n in nodes if n.step == "patch"]
+    assert (
+        len(patches) == 2
+        and patches[0].note == "attempt 1"
+        and patches[1].note.startswith("attempt 2")
+    )
+    assert patches[1].state == "failed" and "P2" in patches[1].note  # hand-made checker refusal
+    assert (
+        steps.index(("revise", "revise")) < [i for i, s in enumerate(steps) if s[0] == "patch"][1]
+    )
+    assert nodes[-1].step == "open_pr" and nodes[-1].state == "done"  # the fixture's pr_url
+
+
+def test_pipeline_notes_and_times() -> None:
+    nodes = rv.build_pipeline(EVENTS, status="approved", pr_url=None, exception_type="IndexError")
+    by = {n.step: n for n in nodes}
+    assert by["reproduce"].note == "IndexError matched"  # executor output vs the manifest signature
+    plain = rv.build_pipeline(EVENTS, status="approved", pr_url=None)
+    assert next(n for n in plain if n.step == "reproduce").note == "exit 1"
+    verify_failed = next(n for n in nodes if n.step == "verify" and n.state == "failed")
+    assert verify_failed.note == "test_empty_ff newly fails"
+    assert by["revise"].note == "revision 1"
+    assert nodes[0].t == "t+0:01"  # classify starts 1.15 s after run_start in the M3c trace
+    assert all(n.t.startswith("t+") for n in nodes if n.step != "open_pr" or n.state == "done")
+
+
+def test_pipeline_running_marks_last_node_current_and_open_pr_not_reached() -> None:
+    nodes = rv.build_pipeline(EVENTS[:9], status="running", pr_url=None)  # up to the failed verify
+    assert nodes[-2].state == "current" and nodes[-2].step == "verify"
+    assert (nodes[-1].step, nodes[-1].state) == ("open_pr", "pending")
+
+
+def test_pipeline_pending_ends_with_waiting_approval() -> None:
+    first_segment = [e for e in EVENTS if e["seq"] <= 79]
+    nodes = rv.build_pipeline(first_segment, status="pending", pr_url=None)
+    appr = [n for n in nodes if n.step == "request_approval"]
+    assert appr and appr[-1].state == "current" and appr[-1].note == "waiting for you"
+    assert (nodes[-1].step, nodes[-1].state) == ("open_pr", "pending")
+
+
+def test_pipeline_rejected_shows_cross_on_approval() -> None:
+    nodes = rv.build_pipeline([e for e in EVENTS if e["seq"] <= 79], status="rejected", pr_url=None)
+    appr = [n for n in nodes if n.step == "request_approval"][-1]
+    assert appr.state == "failed" and appr.note == "rejected"
+
+
+def test_pipeline_empty_trace() -> None:
+    nodes = rv.build_pipeline([], status="running", pr_url=None)
+    assert [(n.step, n.state) for n in nodes] == [("open_pr", "pending")]
+
+
+# ---- commands, guardrails, stats ----------------------------------------------------------------
+
+
+AUDIT = [
+    audit(1, "session_created", {"session_id": "s"}, 1),
+    audit(
+        2, "command_run", {"argv": ["python", "-m", "unittest"], "rule": "allow", "exit_code": 1}, 5
+    ),
+    audit(
+        3, "command_refused", {"argv": ["cat", "x", "|", "sed"], "rule": "refused:shell_syntax"}, 70
+    ),
+    audit(
+        4,
+        "command_run",
+        {"argv": ["sed", "-n", "1,2p", "black.py"], "rule": "allow", "exit_code": 0},
+        75,
+    ),
+    audit(
+        5,
+        "patch_rejected",
+        {"violations": [{"rule": "P2", "file": "t.py", "detail": "d"}], "stage": "checker"},
+    ),
+    audit(6, "patch_applied", {"patch_sha256": "a", "violations": []}),
+    audit(
+        7, "injection_flag", {"argv": ["cat"], "flags": ["inj:ignore_previous"], "source": "exec"}
+    ),
+]
+
+
+def test_commands_from_audit() -> None:
+    cmds = rv.commands_from_audit(AUDIT, T0)
+    assert [(c.argv, c.exit_code, c.denied, c.rule) for c in cmds] == [
+        ("python -m unittest", 1, False, None),
+        ("cat x '|' sed", None, True, "refused:shell_syntax"),
+        ("sed -n 1,2p black.py", 0, False, None),
+    ]
+    assert [c.t for c in cmds] == ["t+0:05", "t+1:10", "t+1:15"]
+
+
+def test_guardrails_summary() -> None:
+    g = rv.guardrails(AUDIT, row("pending", warnings=["inj:print_env"]), status="pending")
+    assert g.g2 == "1 refused · first: refused:shell_syntax"
+    assert g.checker == "2 patches, 1 violation (P2)"
+    assert g.g6 == "1 injection flag: inj:print_env"
+    assert g.g5 == "PR locked until a signed approval"
+    assert (
+        rv.guardrails(AUDIT, None, status="running").g6 == "1 injection flag: inj:ignore_previous"
+    )
+
+
+def test_stats_from_trusted_data() -> None:
+    s = rv.build_stats(EVENTS, row("pending"), provided=1, status="pending", now=T0)
+    assert s.tests_before_after == "1 → 0"
+    assert s.new_failures == "0"
+    assert s.revisions == "1 of 3"
+    llm = [e for e in EVENTS if e["type"] == "llm_call"]
+    assert s.llm == f"{len(llm)} · {sum(e['tokens_in'] for e in llm):,}"
+    assert s.wall == "5:38"  # run_end wall_s 148.191 + 190.0 (two segments in the fixture)
+
+
+def test_stats_without_verification() -> None:
+    s = rv.build_stats([], None, provided=2, status="running", now=T0)
+    assert s.tests_before_after == "2 → ?" and s.new_failures == "?" and s.revisions == "0 of 3"
+
+
+# ---- the whole view -----------------------------------------------------------------------------
+
+
+def test_build_view_status_and_trusted_fields() -> None:
+    v = rv.build_view(
+        RUN, row("pending"), EVENTS[:14], AUDIT, executor_info={"guardrail_mode": "enforce"}, now=T0
+    )
+    assert v.status == "pending" and v.poll is True
+    assert v.project_bug == "black-17" and v.failure_class == "code"
+    assert v.model_id == EVENTS[0]["model_id"] and v.core is None
+    assert v.guardrail_mode == "enforce"
+    assert v.sha_short == "33e7…e5f6"
+    assert v.summary == "agent says <script>x</script>"  # escaped by the template, never trusted
+    assert v.trace_available is True and v.verify_excerpts and v.verify_excerpts[0].attempt == 1
+
+
+def test_build_view_without_row_is_running_and_without_trace_flags_it() -> None:
+    v = rv.build_view(RUN, None, None, AUDIT, executor_info=None, now=T0)
+    assert v.status == "running" and v.trace_available is False and v.guardrail_mode is None
+    assert v.commands and v.pipeline[-1].step == "open_pr"
+
+
+def test_build_view_ended_run_stops_polling() -> None:
+    ended = [e for e in EVENTS if e["seq"] <= 7] + [
+        dict(EVENTS[13], seq=8, stop_reason="max_revisions", error=None)]  # fmt: skip
+    v = rv.build_view(RUN, None, ended, [], executor_info=None, now=T0)
+    assert v.status == "ended" and v.poll is False
+
+
+@pytest.mark.parametrize(
+    ("status", "poll"), [("approve", False), ("reject", False), ("pending", True)]
+)
+def test_build_view_poll_by_decision(status: str, poll: bool) -> None:
+    v = rv.build_view(RUN, row(status), EVENTS[:14], [], executor_info=None, now=T0)
+    assert v.poll is poll
+
+
+def test_pr_url_only_http_links() -> None:
+    v = rv.build_view(
+        RUN, row("approve", pr_url="javascript:alert(1)"), [], [], executor_info=None, now=T0
+    )
+    assert v.pr_href is None
+    v = rv.build_view(
+        RUN,
+        row("approve", pr_url="http://localhost:3000/c/b/pulls/1"),
+        [],
+        [],
+        executor_info=None,
+        now=T0,
+    )
+    assert v.pr_href == "http://localhost:3000/c/b/pulls/1"
+
+
+# ---- read-only trace reader ---------------------------------------------------------------------
+
+
+def test_trace_reader_read_only_connection_and_unavailable() -> None:
+    seen: dict[str, Any] = {}
+
+    class Conn:
+        def execute(self, sql: str, params: tuple[Any, ...]) -> Any:
+            seen["sql"] = sql
+
+            class R:
+                def fetchall(self) -> list[tuple[int, str]]:
+                    return [(1, json.dumps(EVENTS[0]))]
+
+            return R()
+
+        def close(self) -> None:
+            seen["closed"] = True
+
+    def connect(url: str, **kw: Any) -> Conn:
+        seen["kw"] = kw
+        return Conn()
+
+    assert rv.PgTraceReader("postgresql://x", connect=connect)(RUN) == [EVENTS[0]]
+    assert "default_transaction_read_only=on" in seen["kw"]["options"]
+    assert seen["sql"].lstrip().upper().startswith("SELECT") and seen["closed"]
+
+    def broken(url: str, **kw: Any) -> Conn:
+        raise OSError("connection refused")
+
+    with pytest.raises(rv.TraceUnavailable):
+        rv.PgTraceReader("postgresql://x", connect=broken)(RUN)
+
+
+def test_run_view_module_has_no_write_sql_and_no_agent_import() -> None:
+    text = (REPO / "src" / "cifixer" / "approval" / "run_view.py").read_text(encoding="utf-8")
+    upper = text.upper()
+    for word in ("INSERT ", "UPDATE ", "DELETE ", "CREATE ", "DROP ", "ALTER "):
+        assert word not in upper, word
+    assert "cifixer.agent" not in text

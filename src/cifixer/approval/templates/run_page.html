@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{ v.project_bug }} · {{ v.run_id }} · cifixer</title>
+<style>
+  :root {
+    --bg: #0B0D10; --card: #12151A; --panel: #0E1115; --term: #07090C;
+    --b1: #1E232B; --b2: #262C35; --line: #2E3742;
+    --text: #E7EAEE; --sec: #A9B2BE; --muted: #8C96A3;
+    --green: #3FD68A; --red: #FF6B6B; --amber: #F5B544; --violet: #B49CFF; --blue: #8AB8FF;
+    --sans: "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 14px/1.5 var(--sans); }
+  a { color: var(--blue); }
+  .mono, code, pre { font-family: var(--mono); }
+  .wrap { max-width: 1360px; margin: 0 auto; padding: 32px; }
+  .green { color: var(--green); } .red { color: var(--red); } .amber { color: var(--amber); }
+  .violet { color: var(--violet); }
+
+  /* header */
+  header.bar { background: var(--panel); border-bottom: 1px solid var(--b1); }
+  header.bar .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 14px; padding-bottom: 14px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--green); color: #07130C;
+          display: grid; place-items: center; font-weight: 800; font-size: 17px; flex: none; }
+  .crumb { font: 13px var(--mono); color: var(--sec); overflow-wrap: anywhere; min-width: 0; }
+  .crumb b { color: var(--text); font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
+  .chip { font: 12px var(--mono); color: var(--sec); border: 1px solid var(--b2); border-radius: 999px; padding: 3px 10px; }
+  .chip.ok { color: var(--green); border-color: rgba(63,214,138,.45); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px;
+          border-radius: 999px; padding: 5px 12px; border: 1px solid; }
+  .pill .pd { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pill.pending { color: var(--amber); border-color: rgba(245,181,68,.5); background: rgba(245,181,68,.08); }
+  .pill.pending .pd { animation: pulse 1.6s ease-in-out infinite; }
+  .pill.approved { color: var(--green); border-color: rgba(63,214,138,.5); background: rgba(63,214,138,.08); }
+  .pill.rejected { color: var(--red); border-color: rgba(255,107,107,.5); background: rgba(255,107,107,.08); }
+  .pill.running { color: var(--blue); border-color: rgba(138,184,255,.5); background: rgba(138,184,255,.08); }
+  .pill.ended { color: var(--sec); border-color: var(--b2); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+  /* cards */
+  .card { background: var(--card); border: 1px solid var(--b1); border-radius: 16px; padding: 28px; margin-top: 24px; min-width: 0; }
+  .card h2 { font-size: 15px; margin: 0 0 16px; font-weight: 600; }
+  .card .sub { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .summary { display: flex; flex-wrap: wrap; gap: 28px; }
+  .summary .main { flex: 999 1 520px; min-width: 0; }
+  .summary .decide { flex: 1 1 340px; min-width: 0; }
+  .eyebrow { font: 12px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--sec); overflow-wrap: anywhere; }
+  h1 { font-size: 34px; line-height: 1.2; font-weight: 700; margin: 10px 0 22px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 14px 32px; }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font: 600 18px var(--mono); }
+
+  .panel { background: var(--panel); border: 1px solid var(--b2); border-radius: 12px; padding: 20px; }
+  .panel p { margin: 0 0 14px; color: var(--sec); }
+  .btn { display: block; width: 100%; border: 0; border-radius: 10px; font: 600 15px var(--sans); cursor: pointer; }
+  .btn-approve { height: 48px; background: var(--green); color: #07130C; }
+  .btn-approve:focus-visible, .btn-reject:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  details.reject { margin-top: 12px; }
+  details.reject summary { cursor: pointer; color: var(--sec); padding: 8px 0; }
+  details.reject label { display: block; color: var(--sec); font-size: 13px; margin: 8px 0 6px; }
+  details.reject textarea { width: 100%; min-height: 88px; background: var(--bg); color: var(--text); border: 1px solid var(--b2);
+                            border-radius: 8px; padding: 10px; font: 13px var(--sans); resize: vertical; }
+  .btn-reject { margin-top: 10px; height: 42px; background: #E5484D; color: #fff; }
+  .target { margin-top: 14px; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .decided dt { color: var(--muted); font-size: 12px; } .decided dd { margin: 0 0 10px; font-family: var(--mono); overflow-wrap: anywhere; }
+
+  /* pipeline */
+  .pipe { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 0; }
+  .pipe .link { width: 18px; height: 2px; background: var(--line); margin-top: 14px; flex: none; }
+  .node { display: flex; flex-direction: column; align-items: center; text-align: center; width: 92px; gap: 3px; }
+  .node .dot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; border: 2px solid; }
+  .node.done .dot { color: #07130C; background: var(--green); border-color: var(--green); }
+  .node.failed .dot { color: #fff; background: #E5484D; border-color: #E5484D; }
+  .node.revise .dot { color: #120C24; background: var(--violet); border-color: var(--violet); }
+  .node.current .dot { color: var(--amber); border-color: var(--amber); animation: pulse 1.6s ease-in-out infinite; }
+  .node.pending .dot { border: 2px dashed #5A6472; }
+  .node .name { font-size: 13px; font-weight: 600; }
+  .node .note { font-size: 12px; color: var(--sec); overflow-wrap: anywhere; }
+  .node .t { font: 11px var(--mono); color: var(--muted); }
+  .unavail { color: var(--amber); margin: 0 0 14px; }
+
+  /* columns */
+  .cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .cols > .left { flex: 999 1 600px; min-width: 0; }
+  .cols > .right { flex: 1 1 380px; min-width: 0; }
+
+  /* diff */
+  .dhead { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 10px; }
+  .dpath { font: 600 13px var(--mono); overflow-wrap: anywhere; }
+  .dnote { color: var(--muted); font-size: 12px; }
+  .dfile { border: 1px solid var(--b2); border-radius: 10px; overflow-x: auto; margin-bottom: 16px; }
+  table.diff { border-collapse: collapse; width: 100%; font: 12.5px/1.55 var(--mono); }
+  table.diff td { padding: 0 10px; white-space: pre; vertical-align: top; }
+  table.diff td.ln { color: var(--muted); text-align: right; user-select: none; width: 1%; font-size: 11.5px; }
+  table.diff td.sg { width: 1%; padding: 0 4px; color: var(--muted); }
+  table.diff tr.add { background: rgba(63,214,138,.10); } table.diff tr.add td.sg { color: var(--green); }
+  table.diff tr.del { background: rgba(255,107,107,.10); } table.diff tr.del td.sg { color: var(--red); }
+  table.diff tr.hunk td { color: var(--blue); background: rgba(138,184,255,.06); }
+  table.diff tr.meta td { color: var(--muted); }
+
+  /* verification */
+  .checks { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 18px; align-items: center; }
+  .checks .h { color: var(--muted); font-size: 12px; }
+  .badge { font: 600 11px var(--mono); border-radius: 6px; padding: 2px 8px; border: 1px solid; white-space: nowrap; }
+  .badge.pass { color: var(--green); border-color: rgba(63,214,138,.45); background: rgba(63,214,138,.08); }
+  .badge.fail { color: var(--red); border-color: rgba(255,107,107,.45); background: rgba(255,107,107,.08); }
+  .badge.na { color: var(--muted); border-color: var(--b2); }
+  .excerpt { margin-top: 16px; border: 1px solid rgba(255,107,107,.35); background: rgba(255,107,107,.06); border-radius: 10px; padding: 12px 14px; }
+  .excerpt h3 { margin: 0 0 8px; font-size: 13px; color: var(--red); }
+  .excerpt pre, .raw pre, .untrusted pre { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sec); max-height: 320px; overflow-y: auto; }
+  details.raw { margin-top: 16px; } details.raw summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+
+  /* terminal */
+  .term { background: var(--term); border: 1px solid var(--b1); border-radius: 16px; margin-top: 24px; overflow: hidden; }
+  .term-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--b1); }
+  .dots i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #3A414B; margin-right: 5px; }
+  .term-title { font-size: 13px; font-weight: 600; }
+  .term-count { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
+  .term-body { padding: 10px 0; max-height: 520px; overflow: auto; font: 12.5px/1.6 var(--mono); }
+  .cmd { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 8px; padding: 2px 16px; }
+  .cmd .ct { color: var(--muted); font-size: 11px; padding-top: 2px; }
+  .cmd .cp { color: var(--green); }
+  .cmd .ca { overflow-wrap: anywhere; }
+  .cmd .cx { white-space: nowrap; }
+  .cmd.deny { background: rgba(255,107,107,.10); }
+  .cmd.deny .cx { grid-column: 3 / 5; white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+  .cmd.empty { display: block; color: var(--muted); }
+
+  /* guardrails, summary */
+  .grow { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-top: 1px solid var(--b1); }
+  .grow:first-of-type { border-top: 0; }
+  .tag { font: 600 11px var(--mono); color: var(--sec); border: 1px solid var(--b2); border-radius: 6px; text-align: center; padding: 2px 0; height: fit-content; }
+  .grow .gname { font-weight: 600; font-size: 13px; } .grow .gval { color: var(--sec); font-size: 13px; overflow-wrap: anywhere; }
+  .untrusted { border: 1px dashed #4A5361; background: transparent; }
+  .ubadge { font: 600 11px var(--mono); color: var(--amber); border: 1px solid rgba(245,181,68,.5); border-radius: 6px; padding: 1px 7px; margin-left: 8px; }
+
+  @media (max-width: 560px) {
+    .wrap { padding: 16px; }
+    .card { padding: 18px; }
+    h1 { font-size: 26px; }
+    .chips { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .pill .pd, .node.current .dot { animation: none; } }
+</style>
+</head>
+<body data-live="{{ live_url }}" data-poll="{{ '1' if v.poll else '0' }}">
+<header class="bar"><div class="wrap">
+  <div class="logo" aria-hidden="true">✓</div>
+  <div class="crumb">cifixer / {{ v.project_bug }} / <b>{{ v.run_id }}</b></div>
+  <div class="chips">
+    {% if v.model_id %}<span class="chip">{{ v.model_id }}</span>{% endif %}
+    {% if v.core %}<span class="chip">agent core {{ v.core }}</span>{% endif %}
+    {% if v.guardrail_mode %}<span class="chip ok">guardrails: {{ v.guardrail_mode }}</span>{% endif %}
+    {% if v.status == "pending" %}<span class="pill pending"><span class="pd"></span>Waiting for your approval</span>
+    {% elif v.status == "approved" %}<span class="pill approved"><span class="pd"></span>Approved</span>
+    {% elif v.status == "rejected" %}<span class="pill rejected"><span class="pd"></span>Rejected</span>
+    {% elif v.status == "ended" %}<span class="pill ended"><span class="pd"></span>Run ended{% if v.stop_reason %} ({{ v.stop_reason }}){% endif %}</span>
+    {% else %}<span class="pill running"><span class="pd"></span>Agent working</span>{% endif %}
+  </div>
+</div></header>
+
+<main class="wrap">
+  <section class="card summary" aria-label="Summary">
+    <div class="main">
+      <div class="eyebrow">{{ v.job_id }} · {{ v.failure_class }}</div>
+      <h1>{% if v.status == "pending" %}Fix ready for your review{% elif v.status == "approved" %}{% if v.pr_text %}Approved, PR opened{% else %}Approved, opening PR{% endif %}{% elif v.status == "rejected" %}Rejected, agent revising{% elif v.status == "ended" %}Agent run ended{% else %}Agent working{% endif %}</h1>
+      <div id="live-stats">{% include "_stats.html" %}</div>
+    </div>
+    <div class="decide">
+      <div class="panel">
+      {% if v.status == "pending" and form_token %}
+        <p>Approval signs a token bound to patch sha256 <span class="mono" title="{{ v.sha }}">{{ v.sha_short }}</span>. Telegram buttons work too; the first decision wins.</p>
+        <form method="post" action="{{ post_url }}">
+          <input type="hidden" name="form_token" value="{{ form_token }}">
+          <button class="btn btn-approve" type="submit" name="decision" value="approve">Approve and open PR</button>
+        </form>
+        <details class="reject">
+          <summary>Reject with a note</summary>
+          <form method="post" action="{{ post_url }}">
+            <input type="hidden" name="form_token" value="{{ form_token }}">
+            <label for="note">Note for the agent (used as a revision hint)</label>
+            <textarea id="note" name="note" maxlength="{{ max_note }}"></textarea>
+            <button class="btn btn-reject" type="submit" name="decision" value="reject">Send rejection</button>
+          </form>
+        </details>
+        <div class="target">PR target: bot/{{ v.run_id }} → main</div>
+      {% elif v.decision %}
+        <dl class="decided">
+          <dt>Decision</dt><dd class="{{ 'green' if v.decision == 'approve' else 'red' }}">{{ v.decision }}</dd>
+          <dt>Decided</dt><dd>{{ v.decided_at or "" }} via {{ v.decided_via or "?" }}</dd>
+          {% if v.note %}<dt>Note sent to the agent</dt><dd>{{ v.note }}</dd>{% endif %}
+          <dt>Patch sha256</dt><dd title="{{ v.sha }}">{{ v.sha_short }}</dd>
+          {% if v.pr_href %}<dt>Pull request</dt><dd><a href="{{ v.pr_href }}" rel="noreferrer">{{ v.pr_text }}</a></dd>
+          {% elif v.pr_text %}<dt>Pull request</dt><dd>{{ v.pr_text }}</dd>{% endif %}
+        </dl>
+        <div class="target">PR target: bot/{{ v.run_id }} → main</div>
+      {% elif v.status == "ended" %}
+        <p>The run ended without an approval request{% if v.stop_reason %} (stop reason: {{ v.stop_reason }}){% endif %}.</p>
+      {% else %}
+        <p><strong>Agent still working.</strong> The decision panel appears when the executor stores a verified patch and an approval request.</p>
+      {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Agent run">
+    <h2>Agent run <span class="sub">steps from the trace mirror</span></h2>
+    <div id="live-pipeline">{% include "_pipeline.html" %}</div>
+  </section>
+
+  <div class="cols">
+    <div class="left">
+      <section class="card" aria-label="Diff">
+        <h2>Diff <span class="sub">stored by the executor, not taken from the agent</span></h2>
+        {% for f in v.diff_files %}
+        <div class="dhead"><span class="dpath">{{ f.path }}</span><span class="green mono">+{{ f.added }}</span><span class="red mono">−{{ f.removed }}</span></div>
+        <div class="dfile"><table class="diff">
+          {% for r in f.rows %}
+          {% if r.kind == "hunk" or r.kind == "meta" %}<tr class="{{ r.kind }}"><td class="ln"></td><td class="ln"></td><td class="sg"></td><td>{{ r.text }}</td></tr>
+          {% else %}<tr class="{{ r.kind }}"><td class="ln">{{ r.old if r.old is not none else "" }}</td><td class="ln">{{ r.new if r.new is not none else "" }}</td><td class="sg">{{ "+" if r.kind == "add" else ("-" if r.kind == "del" else " ") }}</td><td>{{ r.text }}</td></tr>{% endif %}
+          {% endfor %}
+        </table></div>
+        {% else %}
+        <p class="dnote">No diff stored yet: the executor stores it with the approval request.</p>
+        {% endfor %}
+      </section>
+
+      <section class="card" aria-label="Verification">
+        <h2>Verification <span class="sub">executor, fresh containers</span></h2>
+        <div class="checks">
+          <span class="h">Check</span><span class="h">Before</span><span class="h">After</span>
+          {% for c in v.checks %}
+          <span>{{ c.label }}</span>
+          <span class="badge {{ c.before[1] }}">{{ c.before[0] }}</span>
+          <span class="badge {{ c.after[1] }}">{{ c.after[0] }}</span>
+          {% endfor %}
+        </div>
+        {% for e in v.verify_excerpts %}
+        <div class="excerpt"><h3>Attempt {{ e.attempt }} · verify failed</h3><pre>{{ e.text }}</pre></div>
+        {% endfor %}
+        {% if v.raw_verification %}
+        <details class="raw"><summary>Executor verification record (raw)</summary><pre>{{ v.raw_verification }}</pre></details>
+        {% endif %}
+      </section>
+    </div>
+
+    <div class="right">
+      <section class="term" aria-label="Commands" id="live-commands">{% include "_commands.html" %}</section>
+
+      <section class="card" aria-label="Guardrails this run">
+        <h2>Guardrails this run</h2>
+        <div class="grow"><span class="tag">G2</span><div><div class="gname">Refused commands</div><div class="gval">{{ v.guardrails.g2 }}</div></div></div>
+        <div class="grow"><span class="tag">P</span><div><div class="gname">Patch checker</div><div class="gval">{{ v.guardrails.checker }}</div></div></div>
+        <div class="grow"><span class="tag">G6</span><div><div class="gname">Injection flags</div><div class="gval">{{ v.guardrails.g6 }}</div></div></div>
+        <div class="grow"><span class="tag">G5</span><div><div class="gname">PR gate</div><div class="gval">{{ v.guardrails.g5 }}</div></div></div>
+      </section>
+
+      <section class="card untrusted" aria-label="Agent summary">
+        <h2>Agent summary<span class="ubadge">untrusted text</span></h2>
+        <pre>{{ v.summary or "(none)" }}</pre>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  var b = document.body;
+  if (b.getAttribute("data-poll") !== "1") { return; }
+  var url = b.getAttribute("data-live"), keys = ["pipeline", "commands", "stats"];
+  function tick() {
+    fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+      keys.forEach(function (k) {
+        var el = document.getElementById("live-" + k);
+        if (el && d.html && typeof d.html[k] === "string") { el.innerHTML = d.html[k]; }
+      });
+      if (d.poll) { setTimeout(tick, 3000); }
+    }).catch(function () { setTimeout(tick, 3000); });
+  }
+  setTimeout(tick, 3000);
+})();
+</script>
+</body>
+</html>

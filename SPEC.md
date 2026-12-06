@@ -162,7 +162,7 @@ Graph nodes (LangGraph `StateGraph`):
 ### 5.3 AF3 Human approval
 - Must-have interrupt: `request_approval` node calls `interrupt({"run_id", "patch_sha256", "diff", "edits", "verification", "warnings"})`. `warnings` come from checkpointed state (`RunState.warnings`), not from the trace file. Nothing with side effects runs before the `interrupt()` call (LangGraph re-runs the node on resume); the approval request is sent once by `submit_approval`. The approval wait is excluded from the 45-minute wall budget (`budget.paused_s`).
 - Stretch interrupt: before a command outside the allowlist. Until built, G2 refuses those commands.
-- Approval surfaces: web form `GET/POST http://127.0.0.1:8701/approvals/{run_id}` (bound to 127.0.0.1; the executor's stored diff, its verification and warnings, the agent summary labeled untrusted, and the command stream from `audit_events`; POST needs the page's form token and a same-origin or absent `Origin`) and a Telegram message (stored diff excerpt ≤3,000 chars, verification, warnings, link) with Approve / Reject buttons, received by `getUpdates` polling on the host. A Telegram reject carries no note; a reject with a note uses the web form. The first decision wins.
+- Approval surfaces: web form `GET/POST http://127.0.0.1:8701/approvals/{run_id}` (bound to 127.0.0.1; the executor's stored diff, its verification and warnings, the agent summary labeled untrusted, and the command stream from `audit_events`; POST needs the page's form token and a same-origin or absent `Origin`) and a Telegram message (stored diff excerpt ≤3,000 chars, verification, warnings, link) with Approve / Reject buttons, received by `getUpdates` polling on the host. A Telegram reject carries no note; a reject with a note uses the web form. The first decision wins. M7 run page (2026-12-06): the same page is also served at `GET /runs/{run_id}`, renders before an approval row exists ("Agent still working"), adds the step pipeline from the Postgres trace mirror (read-only connection), the executor's guardrail mode from `GET /version`, and polls the read-only `GET /runs/{run_id}/live.json` every 3 s for the pipeline, command stream and stats only; the POST route, form token and `Origin` check are unchanged.
 - Decision `{"decision": "approve"|"reject", "note": str|null, "token": str|null}`; only the exact value `approve` approves. A reject note becomes a revision hint and the reject counts as a revision.
 - Token (G5): `base64url(json({run_id, patch_sha256, exp})) + "." + hex(HMAC_SHA256(key, payload))`, expiry 24 h.
 - Eval mode never opens PRs and never auto-approves. Metrics stop at the approval point. M4: `approval_mode` is `eval` (default: no approval request, no PR, never resumed) or `live` (dev.v1 jobs only; the executor refuses a live request for any other job with 403).
@@ -347,7 +347,7 @@ ci-fixer/
 │   │             gitea.py,          # M4: Gitea client, repo naming, argv-only git with the token in env
 │   │             checkout.py}       # M5: checkout identity for GET /version and the frozen start check
 │   │   └── patch_checker/{__init__.py, rules.py, ast_utils.py}
-│   ├── approval/{service.py, config.py, telegram.py, templates/approval.html}   # M4, 127.0.0.1:8701
+│   ├── approval/{service.py, config.py, telegram.py, run_view.py, templates/{run_page.html, _pipeline.html, _commands.html, _stats.html}}   # M4, 127.0.0.1:8701; M7 run page (run_view: read-only view model + trace reader)
 │   ├── security/{tokens.py, injection_detector.py}
 │   └── store/{db.py, checkpointer.py, trace_store.py}   # trace_store: Postgres trace mirror (M4)
 ├── benchmark/
@@ -377,7 +377,7 @@ ci-fixer/
 ├── scripts/export_trace.py      # M4: rebuild a run's JSONL trace from Postgres
 ├── scripts/m5_run.py            # M5: host driver; runs from the frozen eval clone, one sandbox, block by block
 ├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
-├── scripts/demo/                # M7 demo helpers (read-only except the executor API calls): tail_trace.py, attack_table.py, p2_refusal.ps1 + p2_edit.json, forged_open_pr.ps1
+├── scripts/demo/                # M7 demo helpers (read-only except the executor API calls): tail_trace.py, attack_table.py, p2_refusal.ps1 + p2_edit.json, forged_open_pr.ps1, render_run_page.py (static run page preview -> docs/evidence/ui/)
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  demo_runbook.md  slides/
