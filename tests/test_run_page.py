@@ -239,3 +239,33 @@ def test_preview_script_renders_without_server_or_db(tmp_path: Path) -> None:
         and "Approve and open PR" in html
         and "<script>alert" not in html
     )
+
+
+def test_summary_sentence_under_h1_from_trusted_data(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    lede = re.search(r'<p class="lede">([^<]*)</p>', html)
+    assert lede is not None
+    assert lede.group(1) == (
+        "Reproduced IndexError, patched black.py, verify failed once, revised, all checks pass."
+    )
+    assert html.index("</h1>") < html.index('class="lede"') < html.index('id="live-stats"')
+
+
+def test_reject_is_a_details_button_without_js(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    block = html[html.index('<details class="reject">') : html.index("</details>")]
+    assert "<summary>Reject with a note</summary>" in block
+    assert '<textarea id="note"' in block and "Send rejection" in block
+    css = (TEMPLATE_DIR / "run_page.html").read_text(encoding="utf-8")
+    assert (
+        "min-height: 44px; border: 1px solid #5C2B2B; border-radius: 10px; color: #FF8F8F;" in css
+    )
+    assert "summary:focus-visible" in css and "::-webkit-details-marker { display: none; }" in css
+
+
+def test_terminal_header_count_does_not_wrap() -> None:
+    css = (TEMPLATE_DIR / "run_page.html").read_text(encoding="utf-8")
+    assert ".term-head { display: flex; flex-wrap: nowrap;" in css
+    assert "@media (max-width: 379px) { .term-head { flex-wrap: wrap; } }" in css

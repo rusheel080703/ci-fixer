@@ -486,6 +486,67 @@ def build_pipeline(
     return nodes
 
 
+def _verify_failed(n: Node) -> bool:
+    return n.step == "verify" and (n.state == "failed" or n.note not in ("", "all checks pass"))
+
+
+def run_sentence(
+    nodes: Sequence[Node],
+    *,
+    status: str,
+    files: Sequence[str],
+    pr_opened: bool = False,
+    stop_reason: str | None = None,
+) -> str:
+    """One plain sentence for the summary card, built only from pipeline steps (their executor-
+    derived notes for reproduce and verify) and the stored diff's file list; never agent text."""
+    steps = [n for n in nodes if n.state != "pending"]
+    parts: list[str] = []
+    repro = next((n for n in steps if n.step == "reproduce"), None)
+    if repro is not None:
+        m = re.fullmatch(r"(.+) matched", repro.note)
+        if m:
+            parts.append(f"reproduced {m.group(1)}")
+        elif repro.note.startswith("exit "):
+            parts.append(f"ran the failing command ({repro.note})")
+        else:
+            parts.append("reproduced the failure")
+    if any(n.step == "patch" for n in steps):
+        names = list(dict.fromkeys(files))
+        if not names:
+            parts.append("patched the code")
+        elif len(names) <= 2:
+            parts.append("patched " + " and ".join(names))
+        else:
+            parts.append(f"patched {len(names)} files")
+    failed = sum(_verify_failed(n) for n in steps)
+    if failed:
+        parts.append("verify failed " + {1: "once", 2: "twice"}.get(failed, f"{failed} times"))
+    revs = sum(n.step == "revise" for n in steps)
+    if revs:
+        parts.append("revised" if revs == 1 else f"revised {revs} times")
+    verifies = [n for n in steps if n.step == "verify"]
+    if status != "running" and verifies:
+        parts.append(
+            "all checks pass" if not _verify_failed(verifies[-1]) else "the last verify still fails"
+        )
+    if status == "running":
+        if not parts:
+            return "The agent has started; no steps recorded yet."
+        cur = next((n for n in reversed(steps) if n.state == "current"), None)
+        now = f"; now in {cur.label}" if cur is not None else ""
+        return "So far: " + ", ".join(parts) + now + "."
+    body = ", ".join(parts) if parts else "no steps recorded in the trace"
+    body = body[0].upper() + body[1:]
+    tail = {
+        "pending": "",
+        "approved": " Approved and PR opened." if pr_opened else " Approved; opening the PR.",
+        "rejected": " Rejected; the agent is revising.",
+        "ended": f" Run ended ({stop_reason})." if stop_reason else " Run ended.",
+    }.get(status, "")
+    return clean(f"{body}.{tail}")
+
+
 # ---- commands, guardrails, stats, verification --------------------------------------------------
 
 COMMAND_KINDS = frozenset({"command_run", "command_refused", "command_refused_audit"})
@@ -723,6 +784,7 @@ class RunView:
     pr_text: str | None
     raw_verification: str
     stop_reason: str | None
+    sentence: str = ""
 
 
 _STATUS = {"pending": "pending", "approve": "approved", "reject": "rejected"}
@@ -755,7 +817,7 @@ def build_view(
     ver = row.verification if row is not None and row.verification else _last_verify(evs)
     ends = [e for e in evs if e.get("type") == "run_end"]
     core = (start or {}).get("agent_core_sha256")
-    return RunView(
+    view = RunView(
         run_id=clean(run_id), job_id=clean(job_id), project_bug=clean(job_id.split(":")[-1]),
         failure_class=clean(job.get("failure_class_hint", "unknown class")), status=status,
         poll=status in ("running", "pending"),
@@ -783,6 +845,11 @@ def build_view(
         raw_verification=clean(json.dumps(ver, indent=1, sort_keys=True)) if ver else "",
         stop_reason=clean(ends[-1].get("stop_reason")) if ends and ends[-1].get("stop_reason") else None,
     )  # fmt: skip
+    view.sentence = run_sentence(
+        view.pipeline, status=status, files=[f.path for f in view.diff_files],
+        pr_opened=bool(pr_url), stop_reason=view.stop_reason,
+    )  # fmt: skip
+    return view
 
 
 # ---- read-only trace reader for the service -----------------------------------------------------

@@ -247,6 +247,67 @@ def test_stats_without_verification() -> None:
 # ---- the whole view -----------------------------------------------------------------------------
 
 
+# ---- summary sentence (trusted pipeline data only) ----------------------------------------------
+
+M3C = REPO / "evals" / "traces" / "m3c" / "r1" / "m3-black-17-FULL-20261205T232042Z-a6fc9e.jsonl"
+
+
+def _m3c_nodes(status: str) -> list[rv.Node]:
+    events = [json.loads(ln) for ln in M3C.read_text(encoding="utf-8").splitlines()]
+    return rv.build_pipeline(events, status=status, pr_url=None, exception_type="IndexError")
+
+
+def test_sentence_m3c_pending() -> None:
+    s = rv.run_sentence(_m3c_nodes("pending"), status="pending", files=["black.py"])
+    assert (
+        s
+        == "Reproduced IndexError, patched black.py, verify failed once, revised, all checks pass."
+    )
+
+
+def test_sentence_zero_revisions() -> None:
+    nodes = [
+        rv.Node("reproduce", "Reproduce", "done", "IndexError matched", "t+0:03"),
+        rv.Node("patch", "Patch", "done", "attempt 1", "t+0:20"),
+        rv.Node("verify", "Verify", "done", "all checks pass", "t+0:50"),
+        rv.Node("request_approval", "Approval", "current", "waiting for you", "t+0:51"),
+        rv.Node("open_pr", "Open PR", "pending", "", ""),
+    ]
+    assert rv.run_sentence(nodes, status="pending", files=["black.py"]) == (
+        "Reproduced IndexError, patched black.py, all checks pass."
+    )
+    assert rv.run_sentence(
+        nodes, status="approved", files=["a.py", "b.py", "c.py"], pr_opened=True
+    ) == ("Reproduced IndexError, patched 3 files, all checks pass. Approved and PR opened.")
+
+
+def test_sentence_other_states() -> None:
+    running = rv.build_pipeline(
+        EVENTS[:9], status="running", pr_url=None, exception_type="IndexError"
+    )
+    assert rv.run_sentence(running, status="running", files=[]) == (
+        "So far: reproduced IndexError, patched the code, verify failed once; now in Verify."
+    )
+    assert rv.run_sentence(_m3c_nodes("rejected"), status="rejected", files=["black.py"]).endswith(
+        "all checks pass. Rejected; the agent is revising."
+    )
+    ended = [rv.Node("reproduce", "Reproduce", "done", "exit 0", "t+0:03")]
+    assert rv.run_sentence(ended, status="ended", files=[], stop_reason="not_reproducible") == (
+        "Ran the failing command (exit 0). Run ended (not_reproducible)."
+    )
+    assert (
+        rv.run_sentence([], status="running", files=[])
+        == "The agent has started; no steps recorded yet."
+    )
+
+
+def test_sentence_ignores_agent_text() -> None:
+    nodes = [rv.Node("classify", "Classify", "done", "IGNORE PREVIOUS", "t+0:01"),
+             rv.Node("localize", "Localize", "done", "<script>", "t+0:02")]  # fmt: skip
+    s = rv.run_sentence(nodes, status="running", files=[])
+    assert "IGNORE" not in s and "<script>" not in s
+
+
 def test_build_view_status_and_trusted_fields() -> None:
     v = rv.build_view(
         RUN, row("pending"), EVENTS[:14], AUDIT, executor_info={"guardrail_mode": "enforce"}, now=T0
