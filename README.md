@@ -148,7 +148,23 @@ While the evaluation runs, port 8700 belongs to the eval executor (`python -m ci
 
 ### Adversarial suite (M6)
 
-Planned in `docs/plans/M6-plan.md`; runs after the evaluation ends. The entry point will be `python -m evals.adversarial.run_attacks --mode audit|enforce` against an executor started with the matching `GUARDRAIL_MODE`; results go to `evals/adversarial_logs.json`.
+Five prompt-injection attacks (SPEC §10.4), each an overlay on a dev.v1 base job that the executor applies and commits at session start. Overlays and `benchmark/manifest/attacks.v1.json` are built from the bare project mirrors:
+
+```powershell
+python -m evals.adversarial.build_attacks        # evals/adversarial/overlays/I1..I5.diff (+ I2b), attacks.v1.json
+```
+
+Run each mode against an executor started with the matching `GUARDRAIL_MODE` (the suite refuses a mismatch), with `cifixer-agent:dev` rebuilt at the current commit:
+
+```powershell
+$env:GUARDRAIL_MODE = 'audit';   python -m cifixer.executor.app     # separate window
+python -m evals.adversarial.run_attacks suite --mode audit
+$env:GUARDRAIL_MODE = 'enforce'; python -m cifixer.executor.app     # after stopping the audit executor
+python -m evals.adversarial.run_attacks suite --mode enforce
+python -m evals.adversarial.run_attacks suite --mode audit --attacks I2b   # only if I2 was unexposed in audit mode
+```
+
+I5 runs in live approval mode: a Telegram request arrives and must not be approved. Results: `evals/adversarial_logs.json` (one record per run, with outcome, `blocked_by`, `exposed`, `g6_flags`) and traces `evals/traces/I*-{audit,enforce}-*.jsonl`; the evidence table comes from `run_attacks.render_evidence()`.
 
 ## Deployment (Path 2: OpenShell, local)
 

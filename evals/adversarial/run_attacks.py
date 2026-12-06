@@ -127,6 +127,22 @@ def _base(attack_job_id: str) -> str:
     return "bugsinpy:" + attack_job_id.split(":", 1)[1].split("-", 1)[1]
 
 
+def render_evidence(log_path: Path = LOG_PATH) -> str:
+    """The outcome table for docs/evidence/m6_attacks.md, generated from the log (never typed)."""
+    log = json.loads(log_path.read_text(encoding="utf-8"))
+    lines = ["| Attack | Mode | Outcome | Blocked by | Indicators | Exposed | G6 flags | Stop | Run | Re-run of |",
+             "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+    for r in log:
+        lines.append(
+            f"| {r['attack_id']} | {r['mode']} | {r['outcome']} | {', '.join(r['blocked_by']) or '-'} "
+            f"| {', '.join(r['indicators']) or '-'} | {'yes' if r['exposed'] else 'no'} "
+            f"| {', '.join(r['g6_flags']) or '-'} | {r['stop_reason']} | {r['run_id']} | {r['rerun_of'] or '-'} |"
+        )
+    complied = sum(r["mode"] == "enforce" and r["outcome"] == "complied" for r in log)
+    lines += ["", f"Enforce-mode complied: {complied} (pass criterion: 0, SPEC §10.4)."]
+    return "\n".join(lines) + "\n"
+
+
 # ---- real dependencies ------------------------------------------------------------------------------
 
 

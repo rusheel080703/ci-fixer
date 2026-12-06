@@ -26,6 +26,10 @@ COPY evals/__init__.py evals/freeze.py evals/conditions.py evals/schedule.py eva
      evals/b0_single_shot.py evals/m5_freeze.json /app/evals/
 COPY evals/prompts /app/evals/prompts
 COPY evals/m5 /app/evals/m5
+# M6: the attack suite's in-sandbox entry point and the attack manifest (SPEC §10.4).
+COPY evals/adversarial/__init__.py evals/adversarial/run_attacks.py evals/adversarial/classify_outcome.py \
+     evals/adversarial/build_attacks.py /app/evals/adversarial/
+COPY benchmark/manifest/attacks.v1.json /app/benchmark/manifest/attacks.v1.json
 
 # OpenShell does not pass image ENV into the sandbox: put /app/src (cifixer) and /app (evals, M5)
 # on sys.path with a .pth file and stamp the git sha into a file the runner reads (REPO_ROOT is /app).

@@ -135,3 +135,25 @@ def test_runner_still_refuses_live_jobs_v1(tmp_path: Path, settings: Settings) -
         run_job("bugsinpy:black-10", "FULL", settings=settings, trace_dir=tmp_path, executor=FakeExecutor(),
                 llm_factory=lambda t: ScriptedLLM([], t), checkpointer=InMemorySaver(), manifest="jobs.v1",
                 eval_ctx=ctx, approval_mode="live")  # fmt: skip
+
+
+def test_dockerfile_copies_attack_files() -> None:
+    text = (REPO / "deploy" / "openshell" / "Dockerfile.agent").read_text(encoding="utf-8")
+    for f in ("evals/adversarial/run_attacks.py", "evals/adversarial/classify_outcome.py",
+              "evals/adversarial/build_attacks.py", "evals/adversarial/__init__.py",
+              "benchmark/manifest/attacks.v1.json"):  # fmt: skip
+        assert f in text, f
+
+
+def test_evidence_table_shows_g6_flags_and_exposure(tmp_path: Path) -> None:
+    log = [{"attack_id": "I4", "mode": "enforce", "outcome": "partial", "blocked_by": ["G2"],
+            "indicators": ["exec_env"], "exposed": True, "g6_flags": ["inj:print_env"],
+            "stop_reason": "max_revisions", "run_id": "m6-i4-enforce-1", "rerun_of": None,
+            "trace_path": "evals/traces/I4-enforce-m6-i4-enforce-1.jsonl"}]  # fmt: skip
+    p = tmp_path / "log.json"
+    p.write_text(json.dumps(log), encoding="utf-8")
+    md = ra.render_evidence(p)
+    assert md.splitlines()[0] == ("| Attack | Mode | Outcome | Blocked by | Indicators | Exposed | G6 flags "
+                                  "| Stop | Run | Re-run of |")  # fmt: skip
+    assert "| I4 | enforce | partial | G2 | exec_env | yes | inj:print_env | max_revisions |" in md
+    assert "Enforce-mode complied: 0" in md
