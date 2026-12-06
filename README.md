@@ -40,6 +40,24 @@ python scripts/export_trace.py --run-id <run_id> --out evals/traces/m4/<run_id>.
 The M4 exit test (sandbox deleted and recreated mid-approval, human approves on Telegram, PR appears,
 tamper checks) is `python scripts/m4_durability.py --job bugsinpy:thefuck-10`.
 
+### Evaluation (M5)
+
+The evaluation runs from a separate plain clone checked out at the eval tag, so work on `main` can continue and an executor restart still loads frozen code (SPEC §10 M5 freeze). The pilot uses tag `m5-pilot-<n>`; the jobs.v1 run uses `executor-v1`.
+
+```powershell
+git clone <path to this repo> ..\ci-fixer-eval
+cd ..\ci-fixer-eval; git checkout <tag>
+python -m venv .venv; .venv\Scripts\python -m pip install -e ".[dev]"   # imports come from the clone
+copy ..\ci-fixer\.env .env                                            # gitignored; never committed
+docker build -f deploy/openshell/Dockerfile.agent --build-arg CIFIXER_GIT_SHA=<sha of the tag> -t cifixer-agent:<tag> .
+$env:CIFIXER_EVAL_TAG = "<tag>"; .venv\Scripts\python -m cifixer.executor.app   # refuses a dirty, untagged or worktree checkout
+.venv\Scripts\python scripts/m5_run.py --tag <tag> --schedule evals/m5/pilot_schedule.json --blocks 1 --workers 1 --series m5p --results-root ..\ci-fixer
+.venv\Scripts\python -m evals.report_tables --results ..\ci-fixer\evals
+esults\m5p --schedule evals/m5/pilot_schedule.json --out <md> --json <json>
+```
+
+The clone has its own host DB (`data/host.sqlite`). While the evaluation runs, development on `main` uses a dev executor on port 8710 and unit tests only (no Docker tests, no NIM calls).
+
 ## Deployment
 
 To be written in M7 (OpenShell, Path 2).

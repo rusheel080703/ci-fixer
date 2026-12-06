@@ -249,24 +249,25 @@ def main() -> None:
     ap.add_argument("--host-db", type=Path, required=True)
     ap.add_argument("--export", action="store_true")
     ap.add_argument("--archive", action="store_true", help="write per-block trace archives")
+    ap.add_argument("--root", type=Path, default=REPO_ROOT, help="where results and archives go")
     args = ap.parse_args()
     sched = json.loads(args.schedule.read_text(encoding="utf-8"))
     manifest = REPO_ROOT / "benchmark" / "manifest" / f"{sched['manifest']}.json"
     raw = REPO_ROOT / "evals" / "traces" / args.series / "raw"
     if args.export:
         from cifixer.config import load_settings
-        from cifixer.store.checkpointer import checkpoint_url, host_side_url
+        from cifixer.store.checkpointer import host_side_url
         from cifixer.store.trace_store import PgTraceSink
 
-        with PgTraceSink(host_side_url(checkpoint_url(load_settings()))) as sink:
+        with PgTraceSink(host_side_url(load_settings().checkpoint_db_url)) as sink:
             print(f"exported {export_series(sink, f'{args.series}-', raw)} traces to {raw}")
-    out = REPO_ROOT / "evals" / "results" / args.series
+    out = args.root / "evals" / "results" / args.series
     summary = build_results(raw, manifest, args.schedule, load_m5_record(), args.expect_sha,
                             log_only_runs(args.host_db), out, series=args.series)  # fmt: skip
     print(json.dumps(summary.__dict__))
     if args.archive and summary.complete_blocks:
         paths = archive_blocks(raw, args.schedule, summary.complete_blocks,
-                               REPO_ROOT / "evals" / "traces" / args.series, args.series)  # fmt: skip
+                               args.root / "evals" / "traces" / args.series, args.series)  # fmt: skip
         print("archives:", [str(p) for p in paths])
 
 

@@ -33,17 +33,22 @@ def wsl_path(p: Path) -> str:
     return f"/mnt/{s[0].lower()}{s[2:]}" if re.match(r"^[A-Za-z]:", s) else s
 
 
-def openshell(args: list[str], timeout: int = 300, check: bool = True) -> str:
+def openshell_run(args: list[str], timeout: int = 300) -> tuple[int, str]:
+    """(exit code, stdout + stderr) of one openshell command in WSL (M5 reads the exit code)."""
     env = dict(os.environ)
     env["CHECKPOINT_DB_URL"] = load_settings().checkpoint_db_url
     env["WSLENV"] = "CHECKPOINT_DB_URL/u" + (":" + env["WSLENV"] if env.get("WSLENV") else "")
     argv = ["wsl", "-d", DISTRO, "--cd", wsl_path(REPO_ROOT), "--exec", "openshell", *args]
     proc = subprocess.run(argv, capture_output=True, timeout=timeout, cwd=REPO_ROOT, env=env)
-    out = proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
-    if check and proc.returncode != 0:
-        raise RuntimeError(
-            f"openshell {' '.join(args[:3])} failed ({proc.returncode}): {out[-2000:]}"
-        )
+    return proc.returncode, proc.stdout.decode("utf-8", "replace") + proc.stderr.decode(
+        "utf-8", "replace"
+    )
+
+
+def openshell(args: list[str], timeout: int = 300, check: bool = True) -> str:
+    rc, out = openshell_run(args, timeout)
+    if check and rc != 0:
+        raise RuntimeError(f"openshell {' '.join(args[:3])} failed ({rc}): {out[-2000:]}")
     return out
 
 

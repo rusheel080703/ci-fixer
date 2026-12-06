@@ -134,3 +134,6 @@ openshell sandbox delete m3-a
 ```
 
 `--env-from` keeps the Postgres password (the sandbox's one secret, SPEC §3) off the command line. No policy change was needed: NIM goes through the provider (`_provider_nvidia_cifixer`), the executor and Postgres through `executor_api` and `checkpoint_postgres`. Live test: `CIFIXER_OPENSHELL=1 python -m pytest tests/test_m3_sandbox.py` (excerpt in `docs/evidence/m3_sandbox_run.log`).
+
+
+M5: the eval image `cifixer-agent:<tag>` is built from the eval clone at the tag and also carries `benchmark/manifest/jobs.v1.json`, `evals/` (harness, B0, freeze check, schedules) and `/app` on `sys.path`; `scripts/m5_run.py` creates sandbox `m5-<tag>` and runs `python3.12 -m evals.harness` once per block (README, Evaluation).

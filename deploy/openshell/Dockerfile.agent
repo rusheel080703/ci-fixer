@@ -20,11 +20,17 @@ RUN pip install --no-cache-dir \
 COPY scripts/m1_checkpoint_probe.py /app/m1_checkpoint_probe.py
 COPY src/cifixer /app/src/cifixer
 COPY benchmark/manifest/dev.v1.json /app/benchmark/manifest/dev.v1.json
+# M5: jobs.v1 and the eval harness, B0, the freeze check and the committed schedules (SPEC §10).
+COPY benchmark/manifest/jobs.v1.json /app/benchmark/manifest/jobs.v1.json
+COPY evals/__init__.py evals/freeze.py evals/conditions.py evals/schedule.py evals/harness.py \
+     evals/b0_single_shot.py evals/m5_freeze.json /app/evals/
+COPY evals/prompts /app/evals/prompts
+COPY evals/m5 /app/evals/m5
 
-# OpenShell does not pass image ENV into the sandbox: put /app/src on sys.path with a .pth file
-# and stamp the git sha into a file the runner reads (REPO_ROOT is /app).
+# OpenShell does not pass image ENV into the sandbox: put /app/src (cifixer) and /app (evals, M5)
+# on sys.path with a .pth file and stamp the git sha into a file the runner reads (REPO_ROOT is /app).
 ARG CIFIXER_GIT_SHA=unknown
-RUN echo /app/src > /usr/local/lib/python3.12/site-packages/cifixer-src.pth \
+RUN printf '/app/src\n/app\n' > /usr/local/lib/python3.12/site-packages/cifixer-src.pth \
     && echo "${CIFIXER_GIT_SHA}" > /app/GIT_SHA
 
 USER agent
