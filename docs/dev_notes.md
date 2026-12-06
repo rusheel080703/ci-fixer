@@ -553,7 +553,6 @@ Stop: round 1 meets the success rule (3 fixes after a revision, 7 fixed ≥ 5), 
 
 ### M5 plan and SPEC changes, 2026-12-06 (plan `docs/plans/M5-plan.md`, approved with review changes 1-6)
 
-
 - SPEC changed first (Task 1), with the reason "M5 plan, 2026-12-06": §10 M5 freeze (agent core byte-identical to agent-v1, checked by a content hash; run harness frozen at `executor-v1`, served and built from a plain eval clone; workers = 1), §10.1 exact B0 and A2 definitions, §10.2 failure taxonomy gains "no accepted patch" plus the pre-registration block, §7.3 `GET /version` and `POST /eval/runs/{run_id}` (write-once, before the first session, frozen executor only) and 403 `checker_log_only`, §7.5 new record fields and result paths, §8 new files, §12 M5 row (pilot exit, go-ahead gate).
 - Why the freeze changed: agent-v1's runner refuses non-dev.v1 jobs, accepts only FULL/A1 and records no executor sha, so the M5 image cannot carry the agent-v1 sha. Approved by the author as decision 1.
 - Why workers = 1: the frozen 45-minute wall cap counts rate-limiter waits; with 2-3 workers sharing 6 req/min, outcomes would depend on the worker count (author review change 2).
