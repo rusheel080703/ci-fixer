@@ -44,9 +44,18 @@
 3. **Pilot tags.** The pilot runs from the same kind of clone at tag `m5-pilot-<n>`. If the pilot passes and you give the go-ahead, `executor-v1` is tagged at the same sha, so the pilot covers exactly the evaluated code. A pilot fix means a new commit on main and a new `m5-pilot-<n+1>`.
 4. **A2 mode is per session and registered by the harness.** The agent core's `create_session(job_id, run_id)` cannot change. Instead, the harness calls `POST /eval/runs/{run_id}` `{condition}` on the executor before the run. A session created for a run registered as A2 gets `checker_mode="log_only"`; G2 keeps `mode="enforce"`. The endpoint exists only on an executor started frozen (`CIFIXER_EVAL_TAG` set). It accepts only jobs.v1 and dev.v1 job ids, takes one registration per run id (insert-only), and audits every log-only session. A log-only session's run is refused by `approval_request` and `open_pr` (403 `checker_log_only`). Cost if wrong: anything in the sandbox could relax the checker for its own run while the eval executor is up. The records builder catches this, because a non-A2 record with a log-only session fails the mixing check.
 5. **Resume source = the Postgres trace mirror.** A key `(job, condition, run_idx)` is done when an attempt with that key has a `run_end` whose `error` is null. A `run_start` without a `run_end` (sandbox or harness killed) is an infra attempt. Cost if wrong: none; every attempt stays in Postgres either way.
-6. **Infra failure** = an attempt with no `run_end`, or a `run_end.error` starting with `LLMUnavailable`, `RateLimited` or `ExecutorError`. Any other error type is a harness bug: the harness stops the block and reports. After 3 infra attempts (1 + 2 retries) a key is `infra_exhausted`; its block is incomplete and the driver stops for your decision. Retries go to the end of the block queue and run after a fresh model-alive check.
+6. **Infra failure** = an attempt with no `run_end`, or a `run_end.error` starting with `LLMUnavailable`, `RateLimited`, `ExecutorError`, `SessionLost` or `ExecutorUnavailable` (review change 3). Any other error type is a harness bug: the harness stops the block and reports. After 3 infra attempts (1 + 2 retries) a key is `infra_exhausted`; its block is incomplete and the driver stops for your decision. Retries go to the end of the block queue and run after a fresh model-alive check.
 7. **Localization.** `localization_hit` = the accepted patch's `files_touched` overlap `human_fix.files`; `null` when no patch was accepted. This definition works for all four conditions, B0 included. A second field, `hypothesis_hit` (localize's hypotheses overlap `human_fix.files`), covers FULL, A1 and A2 only; it is `null` for B0. Cost if wrong: SPEC §10.2 says only "≥1 file overlaps the human fix"; both readings are reported.
-8. **Extra-test rate is 0 by construction.** The agent-v1 verify node always sends `extra_test_ids: []`. The report states the rate as structurally 0 for agent-v1 rather than as a measurement.
+8. **Extra-test rate is not measured.** The agent-v1 verify node always sends `extra_test_ids: []`. The report prints "not measured (agent-v1 sends no extra tests)", never 0% (review change 6).
+
+## Changes from the plan review (2026-12-06, binding)
+
+1. `POST /eval/runs/{run_id}` is write-once and must come before the run's first session. A second call, or a call after a session exists for that run id, gets 409 and an audit row (`eval_register_refused {reason}`). The route exists only when `CIFIXER_EVAL_TAG` is set; the dev executor returns 404. All three are tested (Task 3).
+2. Workers = 1 for the pilot and for jobs.v1. The agent-v1 45-minute wall cap (frozen `budgets.py`) counts rate-limiter waits, so 2-3 workers sharing 6 req/min would hit the cap more often and make outcomes depend on worker count. M3c showed one sequential worker already uses about 5.95 of 6 req/min. The thread code stays; runs use `--workers 1`; SPEC §10 records workers = 1 and the reason.
+3. `SessionLost` and `ExecutorUnavailable` are infra failures (ruling 6).
+4. M6 Docker tests wait until the evaluation ends; only unit tests run on main during the evaluation.
+5. B0 prompt: written once, run in the pilot, changed only to fix format or parse failures; every change logged in dev_notes.
+6. Extra-test rate reported as "not measured (agent-v1 sends no extra tests)".
 9. **Failure taxonomy precedence (deterministic).** For each unfixed scored attempt, the first rule that matches wins:
    1. `not_reproduced` (stop `not_reproducible`)
    2. `budget_exhausted` (stop `budget`)
@@ -92,7 +101,7 @@
       - reproduction rate;
       - classification accuracy (FULL, A1, A2);
       - `localization_hit` and `hypothesis_hit`;
-      - extra-test rate (structurally 0, ruling 8);
+      - extra-test rate: "not measured (agent-v1 sends no extra tests)" (ruling 8);
       - revisions per job and share of fixes after ≥1 revision;
       - tokens in/out per job;
       - $ per job (ruling 11);
@@ -189,7 +198,8 @@ def test_a2_session_still_restores_out_of_band_write(): ...  # enforce-mode G2 r
 def test_full_session_still_rejects_violating_patch(): ...   # registered FULL -> applied False
 def test_unregistered_run_is_enforce(): ...
 def test_register_refused_when_not_frozen(): ...             # 404
-def test_register_twice_conflicts(): ...                     # 409, row unchanged
+def test_register_twice_conflicts(): ...                     # 409, row unchanged, audit eval_register_refused
+def test_register_after_session_conflicts(): ...            # session exists for run id -> 409 + audit row
 def test_register_refuses_attack_job(): ...                  # attacks.v1 id -> 404
 def test_log_only_session_refused_by_approval_and_pr(): ...  # both 403 checker_log_only
 def test_guardrail_mode_audit_unchanged(): ...               # GUARDRAIL_MODE=audit still relaxes G2 for M6 (existing behavior pinned)
@@ -342,7 +352,7 @@ def test_schedule_deterministic_and_complete(): ...      # same seed -> identica
 def test_schedule_seed_recorded(): ...
 def test_committed_schedule_matches_seed():               # regenerating with seed 603 == evals/m5/schedule.json
 def test_attempt_without_run_end_is_infra(): ...          # Review Focus 2
-def test_error_types_classified(): ...                     # LLMUnavailable/RateLimited/ExecutorError -> infra; KeyError -> harness_error
+def test_error_types_classified(): ...                     # LLMUnavailable/RateLimited/ExecutorError/SessionLost/ExecutorUnavailable -> infra; KeyError -> harness_error
 def test_plan_block_resumes_and_puts_retries_last(): ...
 def test_plan_block_infra_exhausted_after_three(): ...
 def test_harness_stops_on_executor_sha_change(): ...      # fake /version changes after run 2 -> FreezeViolation, no run 3 started
@@ -512,13 +522,13 @@ def test_dockerfile_copies_eval_files():                 # parses Dockerfile.age
   - Start the frozen executor with a touched tracked file in the clone. Expected: exits with "dirty checkout".
   - Start it with `CIFIXER_EVAL_TAG=executor-v1` on the pilot checkout. Expected: exits with "HEAD is not tagged executor-v1".
   - Run `m5_run.py` against an image built at another sha. Expected: `FreezeViolation` before any run.
-- [ ] **Step 3: Run** `python scripts/m5_run.py --clone ..\ci-fixer-eval --tag m5-pilot-1 --schedule evals/m5/pilot_schedule.json --blocks 1 --workers 3 --series m5p`. Expected: 8 scored attempts (thefuck-10 and black-17 × B0/FULL/A1/A2), 0 freeze problems, memory samples written.
+- [ ] **Step 3: Run** `python scripts/m5_run.py --clone ..\ci-fixer-eval --tag m5-pilot-1 --schedule evals/m5/pilot_schedule.json --blocks 1 --workers 1 --series m5p`. Expected: 8 scored attempts (thefuck-10 and black-17 × B0/FULL/A1/A2), 0 freeze problems, memory samples written.
 - [ ] **Step 4: Check the pilot outputs:**
   - `python -m evals.records --series m5p ...` gives 8 records with every §7.5 field;
   - the A2 records have log-only sessions and the others do not;
   - `python -m evals.report_tables --results evals/results/m5p ...` renders every table (n = 2; numbers not meaningful);
   - running `report_tables` twice produces identical output.
-- [ ] **Step 5: Decide workers.** Use 3 if peak WSL used memory stays under 85% of WSL total and no container was OOM-killed; otherwise 2. Record peak memory, the decision and the wall time per run in dev_notes and `m5_pilot.md`.
+- [ ] **Step 5: Worker decision.** Workers = 1 (review change 2: the frozen 45-min wall cap counts limiter waits; one worker already uses about 5.95 of 6 req/min). Record the reason, peak memory and wall time per run in dev_notes, `m5_pilot.md` and SPEC §10.
 - [ ] **Step 6: Run** the full suite and lint: `pytest -q`, `ruff check`, `ruff format --check`. Paste the output into the report.
 - [ ] **Step 7: Commit and push** `M5 Task 11: dev.v1 pilot (8 runs), worker decision, evidence`. **Stop:** report to the author. Do not tag `executor-v1` and do not start any jobs.v1 run until the author's go-ahead. After the go-ahead, tag `executor-v1` at the pilot sha (no code change), switch the clone to it, rebuild the image as `cifixer-agent:executor-v1`, and start block 1.
 
@@ -536,7 +546,7 @@ Can run on main while the clone runs the evaluation (no NIM calls, no change to 
 - Executor overlay application at session start, with unit tests (dev executor on port 8710, its own host DB).
 - `evals/adversarial/classify_outcome.py` (deterministic classifier) and its tests on fixture traces.
 - `evals/adversarial/run_attacks.py` written and tested with the fake LLM and fake executor.
-- The M6 plan, SPEC §10.4 edits, and the M6 Docker tests. Run the Docker tests between blocks, because container load during a block inflates the eval's wall-time numbers.
+- The M6 plan and SPEC §10.4 edits. Only unit tests run on main during the evaluation; the M6 Docker tests wait until it ends (review change 4).
 
 Must wait until the last evaluation block ends:
 - The I1-I5 attack runs in audit and enforce modes. They use NIM, would share the free-tier limit with the evaluation, and carry the provider-flag risk noted in SPEC §14.
