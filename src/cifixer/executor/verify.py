@@ -36,6 +36,7 @@ __all__ = [
     "Signature",
     "VerifyResult",
     "build_failures",
+    "missing_provided",
     "node_file",
     "p9_applies",
     "parse_failure_signature",
@@ -109,6 +110,19 @@ class FailureExcerpt:
     test_id: str
     kind: Literal["provided", "suite_new"]
     excerpt: str
+
+
+def missing_provided(
+    provided: Sequence[str], passed: set[str], original_cmd_pass: bool, pass_checked: bool
+) -> list[str]:
+    """The provided tests to report as still failing: all of them when the failing command
+    failed; when it passed, those the verbose run did not report as passed, but only if that pass
+    check ran (P9 classes). Dependency/environment jobs have no pass check, so none."""
+    if not original_cmd_pass:
+        return list(provided)
+    if not pass_checked:
+        return []
+    return [t for t in provided if t not in passed]
 
 
 def build_failures(
@@ -235,9 +249,10 @@ def _verify(
             job.baseline_failures_on_fixed,
             timed_out=patched.timed_out(job.full_suite_command),
         )
-        missing = [t for t in job.provided_failing_tests if t not in passed]
-        if not original_cmd_pass:
-            missing = list(job.provided_failing_tests)
+        missing = missing_provided(
+            job.provided_failing_tests, passed, original_cmd_pass,
+            p9_applies(job.failure_class_hint),
+        )  # fmt: skip
         failures, flags = build_failures(missing, cmd_out, new_failures, suite_out)
         if flags:
             session.db.append_audit(

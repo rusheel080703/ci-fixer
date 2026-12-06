@@ -37,3 +37,15 @@ def test_failure_excerpts_are_filtered_and_flagged() -> None:
     failures, flags = build_failures([PROVIDED], out, [], "")
     assert "\x1b" not in failures[0].excerpt
     assert flags
+
+
+def test_missing_provided_rules() -> None:
+    from cifixer.executor.verify import missing_provided
+
+    provided = ["t::a", "t::b"]
+    # command failed: every provided test counts as still failing
+    assert missing_provided(provided, set(), False, True) == provided
+    # P9 class, command passed: the ones not reported passed
+    assert missing_provided(provided, {"t::a"}, True, True) == ["t::b"]
+    # dependency/environment class (no P9 pass check), command passed: none
+    assert missing_provided(provided, set(), True, False) == []
