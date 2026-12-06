@@ -204,6 +204,15 @@ class OkResponse(_Strict):
     ok: bool
 
 
+class VersionResponse(_Strict):
+    """M5: the checkout the executor code was imported from (SPEC §7.3, §10 M5 freeze)."""
+
+    git_sha: str
+    tag: str | None  # the eval tag the executor was started frozen at
+    dirty: bool
+    frozen: bool
+
+
 # ---- Agent run trace (M3; one JSONL file per run, read by M5 metrics and the M6 classifier) -------
 
 StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]

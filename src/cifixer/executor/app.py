@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import threading
 import time
@@ -28,6 +29,13 @@ from fastapi.responses import JSONResponse
 from cifixer.config import REPO_ROOT, Settings, load_settings
 from cifixer.executor.apply_edit import apply_edit
 from cifixer.executor.apply_patch import ApplyResult, apply_patch
+from cifixer.executor.checkout import (
+    PKG_ROOT,
+    CheckoutIdentity,
+    FrozenCheckoutError,
+    checkout_identity,
+    require_frozen,
+)
 from cifixer.executor.container import launch_job_container, remove_job_container
 from cifixer.executor.gitea import GiteaClient, GiteaError
 from cifixer.executor.output_filter import filter_output, wrap
@@ -54,6 +62,7 @@ from cifixer.schemas import (
     SessionCreated,
     VerifyRequest,
     VerifyResponse,
+    VersionResponse,
     ViolationOut,
     WorkspaceDiffResponse,
 )
@@ -153,6 +162,9 @@ def create_app(
     manager: Manager | None = None,
     dev_job_ids: frozenset[str] | None = None,
     gitea: GiteaClient | None = None,
+    *,
+    identity: CheckoutIdentity | None = None,
+    frozen_tag: str | None = None,
 ) -> FastAPI:
     mgr: Manager = manager if manager is not None else SessionManager(settings, db, jobs)
     # Live approvals (and PRs) only for dev.v1 jobs in M4 (R12): never a jobs.v1 job.
@@ -161,6 +173,12 @@ def create_app(
         settings.gitea_url, settings.gitea_org, settings.gitea_bot_token
     )
     app = FastAPI(title="cifixer executor")
+    ident = identity if identity is not None else checkout_identity(PKG_ROOT)
+
+    @app.get("/version")
+    def version() -> VersionResponse:
+        return VersionResponse(git_sha=ident.git_sha, tag=frozen_tag, dirty=ident.dirty,
+                               frozen=frozen_tag is not None)  # fmt: skip
 
     def _get(session_id: str):  # noqa: ANN202
         try:
@@ -330,11 +348,20 @@ def create_app(
 
 
 def build() -> FastAPI:
-    """uvicorn factory: settings from the environment; fails loudly on a short HMAC key."""
+    """uvicorn factory: settings from the environment; fails loudly on a short HMAC key.
+    M5: with CIFIXER_EVAL_TAG set, refuse to start unless this code comes from a clean plain clone
+    whose HEAD carries that tag (SPEC §10 M5 freeze)."""
+    frozen_tag = os.environ.get("CIFIXER_EVAL_TAG") or None
+    ident = checkout_identity(PKG_ROOT)
+    if frozen_tag is not None:
+        try:
+            require_frozen(ident, frozen_tag)
+        except FrozenCheckoutError as exc:
+            raise SystemExit(f"executor refuses to start frozen at {frozen_tag}: {exc}") from exc
     settings = load_settings()
     settings.hmac_key_bytes()
     db = HostDB(settings.host_db_path)
-    return create_app(settings, db, load_jobs(MANIFESTS))
+    return create_app(settings, db, load_jobs(MANIFESTS), identity=ident, frozen_tag=frozen_tag)
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:

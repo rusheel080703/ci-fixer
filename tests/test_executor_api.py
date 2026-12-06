@@ -289,3 +289,31 @@ def test_workspace_diff_truncates_but_hashes_full(
 
 def test_workspace_diff_unknown_session_404(client: TestClient) -> None:
     assert client.get("/sessions/zz/diff").status_code == 404
+
+
+# M5 Task 2: GET /version and the frozen start refusal.
+def test_version_route(tmp_path: Path, jobs: dict[str, Job]) -> None:
+    from cifixer.executor.checkout import CheckoutIdentity
+
+    ident = CheckoutIdentity(git_sha="a" * 40, tags=("m5-pilot-1",), dirty=False, plain_clone=True)
+    settings = load_settings(tmp_path / "x.env")
+    db = HostDB(tmp_path / "h.sqlite")
+    dev = TestClient(create_app(settings, db, jobs, FakeManager(), identity=ident))
+    assert dev.get("/version").json() == {
+        "git_sha": "a" * 40, "tag": None, "dirty": False, "frozen": False}  # fmt: skip
+    frozen = TestClient(
+        create_app(settings, db, jobs, FakeManager(), identity=ident, frozen_tag="m5-pilot-1")
+    )
+    assert frozen.get("/version").json() == {
+        "git_sha": "a" * 40, "tag": "m5-pilot-1", "dirty": False, "frozen": True}  # fmt: skip
+
+
+def test_build_refuses_unfrozen_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cifixer.executor import app as app_mod
+    from cifixer.executor.checkout import CheckoutIdentity
+
+    dirty = CheckoutIdentity(git_sha="b" * 40, tags=("executor-v1",), dirty=True, plain_clone=True)
+    monkeypatch.setenv("CIFIXER_EVAL_TAG", "executor-v1")
+    monkeypatch.setattr(app_mod, "checkout_identity", lambda root: dirty)
+    with pytest.raises(SystemExit, match="dirty checkout"):
+        app_mod.build()
