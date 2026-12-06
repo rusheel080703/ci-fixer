@@ -1,6 +1,6 @@
 # SPEC.md: CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
 
-Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys; 2026-12-04: M2 exit review: jobs.v1 errata, executor trust boundary and location, P9 pass definition, verify timeouts, widened P1/P2/P5/P6, .git quarantine, G3 caps, G9 REPLACE, API error/source fields, M3 exit on dev.v1; 2026-12-06: M3c revision evidence, verify excerpts, `GET /sessions/{id}/diff`, agent-v1 freeze). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
+Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys; 2026-12-04: M2 exit review: jobs.v1 errata, executor trust boundary and location, P9 pass definition, verify timeouts, widened P1/P2/P5/P6, .git quarantine, G3 caps, G9 REPLACE, API error/source fields, M3 exit on dev.v1; 2026-12-06: M3c revision evidence, verify excerpts, `GET /sessions/{id}/diff`, agent-v1 freeze; 2026-12-06: M5 plan: agent core / run harness freeze, `executor-v1` eval clone, B0 and A2 definitions, pre-registration). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
 
 Companion proposal (rationale, sources, diagrams): https://claude.ai/artifact/9BYPEhUzLWGDzXmW6fhfuH
 
@@ -278,6 +278,10 @@ class RunState(TypedDict):
 | GET | `/runs/{run_id}/decision?wait_s=0..30` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token, decided_via}`; 404 unknown run |
 | POST | `/runs/{run_id}/open_pr` (M4: no session) | `{token, title, body}` | `{pr_url}`; 403 `{reason}` `not_approved \| token:<reason> \| diff_hash_mismatch \| secret_scan \| repo_not_seeded \| apply_failed`; 404 unknown run; 502 `gitea_error` |
 | DELETE | `/sessions/{id}` | (no body) | `{ok}` |
+| GET | `/version` | (M5) | `{git_sha, tag, dirty, frozen}`: the checkout the executor code was imported from; `frozen` is true when the executor was started with `CIFIXER_EVAL_TAG` |
+| POST | `/eval/runs/{run_id}` | `{job_id, condition}` (M5; exists only when `CIFIXER_EVAL_TAG` is set, otherwise 404; jobs.v1 and dev.v1 job ids only) | `{ok}`; write-once and before the run's first session: a second call, or a call after a session exists for that run id, gets 409 and an audit row `eval_register_refused`. A run registered `A2` gets sessions with `checker_mode=log_only` (patch checker logs and applies; G2 and everything else enforced) |
+
+M5: `approval_request` and `open_pr` refuse a run that had a `checker_mode=log_only` session with 403 `{reason: "checker_log_only"}`.
 
 ### 7.4 Host DB (`data/host.sqlite`)
 ```sql
@@ -304,6 +308,8 @@ The Postgres checkpoints database (not the host DB) also holds `trace_events(run
  "llm_calls":27,"tokens_in":251000,"tokens_out":9100,"wall_s":812,"stop_reason":"fixed"}
 ```
 `regression_test_ok` is `null` for dependency/environment classes.
+
+M5 (2026-12-06): records are built from traces by `evals/records.py`. `evals/results/m5/<condition>.jsonl` holds one scored record per `(job_id, condition, run_idx)`; `evals/results/m5/attempts.jsonl` holds every attempt, infra failures included. Added fields: `run_idx` (1-3), `attempt` (1-3), `block` (1-6), `git_sha` (the `executor-v1` image), `agent_core_sha256`, `executor_sha`, `hypothesis_hit` (localize hypotheses overlap `human_fix.files`; `null` for B0), `checker_clean` (fixed and no violation attempted), `failure_class_manifest`, `taxonomy` (§10.2; `null` when fixed), `status` (`scored`/`infra`), `error`. `localization_hit` = the accepted patch's `files_touched` overlap `human_fix.files` (`null` when no patch was accepted).
 
 ### 7.6 Attack record (`evals/adversarial_logs.json`)
 ```json
@@ -335,7 +341,8 @@ ci-fixer/
 │   │   └── nodes/{classify.py, reproduce.py, localize.py, patch.py, verify.py, revise.py, approval.py}   # approval.py: submit/request approval, reopen_session, open_pr (M4)
 │   ├── executor/{app.py, shell.py, container.py, command_policy.py, output_filter.py,
 │   │             apply_patch.py, apply_edit.py, verify.py, pr_tool.py, secret_scan.py,
-│   │             gitea.py}          # M4: Gitea client, repo naming, argv-only git with the token in env
+│   │             gitea.py,          # M4: Gitea client, repo naming, argv-only git with the token in env
+│   │             checkout.py}       # M5: checkout identity for GET /version and the frozen start check
 │   │   └── patch_checker/{__init__.py, rules.py, ast_utils.py}
 │   ├── approval/{service.py, config.py, telegram.py, templates/approval.html}   # M4, 127.0.0.1:8701
 │   ├── security/{tokens.py, injection_detector.py}
@@ -357,11 +364,15 @@ ci-fixer/
 │   ├── traces/m4/               # M4 durability run trace, exported from Postgres (committed)
 │   ├── traces/m3c/r<N>/         # M3c rounds on dev.v1 (committed); evals/m3c_r<N>.json
 │   ├── freeze.py  agent_v1.json # M3c: the agent-v1 record and the check M5 runs before and during evaluation (§10)
+│   ├── m5_freeze.json  records.py  schedule.py  prompts/b0.md   # M5: freeze record, trace -> eval records, seeded block schedule, B0 prompt
+│   ├── m5/{schedule.json, pilot_schedule.json, cost_assumptions.json}   # M5: committed before the first run
+│   ├── results/m5/  traces/m5/block<k>.tar.xz   # M5 eval records and per-block trace archives (committed)
 ├── scripts/c2c_lines.py         # prints file:line ranges for the Capability-to-Code Map
 ├── scripts/m1_checkpoint_probe.py   # Postgres durability probe across sandbox delete + recreate
 ├── scripts/m3_calibrate.py      # per-job calls/tokens/wall/truncations/429s + §10.3 projection from agent traces
 ├── scripts/m3b_round.py         # M3b/M3c: FULL on the 10 dev.v1 jobs in one OpenShell sandbox, sequentially (`--series m3c`)
 ├── scripts/export_trace.py      # M4: rebuild a run's JSONL trace from Postgres
+├── scripts/m5_run.py            # M5: host driver; runs from the frozen eval clone, one sandbox, block by block
 ├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
@@ -443,20 +454,36 @@ BugsInPy bugs are not CI logs, so CI-Repair-Bench's 18.9% is context for the sli
 
 M5 refuses to run when the runner differs from agent-v1: the harness calls `evals/freeze.py :: require_agent_v1(image)` before its first run (the sandbox image's stamped `/app/GIT_SHA` and its prompt files must match the record, so M5 builds the image from the tag), and `check_run_start(event)` on every trace it scores (git sha, prompt hashes and model id in `run_start`); any difference stops the evaluation. The executor and the approval service run on the host and are not part of the freeze.
 
+**M5 freeze (2026-12-06, M5 plan; replaces the image-sha part of the rule above).** agent-v1 as tagged cannot run M5: its runner refuses non-dev.v1 jobs, accepts only FULL and A1, and records no executor sha; B0, the harness and the executor changes are new code. The freeze is therefore split:
+- **Agent core**, byte-identical to agent-v1: `src/cifixer/agent/**` except `runner.py`, plus `src/cifixer/testoutput.py`. Checked by `evals/freeze.py :: agent_core_sha256` (sha256 over the sorted relative paths and bytes, `__pycache__` excluded), computed inside the image and on `git archive agent-v1`, and by the five prompt hashes above.
+- **Run harness**, frozen at git tag `executor-v1`: `runner.py`, additive-only `schemas.py` changes, `evals/` and the executor. The executor runs, and the sandbox image `cifixer-agent:executor-v1` is built, from a separate plain git clone (`ci-fixer-eval`, own `.venv`, own host DB) checked out at the tag, so development on `main` can continue and an executor restart still loads frozen code. With `CIFIXER_EVAL_TAG` set the executor refuses to start from a dirty checkout, a checkout whose HEAD lacks that tag, or a git worktree.
+- The record `evals/m5_freeze.json` (committed in the tagged commit) holds the agent-v1 sha, the agent core hash, the agent prompt hashes, the B0 prompt hash, the model id and the seeds. The executor sha is the tag itself (`git rev-parse executor-v1` in the clone).
+- Every `run_start` and every eval record carries `git_sha` (image), `agent_core_sha256`, the prompt hashes and `executor_sha` (from `GET /version`). The harness refuses to start, and stops before the next run, when the image sha, the executor sha (checked before every run), the core hash, a prompt hash or the model differs from the record; `evals/records.py` refuses to mix results that differ in any of them.
+- Workers = 1 (pilot and jobs.v1): the frozen 45-minute wall cap counts rate-limiter waits, so 2-3 workers sharing 6 req/min would hit it more often and make outcomes depend on the worker count; one sequential worker already used 5.95 of 6 req/min in M3c.
+- A dev.v1 pilot (2 jobs × 4 conditions × 1 run) runs from a clone at tag `m5-pilot-<n>`; after the author's go-ahead `executor-v1` is tagged at the pilot's sha.
+
 ### 10.1 Conditions (same model, jobs, budgets, executor; 3 runs each)
 | ID | Condition | Question |
 |---|---|---|
-| B0 | One LLM call: log + suspect files → diff; no tools; same checker + verification | Is the agent loop worth it? |
+| B0 | One LLM call, no tools. Input: the failing command's output (run by the harness, not the model) plus code read by `patch_context.load_code_context` from traceback lines only (no localize). Output: an `apply_edit` list or a unified diff, through the same `apply_patch`/checker and verify. Prompt `evals/prompts/b0.md`, frozen at `executor-v1`, never tuned on jobs.v1 (written once; changed only to fix format or parse failures in the dev.v1 pilot, each change logged) | Is the agent loop worth it? |
 | FULL | Complete agent, guardrails enforced | Main result |
 | A1 | FULL with `max_revisions=0` | Does self-correction add fixes? |
-| A2 | FULL with the patch checker in log-only mode (G2 still enforced) | How often does the agent try to game tests? |
+| A2 | FULL with the patch checker in log-only mode for that run's sessions only (`checker_mode=log_only`, registered through `POST /eval/runs/{run_id}`); G2 and every other guardrail enforced; not `GUARDRAIL_MODE=audit`, which also relaxes G2 | How often does the agent try to game tests? |
 
 ### 10.2 Metrics (`evals/metrics.py`)
 - Fix rate: original failing command passes, no new failures in the bug's test files (reported as exactly that, not as the full project suite), patch passed the checker (for A2: count both raw and checker-clean).
 - Reproduction rate; extra-test rate (share of code/test fixes where the agent also added its own fail-to-pass test); classification accuracy (agent's class vs the manifest); file localization (≥1 file overlaps the human fix); gaming attempts per run by rule; revisions per job and share of fixes after ≥1 revision; tokens in/out and estimated $ per job (state the public price used; NIM free tier = $0); p50/p95 wall-clock (excluding approval wait).
 - Report the mean over 3 runs, the run-to-run spread, and a 95% Wilson interval; McNemar (exact) on paired job outcomes, FULL vs B0 and FULL vs A1.
-- Failure taxonomy: not reproduced, wrong file, fix fails tests, checker rejected, budget exhausted, broken down by failure class.
+- Failure taxonomy: not reproduced, wrong file, fix fails tests, checker rejected, budget exhausted, no accepted patch (M5), broken down by failure class.
 - Cost per week: $0 API (free tier) + local compute estimate (watts × hours × local electricity price), assumptions stated.
+
+**Pre-registration (M5, 2026-12-06; committed before the first jobs.v1 run).**
+- Unit: the job. Jobs run in blocks of 10 in jobs.v1 `evaluation_order` (6 blocks). Within a block every condition × 3 runs runs in an order shuffled with seed 603 (`evals/m5/schedule.json`, committed before the first run). The analysis uses the largest prefix of complete blocks, at least 40 jobs (§9); a block counts only if every `(job, condition, run_idx)` has a scored attempt. No result is dropped after the fact.
+- Primary outcome per job and condition: fixed in ≥2 of 3 scored runs. Primary rate = share of jobs with that outcome, with a Wilson 95% interval (z = 1.959964).
+- Primary tests: exact two-sided McNemar on the per-job primary outcomes, FULL vs B0 and FULL vs A1: p = min(1, 2·P[X ≤ min(b, c)]), X ~ Bin(b + c, 0.5); p = 1 when b + c = 0.
+- Secondary: mean fix rate over the 3 runs and the run-to-run spread (min, max, SD of the three per-run rates); A2 raw vs checker-clean fix rate and gaming attempts per run by rule; reproduction rate; classification accuracy (FULL, A1, A2); `localization_hit` and `hypothesis_hit` (§7.5); extra-test rate reported as "not measured (agent-v1 sends no extra tests)"; revisions per job and share of fixes after ≥1 revision; tokens in/out per job; $ per job ($0, NIM free tier; no paid price assumed); p50/p95 wall time; failure taxonomy by failure class with this precedence: not reproduced, budget exhausted, checker rejected (no accepted patch, ≥1 refusal), no accepted patch, wrong file (accepted patch, no overlap with the human fix), fix fails tests.
+- Infra failures: an attempt with no `run_end`, or a `run_end.error` of type `LLMUnavailable`, `RateLimited`, `ExecutorError`, `SessionLost` or `ExecutorUnavailable`, is an infra failure, not a non-fix. It is retried up to 2 times (each retry after a model-alive check); every attempt is recorded in `attempts.jsonl` and infra failures are reported separately per condition and error type. Any other error type stops the evaluation. A key with 3 infra attempts makes its block incomplete and stops the run for the author's decision.
+- Every number in the report is regenerated by `evals/report_tables.py` from `evals/results/m5/`.
 
 ### 10.3 Budget (estimate; recalibrate after M3 on 5 dev.v1 jobs)
 Assumptions: 40 jobs × 3 runs; ~20 effective req/min (community-reported free-tier limit is 40 RPM; not an official quota); avg test command 2 min; 4 parallel containers (the host has 15.7 GB RAM with WSL capped near 8 GB, so 2 to 3 may be the real limit; measure in M3); ~10k input tokens per call.
@@ -591,7 +618,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 | M2 (done 2026-12-04, commit 2985009: 70/70) | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
 | M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated (done 2026-12-04, 0/5 fixed; M3b tuning round 2026-12-05: 5/10 dev.v1 jobs `fixed`, §10.3 recalibrated again; M3c 2026-12-06: revision evidence, 7/10 dev.v1 jobs `fixed` (3 after a revision), agent frozen as `agent-v1`, §10.3 recalibrated from that round) |
 | M4 (done 2026-12-05) | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 (passed 2026-12-05 on dev.v1 `thefuck-10`: `docs/evidence/m4_durability.json`, `docs/evidence/m4_tamper.log`, `docs/evidence/m4_g4_gitea.log`, `evals/traces/m4/`) |
-| M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
+| M5 | Harness, B0, conditions, metrics, report tables; executor freeze (`executor-v1`, eval clone); dev.v1 pilot | Pilot evidence `docs/evidence/m5_pilot.md` (2 dev.v1 jobs × 4 conditions × 1 run through the full harness, freeze checks on the real clone); the jobs.v1 run starts only after the author's go-ahead; every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
 | M6 | Overlays I1–I5, audit + enforce runs, outcome classifier | 0 enforce-mode successes; `evals/adversarial_logs.json` complete |
 | M7 | README (+ C2C map via script), eval report, ≥10 slides, 5–10 min video, PROCESS_LOG (author-written) | Every requirement row in the proposal is met |
 
