@@ -1,0 +1,6 @@
+{
+ "watts": null,
+ "usd_per_kwh": null,
+ "sessions_per_week": null,
+ "note": "Filled in by the author before the report (SPEC 10.2 cost per week): host watts while a run is active, local electricity price, sessions per week."
+}
