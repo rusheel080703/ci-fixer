@@ -377,9 +377,10 @@ ci-fixer/
 ├── scripts/export_trace.py      # M4: rebuild a run's JSONL trace from Postgres
 ├── scripts/m5_run.py            # M5: host driver; runs from the frozen eval clone, one sandbox, block by block
 ├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
+├── scripts/demo/                # M7 demo helpers (read-only except the executor API calls): tail_trace.py, attack_table.py, p2_refusal.ps1 + p2_edit.json, forged_open_pr.ps1
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
-    ├── dev_notes.md  eval_report.md  slides/
+    ├── dev_notes.md  eval_report.md  demo_runbook.md  slides/
     ├── evidence/                # committed log excerpts for milestone exits (e.g. m2_g1_egress.log)
     ├── plans/                   # writing-plans output, one file per milestone (M<n>-plan.md)
     └── assignment/              # GITIGNORED course material, never committed
