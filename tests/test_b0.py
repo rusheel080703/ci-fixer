@@ -178,3 +178,19 @@ def test_b0_hash_matches_record() -> None:
     want = hashlib.sha256(B0_PROMPT.read_bytes()).hexdigest()
     assert b0_prompt_hash() == {"b0.md": want}
     assert freeze.load_m5_record()["b0_prompt_sha256"] == b0_prompt_hash()
+
+
+def test_parse_b0_reply_unclosed_final_block() -> None:
+    # M5 pilot finding (black-17): the reply ended after a complete JSON object with no closing fence.
+    text = "The fix.\n\n```json\n" + json.dumps(EDITS)
+    p = parse_b0_reply(text)
+    assert p.parse_error is None and p.edits == EDITS["edits"]
+    assert parse_b0_reply(f"```diff\n{DIFF}").diff == DIFF
+    both = _json_reply(EDITS) + f"```diff\n{DIFF}"
+    assert parse_b0_reply(both).parse_error == "both edits and diff"
+
+
+def test_parse_b0_reply_bash_block_is_not_a_patch() -> None:
+    # M5 pilot finding (thefuck-10): the model asked to run commands in ```bash blocks.
+    p = parse_b0_reply("Let me look first.\n\n```bash\ncat thefuck/rules/man.py\n```\n")
+    assert p.parse_error == "no edits or diff block"

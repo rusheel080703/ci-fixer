@@ -16,6 +16,8 @@ evals/traces/*
 !evals/traces/m5p/
 evals/traces/m5/raw/
 evals/traces/m5p/raw/
+!evals/traces/m5p2/
+evals/traces/m5p2/raw/
 
 # BugsInPy clone and project mirrors (M1)
 benchmark/vendor/

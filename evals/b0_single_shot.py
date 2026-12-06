@@ -42,7 +42,9 @@ from cifixer.config import Settings
 B0_PROMPT = Path(__file__).resolve().parent / "prompts" / "b0.md"
 MAX_EDITS = 5
 NO_CODE = "## Code around the suspect lines\n(no repository file in the traceback)"
-_BLOCK = re.compile(r"```(json|diff)[ \t]*\n(.*?)```", re.DOTALL)
+# A block ends at the next fence or, if the reply stops without closing it, at the end of the reply
+# (M5 pilot: black-17's reply ended after a complete JSON object with no closing fence).
+_BLOCK = re.compile(r"```(json|diff)[ \t]*\n(.*?)(?:```|\Z)", re.DOTALL)
 
 
 @dataclass(frozen=True)
