@@ -9,6 +9,7 @@ check runs on the host: an image built at agent-v1 cannot carry a record written
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from collections.abc import Callable
@@ -83,3 +84,133 @@ def require_agent_v1(
     problems = check_identity(sha, prompts, record)
     if problems:
         raise FreezeViolation(f"{image} is not {record['tag']}: " + "; ".join(problems))
+
+
+# ---- M5 (SPEC §10 M5 freeze): agent core byte-identical to agent-v1, run harness at executor-v1 ----
+
+M5_FREEZE = Path(__file__).resolve().parent / "m5_freeze.json"
+# The agent-v1 files that decide what the model sees and does. runner.py is the run harness: it
+# changed for M5 (jobs.v1, A2, eval context in run_start) and is frozen at executor-v1 instead.
+AGENT_CORE_PATHS: tuple[str, ...] = ("src/cifixer/agent", "src/cifixer/testoutput.py")
+AGENT_CORE_EXCLUDE: frozenset[str] = frozenset({"src/cifixer/agent/runner.py"})
+_EVAL_IDENTITY_SCRIPT = (
+    "import hashlib, json, pathlib, sys\n"
+    "sys.path.insert(0, '/app')\n"
+    "from cifixer.agent.nodes.common import prompt_hashes\n"
+    "from evals.freeze import agent_core_sha256\n"
+    "b0 = pathlib.Path('/app/evals/prompts/b0.md')\n"
+    "print(json.dumps({'git_sha': pathlib.Path('/app/GIT_SHA').read_text().strip(),"
+    " 'agent_core_sha256': agent_core_sha256(pathlib.Path('/app')),"
+    " 'prompt_sha256': prompt_hashes(),"
+    " 'b0_prompt_sha256': {b0.name: hashlib.sha256(b0.read_bytes()).hexdigest()}"
+    " if b0.is_file() else {}}))\n"
+)
+
+
+def load_m5_record(path: Path = M5_FREEZE) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _core_files(root: Path) -> list[tuple[str, Path]]:
+    files: list[tuple[str, Path]] = []
+    for rel in AGENT_CORE_PATHS:
+        p = root / rel
+        found = [p] if p.is_file() else sorted(q for q in p.rglob("*") if q.is_file())
+        for q in found:
+            r = q.relative_to(root).as_posix()
+            if r in AGENT_CORE_EXCLUDE or "__pycache__" in q.parts or q.suffix == ".pyc":
+                continue
+            files.append((r, q))
+    return sorted(files)
+
+
+def agent_core_sha256(root: Path) -> str:
+    """sha256 over the sorted relative paths and bytes of the agent core under `root` (the repo
+    root, a `git archive agent-v1` tree, or /app in the sandbox image). CRLF is read as LF: the core
+    is text stored with LF (`.gitattributes`), and an editor on Windows may rewrite a working-tree
+    copy with CRLF without changing what git stores."""
+    h = hashlib.sha256()
+    for rel, path in _core_files(root):
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        h.update(rel.encode("utf-8") + b"\0" + data + b"\0")
+    return h.hexdigest()
+
+
+def _prompt_problems(got: dict[str, str], frozen: dict[str, str], label: str) -> list[str]:
+    problems = []
+    for name in sorted(frozen):
+        if name not in got:
+            problems.append(f"prompt {name} missing ({label} has it)")
+        elif got[name] != frozen[name]:
+            problems.append(f"prompt {name} differs from {label}")
+    problems += [f"prompt {name} not in {label}" for name in sorted(set(got) - set(frozen))]
+    return problems
+
+
+def _identity_problems(
+    git_sha: object, core: object, prompts: dict[str, str], condition: str,
+    record: dict[str, Any], expected_sha: str,
+) -> list[str]:  # fmt: skip
+    problems = []
+    if git_sha != expected_sha:
+        problems.append(f"image git sha {git_sha} != {record['executor_tag']} {expected_sha}")
+    if core != record["agent_core_sha256"]:
+        problems.append(f"agent core differs from {record['agent_tag']}")
+    if condition == "B0":
+        problems += _prompt_problems(prompts, record["b0_prompt_sha256"], "B0")
+    else:
+        problems += _prompt_problems(prompts, record["prompt_sha256"], record["agent_tag"])
+    return problems
+
+
+def check_eval_run_start(
+    event: dict[str, Any], record: dict[str, Any], expected_sha: str
+) -> list[str]:
+    """One problem per difference between an M5 run_start and the freeze record."""
+    problems = _identity_problems(
+        event.get("git_sha"), event.get("agent_core_sha256"), dict(event.get("prompt_sha256") or {}),
+        str(event.get("condition")), record, expected_sha,
+    )  # fmt: skip
+    if event.get("executor_sha") != expected_sha:
+        problems.insert(
+            1,
+            f"executor sha {event.get('executor_sha')} != {record['executor_tag']} {expected_sha}",
+        )
+    if event.get("model_id") != record["model_id"]:
+        problems.append(f"model {event.get('model_id')} != {record['model_id']}")
+    return problems
+
+
+def check_executor_version(version: dict[str, Any], expected_sha: str) -> list[str]:
+    """The executor's GET /version against the eval sha (checked before every run)."""
+    problems = []
+    if version.get("git_sha") != expected_sha:
+        problems.append(f"executor sha {version.get('git_sha')} != expected {expected_sha}")
+    if version.get("dirty", True):
+        problems.append("executor checkout dirty")
+    if not version.get("frozen", False):
+        problems.append("executor not frozen")
+    return problems
+
+
+def require_eval_image(
+    image: str,
+    record: dict[str, Any],
+    expected_sha: str,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> None:
+    """Raise FreezeViolation unless `image` was built at `expected_sha` and carries the agent-v1
+    core, the agent-v1 prompts and the recorded B0 prompt."""
+    argv = ["docker", "run", "--rm", "--network", "none", "--entrypoint", "python3.12", image,
+            "-c", _EVAL_IDENTITY_SCRIPT]  # fmt: skip
+    r = run(argv, capture_output=True, text=True, timeout=IDENTITY_TIMEOUT_S)
+    if r.returncode != 0:
+        raise FreezeViolation(f"cannot read the identity of {image}: {r.stderr.strip()[-500:]}")
+    data = json.loads(r.stdout)
+    problems = _identity_problems(
+        data["git_sha"], data["agent_core_sha256"], data["prompt_sha256"], "FULL", record,
+        expected_sha,
+    )  # fmt: skip
+    problems += _prompt_problems(data["b0_prompt_sha256"], record["b0_prompt_sha256"], "B0")
+    if problems:
+        raise FreezeViolation(f"{image} is not the M5 eval image: " + "; ".join(problems))

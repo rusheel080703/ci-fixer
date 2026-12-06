@@ -1,0 +1,24 @@
+{
+  "agent_tag": "agent-v1",
+  "agent_git_sha": "37731e3c946af54ed228acb2b1f97009a014ca5a",
+  "agent_core_sha256": "25e9954bc6d253432bb13d4b61c7311481018352aff08078dd5aa5f00375688d",
+  "prompt_sha256": {
+    "classify.md": "07a6e6cd83bc892ccc8c711c54e421b3c6d253594acd2b67d43dfc392832d606",
+    "localize.md": "ab5425bbe80f21403b3fd19978db288dd2f1a38236e6a0102c271a9663bfe527",
+    "patch.md": "024babbef0cf6f80d5ce313d7b56e215171a0ab566a2d3ca0f833428cbc5c8cc",
+    "revise.md": "ad01e3133dfcd2b8508df78af6947f190d3979d8df8da35b0dc589af7c504818",
+    "system.md": "dc863bc298f710117fb2413e5f699af0fd9c3774799601d3e923122fc63cb314"
+  },
+  "b0_prompt_sha256": {},
+  "model_id": "nvidia/nemotron-3-ultra-550b-a55b",
+  "executor_tag": "executor-v1",
+  "schedule_seed": 603,
+  "pilot_seed": 604,
+  "core_paths": [
+    "src/cifixer/agent",
+    "src/cifixer/testoutput.py"
+  ],
+  "core_exclude": [
+    "src/cifixer/agent/runner.py"
+  ]
+}
