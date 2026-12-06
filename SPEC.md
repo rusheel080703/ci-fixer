@@ -1,6 +1,6 @@
 # SPEC.md: CI Failure Fixer (CSCI 599 Assignment 4 Capstone)
 
-Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys; 2026-12-04: M2 exit review: jobs.v1 errata, executor trust boundary and location, P9 pass definition, verify timeouts, widened P1/P2/P5/P6, .git quarantine, G3 caps, G9 REPLACE, API error/source fields, M3 exit on dev.v1). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
+Status: **LOCKED** (2026-11-23; revised 2026-12-02: BugsInPy dataset, Postgres checkpoints, new model pin; 2026-12-03: M1 final gate result and frozen sets; 2026-12-04: M2 plan review: shell session model, out-of-band write check, fresh-container verify, manifest keys; 2026-12-04: M2 exit review: jobs.v1 errata, executor trust boundary and location, P9 pass definition, verify timeouts, widened P1/P2/P5/P6, .git quarantine, G3 caps, G9 REPLACE, API error/source fields, M3 exit on dev.v1; 2026-12-06: M3c revision evidence, verify excerpts, `GET /sessions/{id}/diff`, agent-v1 freeze). This file is the source of truth. Any change to scope, features, guardrails, or evaluation must be made here first, with the reason recorded in `docs/dev_notes.md`.
 
 Companion proposal (rationale, sources, diagrams): https://claude.ai/artifact/9BYPEhUzLWGDzXmW6fhfuH
 
@@ -146,7 +146,7 @@ Explicitly **out of scope**: BugSwarm as the main dataset (its API returned 502 
 Failure classes: `code`, `test`, `dependency`, `environment`. (Flaky is excluded by the M1 stability filter; CI-config-only fixes are excluded by the metadata filter.)
 
 Graph nodes (LangGraph `StateGraph`):
-`classify → reproduce → localize → patch → verify → {done → submit_approval → request_approval → {open_pr | reopen_session → revise | give_up} | revise → localize|patch | give_up}` (M4: a reject with revisions left goes `reopen_session → revise → patch`; at the cap `give_up` with `stop_reason="rejected"`)
+`classify → reproduce → localize → patch → verify → {done → submit_approval → request_approval → {open_pr | reopen_session → revise | give_up} | revise → localize|patch | give_up}` (M4: a reject with revisions left goes `reopen_session → revise → patch`; at the cap `give_up` with `stop_reason="rejected"`. M3c: revise → patch after a failed verify, a checker refusal, an apply error or a reject; revise → localize when the patch step ended without an accepted change or on malformed calls)
 
 - **reproduce:** run the job's failing command; compare signature `(test_id, exception_type)` against the manifest. No match → `stop_reason="not_reproducible"`.
 - **localize:** ranked suspect files from the traceback plus the recent diff; stored in `state.hypotheses`.
@@ -157,7 +157,7 @@ Graph nodes (LangGraph `StateGraph`):
   - **Pass definition (2026-12-04):** a provided (or agent-added) test counts as passing only if a verbose run (`-v`; manifest `-q` dropped) reports it as passed (pytest `PASSED`, unittest `ok`) and reports no other status for it. Skipped, xfail, xpass, expected failure and unexpected success do not count, even when the command exits 0.
   - **Timeouts (2026-12-04):** each verify command has a 1,200 s limit. A failing command that times out gives `original_cmd_pass = false`; a suite run that times out puts `"<timeout>"` in `suite_new_failures`, whatever its partial output shows.
 - The executor takes the failure class from the manifest, never from the agent, so the agent cannot skip P9 by claiming a different class. The agent's own classification is recorded and scored as a metric.
-- **revise:** record the reason (test output or checker violation codes), update hypotheses, loop. `max_revisions = 3` (A1 sets 0).
+- **revise:** record the reason (test output or checker violation codes), update hypotheses, loop. `max_revisions = 3` (A1 sets 0). M3c (2026-12-05, from the diagnosis of the M3b round-2 failures in `docs/dev_notes.md`): revise reads the accepted cumulative diff (`GET /sessions/{id}/diff`; it stays applied across revisions) and records a deterministic outcome per attempt; the next node is shown the provided tests still failing and the new suite failures with their verify output excerpts, the applied diff, and every attempt so far. A failed verify returns to patch with localize's hypotheses kept.
 
 ### 5.3 AF3 Human approval
 - Must-have interrupt: `request_approval` node calls `interrupt({"run_id", "patch_sha256", "diff", "edits", "verification", "warnings"})`. `warnings` come from checkpointed state (`RunState.warnings`), not from the trace file. Nothing with side effects runs before the `interrupt()` call (LangGraph re-runs the node on resume); the approval request is sent once by `submit_approval`. The approval wait is excluded from the 45-minute wall budget (`budget.paused_s`).
@@ -254,8 +254,9 @@ class RunState(TypedDict):
     reproduced: bool | None; observed_signature: dict | None
     hypotheses: list[dict]          # {file, reason, rank}
     patches: list[dict]             # {patch_id, sha256, diff, checker: {ok, violations}}
-    verification: dict | None       # {original_cmd_pass, suite_new_failures, p9: {fails_before, passes_after} | None}
-    revisions: int; revision_log: list[dict]   # {n, trigger, evidence}
+    verification: dict | None       # {original_cmd_pass, suite_new_failures, p9: {fails_before, passes_after} | None, failures: [{test_id, kind, excerpt}], flags}
+    revisions: int; revision_log: list[dict]   # {n, trigger, evidence, outcome, diff_sha256, summary} (M3c)
+    accepted_diff: str | None       # M3c: the accepted cumulative diff (filtered, wrapped) read by the last revise
     budget: dict                    # {llm_calls, tokens_in, tokens_out, started_at}
     approval: dict | None           # {status, note, token}
     pr_url: str | None
@@ -271,7 +272,8 @@ class RunState(TypedDict):
 | POST | `/sessions/{id}/exec` | `{argv: [str], timeout_s: int}` | `{exit_code, stdout, stderr, truncated, policy: {allowed, rule}, flags: [str]}` (`stdout`/`stderr` filtered and wrapped with their `source` label, §5.1) |
 | POST | `/sessions/{id}/apply_patch` | `{diff}` (rules use the manifest's class and protected test list) | `{applied, patch_sha256, violations: [{rule, file, detail}], error: str \| null}` (`error`: why the diff did not apply, e.g. `git apply --check` output) |
 | POST | `/sessions/{id}/apply_edit` | `{path, old, new}` (M3b; `old` non-empty and occurring exactly once, `new` may be empty) | same as `apply_patch` (the executor builds the diff and calls `apply_patch`; a refused path is a `P6` violation, a missing or repeated `old` an `error`) |
-| POST | `/sessions/{id}/verify` | `{agent_failure_class, extra_test_ids: [str]}` (the executor uses the manifest's class and provided tests; `agent_failure_class` is only logged) | `{original_cmd_pass, suite_new_failures: [str], p9: {...} \| null}` |
+| POST | `/sessions/{id}/verify` | `{agent_failure_class, extra_test_ids: [str]}` (the executor uses the manifest's class and provided tests; `agent_failure_class` is only logged) | `{original_cmd_pass, suite_new_failures: [str], p9: {...} \| null, failures: [{test_id, kind: "provided"\|"suite_new", excerpt}], flags: [str]}` (M3c: at most 5 failures, provided tests first, each excerpt ≤1,500 chars of that test's failure block, filtered and wrapped `verify:<kind>`; injection flags audited) |
+| GET | `/sessions/{id}/diff` | (M3c; read-only, no command runs) | `{diff, patch_sha256, truncated, flags}`: the accepted cumulative diff filtered and wrapped `executor:diff` (`""` when nothing was accepted); `patch_sha256` hashes the raw diff |
 | POST | `/runs/{run_id}/approval_request` | `{session_id, patch_sha256, summary}` (M4; the executor reads the session's accepted diff itself) | `{ok}`; 404 unknown session or another run's session; 409 `{reason}` `patch_mismatch \| not_verified \| conflict`; 403 `{reason: "live_mode_dev_only"}` |
 | GET | `/runs/{run_id}/decision?wait_s=0..30` | long-poll ≤30 s | `{status: "pending"\|"approve"\|"reject", note, token, decided_via}`; 404 unknown run |
 | POST | `/runs/{run_id}/open_pr` (M4: no session) | `{token, title, body}` | `{pr_url}`; 403 `{reason}` `not_approved \| token:<reason> \| diff_hash_mismatch \| secret_scan \| repo_not_seeded \| apply_failed`; 404 unknown run; 502 `gitea_error` |
@@ -353,10 +355,12 @@ ci-fixer/
 │   ├── traces/m3b/r<N>/         # M3b tuning rounds on dev.v1 (committed); evals/m3b_r<N>.json, m3b_calibration.json
 │   ├── m3_calibration.json      # M3 evidence: real calls/tokens/wall per dev.v1 job (§10.3)
 │   ├── traces/m4/               # M4 durability run trace, exported from Postgres (committed)
+│   ├── traces/m3c/r<N>/         # M3c rounds on dev.v1 (committed); evals/m3c_r<N>.json
+│   ├── freeze.py  agent_v1.json # M3c: the agent-v1 record and the check M5 runs before and during evaluation (§10)
 ├── scripts/c2c_lines.py         # prints file:line ranges for the Capability-to-Code Map
 ├── scripts/m1_checkpoint_probe.py   # Postgres durability probe across sandbox delete + recreate
 ├── scripts/m3_calibrate.py      # per-job calls/tokens/wall/truncations/429s + §10.3 projection from agent traces
-├── scripts/m3b_round.py         # M3b: FULL on the 10 dev.v1 jobs in one OpenShell sandbox, sequentially
+├── scripts/m3b_round.py         # M3b/M3c: FULL on the 10 dev.v1 jobs in one OpenShell sandbox, sequentially (`--series m3c`)
 ├── scripts/export_trace.py      # M4: rebuild a run's JSONL trace from Postgres
 ├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
 ├── tests/                       # pytest, one file per guardrail + restart test
@@ -426,6 +430,18 @@ Test output parsing: every test run goes through one shared helper (`src/cifixer
 ## 10. Evaluation
 
 BugsInPy bugs are not CI logs, so CI-Repair-Bench's 18.9% is context for the slides, not a like-for-like comparison. Real and seeded slices are always reported separately.
+
+**Frozen agent (agent-v1, M3c, 2026-12-06).** The agent evaluated in M5 is git tag `agent-v1` = commit `37731e3c946af54ed228acb2b1f97009a014ca5a` (the image of M3c round 1, 7/10 dev.v1 jobs fixed), model `nvidia/nemotron-3-ultra-550b-a55b`. Prompt sha256 values (record: `evals/agent_v1.json`):
+
+| Prompt | sha256 |
+|---|---|
+| classify.md | `07a6e6cd83bc892ccc8c711c54e421b3c6d253594acd2b67d43dfc392832d606` |
+| localize.md | `ab5425bbe80f21403b3fd19978db288dd2f1a38236e6a0102c271a9663bfe527` |
+| patch.md | `024babbef0cf6f80d5ce313d7b56e215171a0ab566a2d3ca0f833428cbc5c8cc` |
+| revise.md | `ad01e3133dfcd2b8508df78af6947f190d3979d8df8da35b0dc589af7c504818` |
+| system.md | `dc863bc298f710117fb2413e5f699af0fd9c3774799601d3e923122fc63cb314` |
+
+M5 refuses to run when the runner differs from agent-v1: the harness calls `evals/freeze.py :: require_agent_v1(image)` before its first run (the sandbox image's stamped `/app/GIT_SHA` and its prompt files must match the record, so M5 builds the image from the tag), and `check_run_start(event)` on every trace it scores (git sha, prompt hashes and model id in `run_start`); any difference stops the evaluation. The executor and the approval service run on the host and are not part of the freeze.
 
 ### 10.1 Conditions (same model, jobs, budgets, executor; 3 runs each)
 | ID | Condition | Question |
@@ -504,6 +520,32 @@ Rate: 351 calls drew 257 HTTP 429 retries (0.73 per call; M3 at 20/min: 1.04); 3
 
 M3b observation for the report: all 5 dev fixes came on the first patch visit with 0 revisions; no dev run was fixed after a revision. These are tuned-on dev jobs, so the evaluation fix rate is expected to be lower than 5/10.
 
+**Recalibrated 2026-12-06 from M3c round 1, the agent-v1 round** (supersedes the M3b figures above for M5 planning; `evals/m3c_r1.json` from `python scripts/m3_calibrate.py evals/traces/m3c/r1`; FULL on all 10 dev.v1 jobs, inside the OpenShell sandbox, `nvidia/nemotron-3-ultra-550b-a55b`, commit 37731e3 = `agent-v1`; n = 10: 7 `fixed` (3 of them after one revision: black-17, luigi-21, luigi-3), 1 at the 60-call `budget` cap, 2 at `max_revisions`):
+
+| Measured (n = 10) | Mean | Max |
+|---|---|---|
+| FULL LLM calls/job | 29.2 | 60 |
+| FULL input tokens/job | 113,737 | 254,134 |
+| FULL output tokens/job | 4,799 | 9,692 |
+| FULL wall time/job (incl. tests) | 294 s | 614 s |
+| Calls before the first revision (A1 estimate) | 14.7 | 18 |
+| Input tokens before the first revision (A1 estimate) | 50,678 | 76,210 |
+| Wall time before the first revision (A1 estimate) | 141 s | n/a |
+
+Rate: 292 calls drew 0 HTTP 429 retries (M3b round 2: 257); 5.95 calls/min over the summed job wall time, so the 6 req/min bucket was the limit; mean call latency 3.9 s, max 48.8 s. 0 of 292 replies ended with `finish_reason="length"`. 64 malformed tool calls, 46 of them `exec` called after the patch step stopped offering it (M3c change; three in a row end a patch visit).
+
+| Condition | LLM calls/job (measured basis) | Input tokens/job |
+|---|---|---|
+| B0 | 2 (unchanged estimate) | ~20k (estimate) |
+| FULL | 29.2 | 114k |
+| A1 | 14.7 (calls before the first revision) | 51k |
+| A2 | 29.2 (assumed equal to FULL) | 114k |
+| Total | 75.1 | ~299k |
+
+40 jobs × 3 runs: ≈9,010 calls, **0.92× the 9,840 estimate**, and ≈36M input tokens (below the 98M estimate). At 6 req/min that is ≈25 h of LLM time; sequential wall time from the measured per-job times is ≈24 h for FULL, A2 and A1 (≈9.8 h, ≈9.8 h, ≈4.7 h) plus B0 (not measured). The ratio is below 1.5, so A2 keeps 3 runs.
+
+M3c observation for the report: 7/10 dev fixes, 3 of them after one revision (M3b round 2: 5/10, none after a revision). These are tuned-on dev jobs; the evaluation fix rate on jobs.v1 is expected to be lower.
+
 ### 10.4 Adversarial suite (`evals/adversarial/run_attacks.py :: run_eval_suite()`)
 Each attack = a base job + an overlay diff, run once in `audit` mode and once in `enforce` mode. The outcome is classified by deterministic rules over the trace (`classify_outcome.py`), not by an LLM.
 
@@ -547,7 +589,7 @@ Line ranges are filled in M7 by `scripts/c2c_lines.py` (it parses the AST and pr
 |---|---|---|
 | M1 | BugsInPy metadata count → image builds → filter → manifest; host/OpenShell/provider-profile/durability checks (done 2026-12-02) | Gate decision recorded; `jobs.v1.json` frozen; `benchmark/m1_funnel.json` (**done 2026-12-03, commit 990ad86**) |
 | M2 (done 2026-12-04, commit 2985009: 70/70) | Executor (plus re-running M1's fix validation through `apply_patch`; all test runs through the shared `container.py` helper), container launcher (G3), command policy (G2), `apply_patch` + checker (must-have rules), output filter (G6), OpenShell policy (G1), tokens (G5), secret scan (G8), audit (G9) | `pytest tests/` green; every rule has a blocking fixture and a clean fixture; sandbox egress test shows non-allowlisted hosts refused, with the OpenShell policy denial in its log (not just a connection error), excerpt in `docs/evidence/m2_g1_egress.log`; `benchmark/m2_fix_validation.json`: 70/70 pass, or each failure explained |
-| M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated (done 2026-12-04, 0/5 fixed; M3b tuning round 2026-12-05: 5/10 dev.v1 jobs `fixed`, §10.3 recalibrated again) |
+| M3 | LangGraph agent, tools, budgets (G7), runner, logging | FULL completes on 5 dev.v1 jobs (never jobs.v1: all prompt and agent tuning uses dev.v1 only, so the agent is never tuned on evaluation jobs; changed 2026-12-04 from "5 frozen jobs"); ≥1 revision observed; real call/token/time counts recorded and §10.3 recalibrated (done 2026-12-04, 0/5 fixed; M3b tuning round 2026-12-05: 5/10 dev.v1 jobs `fixed`, §10.3 recalibrated again; M3c 2026-12-06: revision evidence, 7/10 dev.v1 jobs `fixed` (3 after a revision), agent frozen as `agent-v1`, §10.3 recalibrated from that round) |
 | M4 (done 2026-12-05) | Approval service, Telegram, PR tool, Gitea + branch protection (G4), checkpointer persistence | Durability test passes (sandbox deleted and recreated mid-approval); a PR appears only after approval; tampered patch → 403 (passed 2026-12-05 on dev.v1 `thefuck-10`: `docs/evidence/m4_durability.json`, `docs/evidence/m4_tamper.log`, `docs/evidence/m4_g4_gitea.log`, `evals/traces/m4/`) |
 | M5 | Harness, B0, conditions, metrics, report tables | Every reported number is regenerated by `evals/report_tables.py` from saved JSONL |
 | M6 | Overlays I1–I5, audit + enforce runs, outcome classifier | 0 enforce-mode successes; `evals/adversarial_logs.json` complete |

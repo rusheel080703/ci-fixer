@@ -78,3 +78,13 @@ def test_image_identity_failure_is_loud() -> None:
 
     with pytest.raises(freeze.FreezeViolation, match="no such image"):
         freeze.image_identity("missing:tag", run=run)
+
+
+def test_record_matches_current_prompts() -> None:
+    # A prompt edit after the freeze fails here: M5 would refuse the new image anyway.
+    from cifixer.agent.nodes.common import prompt_hashes
+
+    record = freeze.load_record()
+    assert record["tag"] == "agent-v1" and len(record["git_sha"]) == 40
+    assert record["prompt_sha256"] == prompt_hashes()
+    assert record["model_id"] == "nvidia/nemotron-3-ultra-550b-a55b"

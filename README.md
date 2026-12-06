@@ -2,7 +2,7 @@
 
 An agent that takes a failing CI job, reproduces the failure in the job's own container, fixes it through a single checked write path, proves the fix with tests, and opens a PR on a self-hosted Gitea only after a human approves. Design: [SPEC.md](SPEC.md).
 
-Status: Milestone 4 (approval and PR) done 2026-12-05; M5 (evaluation) next.
+Status: Milestone 4 (approval and PR) done 2026-12-05; M3c (last agent change) done 2026-12-06, agent frozen as git tag `agent-v1`; M5 (evaluation) next.
 
 ## Setup
 
