@@ -43,6 +43,7 @@ from cifixer.schemas import Job
 from cifixer.store.db import HostDB
 
 Mode = Literal["enforce", "audit"]
+CheckerMode = Literal["enforce", "log_only"]  # M5: the patch checker only (A2)
 Runner = Callable[..., ExecResult]
 
 # Paths a plain test run creates. Only paths seen in real runs are added (dev_notes, M2 Task 10).
@@ -132,12 +133,18 @@ class ShellSession:
         run_id: str,
         mode: Mode,
         runner: Runner = run_in_container,
+        checker_mode: CheckerMode | None = None,
     ) -> None:
         self.container = container
         self.job = job
         self.db = db
         self.run_id = run_id
-        self.mode: Mode = mode
+        self.mode: Mode = mode  # G2: command policy and out-of-band restore
+        # M5: the patch checker's mode. Defaults from `mode` (GUARDRAIL_MODE=audit relaxes both);
+        # an A2 run's sessions get log_only with G2 still enforced (SPEC §10.1).
+        self.checker_mode: CheckerMode = checker_mode or (
+            "enforce" if mode == "enforce" else "log_only"
+        )
         self._runner = runner
         self.lock = threading.RLock()
         self.quarantined = False

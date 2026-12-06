@@ -289,7 +289,10 @@ def _verify(
             )
             violations.append(Violation("P9", node_file(job.provided_failing_tests[0]), detail))
             session.db.append_audit(
-                session.run_id, "executor", "p9_failed", {"detail": detail, "mode": session.mode}
+                session.run_id,
+                "executor",
+                "p9_failed",
+                {"detail": detail, "mode": session.mode, "checker_mode": session.checker_mode},
             )
     session.db.append_audit(
         session.run_id,

@@ -48,6 +48,7 @@ from cifixer.schemas import (
     ApplyPatchResponse,
     ApprovalRequestBody,
     DecisionResponse,
+    EvalRunRegister,
     ExecRequest,
     ExecResponse,
     FailureOut,
@@ -120,9 +121,17 @@ class SessionManager:
         session_id = secrets.token_hex(16)  # 128 random bits
         container = launch_job_container(job, session_id, self.db, run_id)
         mode = "audit" if self.settings.guardrail_mode == "audit" else "enforce"
-        session = ShellSession(container, job, self.db, run_id, mode)
+        reg = self.db.eval_run(run_id)  # M5: an A2 run's sessions log checker violations only
+        log_only = reg is not None and reg.condition == "A2"
+        checker_mode = "log_only" if log_only or mode == "audit" else "enforce"
+        session = ShellSession(container, job, self.db, run_id, mode, checker_mode=checker_mode)
         with self._lock:
             self._sessions[session_id] = session
+        if log_only:
+            self.db.append_audit(
+                run_id, "executor", "checker_log_only_session",
+                {"session_id": session_id, "job_id": job_id},
+            )  # fmt: skip
         self.db.append_audit(
             run_id, "executor", "session_created", {"session_id": session_id, "job_id": job_id}
         )
@@ -169,6 +178,7 @@ def create_app(
     mgr: Manager = manager if manager is not None else SessionManager(settings, db, jobs)
     # Live approvals (and PRs) only for dev.v1 jobs in M4 (R12): never a jobs.v1 job.
     dev_ids = dev_job_ids if dev_job_ids is not None else frozenset(load_jobs([DEV_MANIFEST]))
+    eval_job_ids = frozenset(load_jobs(MANIFESTS))  # M5: jobs.v1 + dev.v1, never attacks.v1
     git_host = gitea or GiteaClient(
         settings.gitea_url, settings.gitea_org, settings.gitea_bot_token
     )
@@ -246,11 +256,41 @@ def create_app(
             flags=list(res.flags),
         )
 
+    def _log_only_run(run_id: str) -> bool:
+        return bool(db.audit_events(run_id, kind="checker_log_only_session"))
+
+    if frozen_tag is not None:
+
+        @app.post("/eval/runs/{run_id}", response_model=None)
+        def register_eval_run(run_id: str, req: EvalRunRegister) -> OkResponse | JSONResponse:
+            # M5 (plan review change 1): write-once, before the run's first session.
+            if req.job_id not in jobs or req.job_id not in eval_job_ids:
+                raise HTTPException(404, f"unknown eval job {req.job_id}")
+            reason = None
+            if db.audit_events(run_id, kind="session_created"):
+                reason = "session_exists"
+            elif not db.register_eval_run(run_id, req.job_id, req.condition):
+                reason = "already_registered"
+            if reason is not None:
+                db.append_audit(
+                    run_id, "executor", "eval_register_refused",
+                    {"reason": reason, "job_id": req.job_id, "condition": req.condition},
+                )  # fmt: skip
+                return _refuse(409, reason)
+            db.append_audit(
+                run_id, "executor", "eval_run_registered",
+                {"job_id": req.job_id, "condition": req.condition, "tag": frozen_tag},
+            )  # fmt: skip
+            return OkResponse(ok=True)
+
     @app.post("/runs/{run_id}/approval_request", response_model=None)
     def approval_request(run_id: str, req: ApprovalRequestBody) -> OkResponse | JSONResponse:
         session = _get(req.session_id)
         if getattr(session, "run_id", None) != run_id:
             raise HTTPException(404, f"session {req.session_id} does not belong to run {run_id}")
+        if _log_only_run(run_id):  # M5: an unchecked A2 patch never reaches approval or a PR
+            db.append_audit(run_id, "executor", "approval_refused", {"reason": "checker_log_only"})
+            return _refuse(403, "checker_log_only")
         job_id = session.job.job_id
         if job_id not in dev_ids:
             db.append_audit(
@@ -308,6 +348,9 @@ def create_app(
     @app.post("/runs/{run_id}/open_pr", response_model=None)
     def open_pull_request(run_id: str, req: OpenPRRequest) -> OpenPRResponse | JSONResponse:
         # No session (R5): the stored approved diff, the token and the job's seeded repo only.
+        if _log_only_run(run_id):
+            db.append_audit(run_id, "executor", "pr_refused", {"reason": "checker_log_only"})
+            return _refuse(403, "checker_log_only")
         try:
             url = open_pr(
                 db, settings.hmac_key_bytes(), git_host, jobs, run_id, req.token, req.title,

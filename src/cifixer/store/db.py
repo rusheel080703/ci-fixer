@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS audit_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS gitea_repos(job_id TEXT PRIMARY KEY, repo TEXT, baseline_sha TEXT,
   seeded_at TEXT);
+CREATE TABLE IF NOT EXISTS eval_runs(run_id TEXT PRIMARY KEY, job_id TEXT, condition TEXT,
+  registered_at TEXT);
+CREATE TRIGGER IF NOT EXISTS eval_runs_no_update BEFORE UPDATE ON eval_runs
+  BEGIN SELECT RAISE(ABORT, 'eval_runs is insert-only'); END;
+CREATE TRIGGER IF NOT EXISTS eval_runs_no_delete BEFORE DELETE ON eval_runs
+  BEGIN SELECT RAISE(ABORT, 'eval_runs is insert-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_events
   BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_events
@@ -110,6 +116,14 @@ class AuditEvent:
     actor: str
     kind: str
     detail: dict
+
+
+@dataclass(frozen=True)
+class EvalRunRow:
+    run_id: str
+    job_id: str
+    condition: str
+    registered_at: str
 
 
 class HostDB:
@@ -267,6 +281,26 @@ class HostDB:
                 (job_id,),
             ).fetchone()
         return GiteaRepo(*r) if r else None
+
+    # ---- M5 eval run registration (insert-only) --------------------------------------------------
+
+    def register_eval_run(self, run_id: str, job_id: str, condition: str) -> bool:
+        """Record a run's eval condition once. False if the run id is already registered."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO eval_runs(run_id, job_id, condition, registered_at)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING",
+                (run_id, job_id, condition, _now()),
+            )
+            return cur.rowcount == 1
+
+    def eval_run(self, run_id: str) -> EvalRunRow | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT run_id, job_id, condition, registered_at FROM eval_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        return EvalRunRow(*r) if r else None
 
     def kv_get(self, key: str) -> str | None:
         with self._lock:

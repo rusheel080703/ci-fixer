@@ -72,7 +72,10 @@ def _changes(session: ShellSession, diff: str) -> list[FileChange]:
 
 
 def _audit(session: ShellSession, kind: str, detail: dict[str, object]) -> None:
-    session.db.append_audit(session.run_id, "executor", kind, {**detail, "mode": session.mode})
+    session.db.append_audit(
+        session.run_id, "executor", kind,
+        {**detail, "mode": session.mode, "checker_mode": session.checker_mode},
+    )  # fmt: skip
 
 
 def _vlist(violations: list[Violation]) -> list[dict[str, str]]:
@@ -121,7 +124,7 @@ def _apply_patch(session: ShellSession, diff: str) -> ApplyResult:
         [Violation("P6", p, "gitignored path") for p in ignored]
         + [Violation("P6", p, outside_repo_detail(p)) for p in paths if is_outside_repo(p)]
     )
-    if pre_violations and session.mode == "enforce":
+    if pre_violations and session.checker_mode == "enforce":
         _audit(session, "patch_rejected", {"violations": _vlist(pre_violations), "stage": "paths"})
         return ApplyResult(False, patch_sha256(pre), pre_violations, None)
 
@@ -138,7 +141,7 @@ def _apply_patch(session: ShellSession, diff: str) -> ApplyResult:
 
     found = check_patch(post, _changes(session, post), _context(session, ignored))
     violations = sorted(set(found) | set(pre_violations) | set(ignored_written))
-    if violations and session.mode == "enforce":
+    if violations and session.checker_mode == "enforce":
         session.restore_expected(frozenset(new_ignored))
         if session.workspace_diff() != pre:
             raise RuntimeError("revert of a rejected patch left the workspace changed")

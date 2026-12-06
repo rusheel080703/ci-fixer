@@ -217,6 +217,15 @@ class VersionResponse(_Strict):
 
 StopReason = Literal["fixed", "not_reproducible", "budget", "max_revisions", "rejected"]
 Condition = Literal["B0", "FULL", "A1", "A2"]
+
+
+class EvalRunRegister(_Strict):
+    """M5: the eval condition of a run, registered once before its first session (§7.3)."""
+
+    job_id: str
+    condition: Condition
+
+
 ToolName = Literal[
     "exec",
     "workspace_diff",
