@@ -32,7 +32,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # m3b_round
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # evals/ (not an installed package)
 from m3b_round import DISTRO, openshell, openshell_run, wsl_path  # noqa: E402
 
 from cifixer.config import REPO_ROOT  # noqa: E402

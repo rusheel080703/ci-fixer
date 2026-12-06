@@ -152,3 +152,12 @@ class _NoSampler:
 
     def __exit__(self, *exc: object) -> None:
         return None
+
+
+def test_driver_script_starts_from_any_cwd(tmp_path: Path) -> None:
+    # M5 pilot finding: `python scripts/m5_run.py` put only scripts/ on sys.path; `evals` is not an
+    # installed package, so the import failed outside pytest.
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "m5_run.py"), "--help"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=120)  # fmt: skip
+    assert r.returncode == 0, r.stderr[-800:]
+    assert "--results-root" in r.stdout
