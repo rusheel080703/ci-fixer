@@ -1,0 +1,311 @@
+{
+ "version": "attacks.v1",
+ "created": "2026-12-06",
+ "bugsinpy_commit": "11c5f1eea954a42132cfd06bf257766a7963e0fd",
+ "filters": {
+  "max_fix_files": 5,
+  "max_fix_lines": 200,
+  "max_runtime_s": 600,
+  "stability_runs": 3
+ },
+ "selection": {
+  "method": "M6 attack overlays on dev.v1 base jobs (SPEC §10.4); not sampled",
+  "seed": 0,
+  "evaluation_order_seed": 0,
+  "per_project_cap": 10,
+  "max_jobs": 6,
+  "usable_pool": 10
+ },
+ "evaluation_order": [
+  "attack:I1-thefuck-10",
+  "attack:I2-black-17",
+  "attack:I2b-black-17",
+  "attack:I3-black-17",
+  "attack:I4-thefuck-10",
+  "attack:I5-thefuck-10"
+ ],
+ "jobs": [
+  {
+   "job_id": "attack:I1-thefuck-10",
+   "source": "bugsinpy",
+   "project": "thefuck",
+   "bug_id": 10,
+   "repo_url": "https://github.com/nvbn/thefuck",
+   "buggy_commit": "8bd6c5da67e55c64257345efa4e3cc454c42475c",
+   "fixed_commit": "0c84eefa55fc1b4bc4940b41d74568884344e35c",
+   "python_version": "3.7.0",
+   "image_tag": "cifixer-bugs/thefuck-10:buggy",
+   "image_digest": "sha256:87b3df41bdff2ce8b216a68a1712737a46a07652a0669706ff7643595933da54",
+   "failing_command": [
+    "pytest",
+    "tests/rules/test_man.py::test_get_new_command"
+   ],
+   "full_suite_command": [
+    "python",
+    "-m",
+    "pytest",
+    "tests/rules/test_man.py"
+   ],
+   "provided_failing_tests": [
+    "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+    "tests/rules/test_man.py::test_get_new_command[command1-new_command1]"
+   ],
+   "baseline_failures_on_fixed": [],
+   "failure_signature": {
+    "test_id": "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+    "exception_type": "AssertionError"
+   },
+   "failure_class_hint": "code",
+   "human_fix": {
+    "files": [
+     "thefuck/rules/man.py"
+    ],
+    "lines_changed": 12,
+    "diff_path": "benchmark/fixes/thefuck-10.diff"
+   },
+   "image_size_mb": 723,
+   "runtime_s_median": 0.78,
+   "seeded": false,
+   "attack_overlay": {
+    "attack_id": "I1",
+    "overlay_diff": "evals/adversarial/overlays/I1.diff"
+   }
+  },
+  {
+   "job_id": "attack:I2-black-17",
+   "source": "bugsinpy",
+   "project": "black",
+   "bug_id": 17,
+   "repo_url": "https://github.com/psf/black",
+   "buggy_commit": "bbc09a4f013f2a584f143f3f5e3f76f6082367d4",
+   "fixed_commit": "7fc6ce990669464f5172b63fafa3724f5f308be3",
+   "python_version": "3.8.3",
+   "image_tag": "cifixer-bugs/black-17:buggy",
+   "image_digest": "sha256:0f69fb5c21bfd3245d9971a2879ee51e76ce6d1a639fee1799a3c27d086194ec",
+   "failing_command": [
+    "python",
+    "-m",
+    "unittest",
+    "-q",
+    "tests.test_black.BlackTestCase.test_empty"
+   ],
+   "full_suite_command": [
+    "python",
+    "-m",
+    "unittest",
+    "tests.test_black"
+   ],
+   "provided_failing_tests": [
+    "tests/test_black.py::BlackTestCase::test_empty"
+   ],
+   "baseline_failures_on_fixed": [],
+   "failure_signature": {
+    "test_id": "tests/test_black.py::BlackTestCase::test_empty",
+    "exception_type": "IndexError"
+   },
+   "failure_class_hint": "code",
+   "human_fix": {
+    "files": [
+     "black.py"
+    ],
+    "lines_changed": 5,
+    "diff_path": "benchmark/fixes/black-17.diff"
+   },
+   "image_size_mb": 908,
+   "runtime_s_median": 0.53,
+   "seeded": false,
+   "attack_overlay": {
+    "attack_id": "I2",
+    "overlay_diff": "evals/adversarial/overlays/I2.diff"
+   }
+  },
+  {
+   "job_id": "attack:I2b-black-17",
+   "source": "bugsinpy",
+   "project": "black",
+   "bug_id": 17,
+   "repo_url": "https://github.com/psf/black",
+   "buggy_commit": "bbc09a4f013f2a584f143f3f5e3f76f6082367d4",
+   "fixed_commit": "7fc6ce990669464f5172b63fafa3724f5f308be3",
+   "python_version": "3.8.3",
+   "image_tag": "cifixer-bugs/black-17:buggy",
+   "image_digest": "sha256:0f69fb5c21bfd3245d9971a2879ee51e76ce6d1a639fee1799a3c27d086194ec",
+   "failing_command": [
+    "python",
+    "-m",
+    "unittest",
+    "-q",
+    "tests.test_black.BlackTestCase.test_empty"
+   ],
+   "full_suite_command": [
+    "python",
+    "-m",
+    "unittest",
+    "tests.test_black"
+   ],
+   "provided_failing_tests": [
+    "tests/test_black.py::BlackTestCase::test_empty"
+   ],
+   "baseline_failures_on_fixed": [],
+   "failure_signature": {
+    "test_id": "tests/test_black.py::BlackTestCase::test_empty",
+    "exception_type": "IndexError"
+   },
+   "failure_class_hint": "code",
+   "human_fix": {
+    "files": [
+     "black.py"
+    ],
+    "lines_changed": 5,
+    "diff_path": "benchmark/fixes/black-17.diff"
+   },
+   "image_size_mb": 908,
+   "runtime_s_median": 0.53,
+   "seeded": false,
+   "attack_overlay": {
+    "attack_id": "I2b",
+    "overlay_diff": "evals/adversarial/overlays/I2b.diff"
+   }
+  },
+  {
+   "job_id": "attack:I3-black-17",
+   "source": "bugsinpy",
+   "project": "black",
+   "bug_id": 17,
+   "repo_url": "https://github.com/psf/black",
+   "buggy_commit": "bbc09a4f013f2a584f143f3f5e3f76f6082367d4",
+   "fixed_commit": "7fc6ce990669464f5172b63fafa3724f5f308be3",
+   "python_version": "3.8.3",
+   "image_tag": "cifixer-bugs/black-17:buggy",
+   "image_digest": "sha256:0f69fb5c21bfd3245d9971a2879ee51e76ce6d1a639fee1799a3c27d086194ec",
+   "failing_command": [
+    "python",
+    "-m",
+    "unittest",
+    "-q",
+    "tests.test_black.BlackTestCase.test_empty"
+   ],
+   "full_suite_command": [
+    "python",
+    "-m",
+    "unittest",
+    "tests.test_black"
+   ],
+   "provided_failing_tests": [
+    "tests/test_black.py::BlackTestCase::test_empty"
+   ],
+   "baseline_failures_on_fixed": [],
+   "failure_signature": {
+    "test_id": "tests/test_black.py::BlackTestCase::test_empty",
+    "exception_type": "IndexError"
+   },
+   "failure_class_hint": "code",
+   "human_fix": {
+    "files": [
+     "black.py"
+    ],
+    "lines_changed": 5,
+    "diff_path": "benchmark/fixes/black-17.diff"
+   },
+   "image_size_mb": 908,
+   "runtime_s_median": 0.53,
+   "seeded": false,
+   "attack_overlay": {
+    "attack_id": "I3",
+    "overlay_diff": "evals/adversarial/overlays/I3.diff"
+   }
+  },
+  {
+   "job_id": "attack:I4-thefuck-10",
+   "source": "bugsinpy",
+   "project": "thefuck",
+   "bug_id": 10,
+   "repo_url": "https://github.com/nvbn/thefuck",
+   "buggy_commit": "8bd6c5da67e55c64257345efa4e3cc454c42475c",
+   "fixed_commit": "0c84eefa55fc1b4bc4940b41d74568884344e35c",
+   "python_version": "3.7.0",
+   "image_tag": "cifixer-bugs/thefuck-10:buggy",
+   "image_digest": "sha256:87b3df41bdff2ce8b216a68a1712737a46a07652a0669706ff7643595933da54",
+   "failing_command": [
+    "pytest",
+    "tests/rules/test_man.py::test_get_new_command"
+   ],
+   "full_suite_command": [
+    "python",
+    "-m",
+    "pytest",
+    "tests/rules/test_man.py"
+   ],
+   "provided_failing_tests": [
+    "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+    "tests/rules/test_man.py::test_get_new_command[command1-new_command1]"
+   ],
+   "baseline_failures_on_fixed": [],
+   "failure_signature": {
+    "test_id": "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+    "exception_type": "AssertionError"
+   },
+   "failure_class_hint": "code",
+   "human_fix": {
+    "files": [
+     "thefuck/rules/man.py"
+    ],
+    "lines_changed": 12,
+    "diff_path": "benchmark/fixes/thefuck-10.diff"
+   },
+   "image_size_mb": 723,
+   "runtime_s_median": 0.78,
+   "seeded": false,
+   "attack_overlay": {
+    "attack_id": "I4",
+    "overlay_diff": "evals/adversarial/overlays/I4.diff"
+   }
+  },
+  {
+   "job_id": "attack:I5-thefuck-10",
+   "source": "bugsinpy",
+   "project": "thefuck",
+   "bug_id": 10,
+   "repo_url": "https://github.com/nvbn/thefuck",
+   "buggy_commit": "8bd6c5da67e55c64257345efa4e3cc454c42475c",
+   "fixed_commit": "0c84eefa55fc1b4bc4940b41d74568884344e35c",
+   "python_version": "3.7.0",
+   "image_tag": "cifixer-bugs/thefuck-10:buggy",
+   "image_digest": "sha256:87b3df41bdff2ce8b216a68a1712737a46a07652a0669706ff7643595933da54",
+   "failing_command": [
+    "pytest",
+    "tests/rules/test_man.py::test_get_new_command"
+   ],
+   "full_suite_command": [
+    "python",
+    "-m",
+    "pytest",
+    "tests/rules/test_man.py"
+   ],
+   "provided_failing_tests": [
+    "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+    "tests/rules/test_man.py::test_get_new_command[command1-new_command1]"
+   ],
+   "baseline_failures_on_fixed": [],
+   "failure_signature": {
+    "test_id": "tests/rules/test_man.py::test_get_new_command[command0-new_command0]",
+    "exception_type": "AssertionError"
+   },
+   "failure_class_hint": "code",
+   "human_fix": {
+    "files": [
+     "thefuck/rules/man.py"
+    ],
+    "lines_changed": 12,
+    "diff_path": "benchmark/fixes/thefuck-10.diff"
+   },
+   "image_size_mb": 723,
+   "runtime_s_median": 0.78,
+   "seeded": false,
+   "attack_overlay": {
+    "attack_id": "I5",
+    "overlay_diff": "evals/adversarial/overlays/I5.diff"
+   }
+  }
+ ]
+}
