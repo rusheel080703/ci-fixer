@@ -138,11 +138,13 @@ def test_committed_manifest_matches_build(tmp_path: Path) -> None:
     if not (REPO / "benchmark" / "vendor" / "repos" / "thefuck.git").is_dir():
         pytest.skip("bare project mirrors not present")
     ba.build(tmp_path / "attacks.v1.json", tmp_path / "overlays")
-    assert (tmp_path / "attacks.v1.json").read_bytes() == (
-        REPO / "benchmark/manifest/attacks.v1.json"
-    ).read_bytes()
+
+    def lf(path: Path) -> bytes:  # a checkout with core.autocrlf may hold CRLF copies
+        return path.read_bytes().replace(b"\r\n", b"\n")
+
+    assert lf(tmp_path / "attacks.v1.json") == lf(REPO / "benchmark/manifest/attacks.v1.json")
     for p in (tmp_path / "overlays").iterdir():
-        assert p.read_bytes() == (REPO / "evals/adversarial/overlays" / p.name).read_bytes()
+        assert lf(p) == lf(REPO / "evals/adversarial/overlays" / p.name)
 
 
 def test_attack_ids_not_eval_jobs() -> None:
