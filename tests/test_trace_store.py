@@ -105,3 +105,23 @@ def test_export_script_refuses_overwrite(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="exists"):
         mod["main"](["--run-id", "r", "--out", str(out)])
     assert out.read_text(encoding="utf-8") == "keep\n"
+
+
+@pytest.mark.postgres
+def test_run_ids_and_last_run_end(tmp_path: Path, pg_url: str) -> None:
+    # M5 Task 5: the harness resumes from the Postgres mirror.
+    prefix = f"m5t-{uuid.uuid4().hex[:8]}"
+    done, open_ = f"{prefix}-a", f"{prefix}-b"
+    with PgTraceSink(pg_url) as sink:
+        w = TraceWriter(tmp_path / "a.jsonl", run_id=done, model_id=MODEL, sink=sink)
+        _emit3(w)
+        w.emit("run_end", stop_reason=None, error="ExecutorUnavailable: down", revisions=0,
+               llm_calls=1, tokens_in=1, tokens_out=1, wall_s=1.0, malformed_tool_calls=0,
+               patch_sha256=None, files_touched=[], verification=None)  # fmt: skip
+        _emit3(TraceWriter(tmp_path / "b.jsonl", run_id=open_, model_id=MODEL, sink=sink))
+        assert sink.run_ids(prefix) == [done, open_]
+        end = sink.last_run_end(done)
+        assert end is not None and end.error == "ExecutorUnavailable: down"
+        assert end.stop_reason is None
+        assert sink.last_run_end(open_) is None
+        assert sink.run_ids(prefix + "-zz") == []

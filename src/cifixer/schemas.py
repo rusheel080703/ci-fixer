@@ -259,6 +259,12 @@ class RunStart(_Event):
     request_params: dict[str, Any]
     git_sha: str
     prompt_sha256: dict[str, str]
+    # M5 eval context (additive; dev runs and older traces leave them None)
+    series: str | None = None
+    executor_sha: str | None = None
+    agent_core_sha256: str | None = None
+    run_idx: int | None = None
+    attempt: int | None = None
 
 
 class Transition(_Event):

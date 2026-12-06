@@ -8,6 +8,8 @@ Insert-only: rows are never changed or removed by code (source check in tests/te
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
@@ -24,6 +26,14 @@ CREATE TABLE IF NOT EXISTS trace_events(
   PRIMARY KEY (run_id, seq)
 )
 """
+
+
+@dataclass(frozen=True)
+class RunEndInfo:
+    """M5: the last run_end of a run (the harness resumes from the Postgres mirror)."""
+
+    error: str | None
+    stop_reason: str | None
 
 
 class PgTraceSink:
@@ -52,6 +62,26 @@ class PgTraceSink:
             "SELECT event FROM trace_events WHERE run_id = %s ORDER BY seq", (run_id,)
         ).fetchall()
         return [r[0] for r in rows]
+
+    def run_ids(self, prefix: str) -> list[str]:
+        """M5: run ids starting with `prefix`, sorted (read-only)."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT run_id FROM trace_events WHERE starts_with(run_id, %s) ORDER BY run_id",
+            (prefix,),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def last_run_end(self, run_id: str) -> RunEndInfo | None:
+        """M5: the error and stop reason of the run's last run_end; None if it has none."""
+        row = self._conn.execute(
+            "SELECT event FROM trace_events WHERE run_id = %s AND type = 'run_end'"
+            " ORDER BY seq DESC LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        ev = json.loads(row[0])
+        return RunEndInfo(error=ev.get("error"), stop_reason=ev.get("stop_reason"))
 
     def close(self) -> None:
         self._conn.close()

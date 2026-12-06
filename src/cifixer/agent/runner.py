@@ -7,7 +7,10 @@ M4: `--approval live` (dev.v1 only) asks the executor to record an approval requ
 interrupt; resume a paused live run with `python -m cifixer.agent.resume --run-id ...`. Every trace
 event is also written to Postgres (`trace_events`), so the trace survives the sandbox.
 
-M3 runs dev.v1 jobs only (SPEC §12: the agent is never tuned on evaluation jobs). The runner opens
+M3 runs dev.v1 jobs only (SPEC §12: the agent is never tuned on evaluation jobs). M5: the eval
+harness (`evals/harness.py`) may run jobs.v1 jobs and condition A2, only with an `EvalContext`,
+which goes into `run_start` (series, executor sha, agent core hash, run index, attempt). This file
+is the run harness, not the agent core (SPEC §10 M5 freeze); the CLI stays dev.v1 only. The runner opens
 an executor session, runs the graph until it ends or reaches request_approval (interrupt), always
 deletes the session, and frames the trace with one `run_start` and exactly one `run_end`.
 """
@@ -21,6 +24,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -49,14 +53,39 @@ from cifixer.store.checkpointer import checkpoint_url, make_checkpointer
 from cifixer.store.trace_store import PgTraceSink
 
 DEV_MANIFEST = REPO_ROOT / "benchmark" / "manifest" / "dev.v1.json"
+MANIFEST_DIR = REPO_ROOT / "benchmark" / "manifest"
 DEFAULT_TRACE_DIR = REPO_ROOT / "evals" / "traces" / "m3"
 MAX_REVISIONS = 3
 RUN_ERRORS = (LLMUnavailable, RateLimited, ExecutorError)
 
 
+@dataclass(frozen=True)
+class EvalContext:
+    """M5: written into run_start so every eval trace carries the identity it ran under."""
+
+    series: str
+    executor_sha: str
+    agent_core_sha256: str
+    run_idx: int
+    attempt: int
+
+
+def load_jobs(manifest: str = "dev.v1") -> tuple[str, dict[str, Job]]:
+    if manifest not in ("dev.v1", "jobs.v1"):
+        raise SystemExit(f"unknown manifest {manifest!r}")
+    path = MANIFEST_DIR / f"{manifest}.json"
+    parsed = JobManifest.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    return parsed.version, {j.job_id: j for j in parsed.jobs}
+
+
 def load_dev_jobs() -> tuple[str, dict[str, Job]]:
-    manifest = JobManifest.model_validate(json.loads(DEV_MANIFEST.read_text(encoding="utf-8")))
-    return manifest.version, {j.job_id: j for j in manifest.jobs}
+    return load_jobs("dev.v1")
+
+
+def eval_run_id(series: str, job_id: str, condition: str, run_idx: int, attempt: int) -> str:
+    """M5 run ids encode the schedule key and attempt; the harness resumes from them."""
+    job = job_id.split(":", 1)[-1]
+    return f"{series}-{job}-{condition}-r{run_idx}-a{attempt}-{uuid.uuid4().hex[:6]}"
 
 
 def _git_sha() -> str:
@@ -120,7 +149,7 @@ def finish_trace(
 
 def run_job(
     job_id: str,
-    condition: Literal["FULL", "A1"] = "FULL",
+    condition: Literal["FULL", "A1", "A2"] = "FULL",
     *,
     settings: Settings,
     trace_dir: Path,
@@ -131,10 +160,16 @@ def run_job(
     run_id: str | None = None,
     approval_mode: Literal["eval", "live"] = "eval",
     sink: TraceSink | None = None,
+    manifest: Literal["dev.v1", "jobs.v1"] = "dev.v1",
+    eval_ctx: EvalContext | None = None,
 ) -> RunSummary:
-    version, jobs = load_dev_jobs()
+    if manifest != "dev.v1" and eval_ctx is None:
+        raise SystemExit(f"{manifest} runs need an eval context (the M5 harness); dev.v1 otherwise")
+    if approval_mode == "live" and manifest != "dev.v1":
+        raise SystemExit(f"{job_id}: live approval mode is for dev.v1 jobs only")
+    version, jobs = load_jobs(manifest)
     if job_id not in jobs:
-        raise SystemExit(f"{job_id} is not a dev.v1 job; M3 runs the agent on dev.v1 only")
+        raise SystemExit(f"{job_id} is not a {manifest} job")
     if approval_mode == "live" and job_id not in jobs:  # M4 (R12): live approvals on dev.v1 only
         raise SystemExit(f"{job_id}: live approval mode is for dev.v1 jobs only")
     if settings.model_id != PINNED_MODEL_ID:
@@ -158,6 +193,7 @@ def run_job(
         request_params=REQUEST_PARAMS,
         git_sha=_git_sha(),
         prompt_sha256=prompt_hashes(),
+        **(asdict(eval_ctx) if eval_ctx is not None else {}),
     )  # fmt: skip
     llm = llm_factory(trace)
     graph = build_graph(checkpointer)

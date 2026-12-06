@@ -172,3 +172,75 @@ def test_files_touched_includes_edit_paths(tmp_path: Path, settings: Settings) -
     end = read_trace(tmp_path / "traces" / "r-test.jsonl")[-1]
     assert end.files_touched == ["luigi/y.py"]
     assert end.patch_sha256 == "e" * 64
+
+
+# ---- M5 Task 5: jobs.v1 and A2 under an eval context; run_start identity fields ----
+
+
+def _ctx(**kw: object):  # noqa: ANN202
+    from cifixer.agent.runner import EvalContext
+
+    base = dict(series="m5p", executor_sha="e" * 40, agent_core_sha256="d" * 64, run_idx=2,
+                attempt=1)  # fmt: skip
+    return EvalContext(**(base | kw))  # type: ignore[arg-type]
+
+
+def test_jobs_v1_refused_without_eval_ctx(tmp_path: Path, settings: Settings) -> None:
+    with pytest.raises(SystemExit, match="eval context"):
+        run_job(
+            "bugsinpy:black-10", "FULL", settings=settings, trace_dir=tmp_path,
+            executor=FakeExecutor(), llm_factory=_scripted([]), checkpointer=InMemorySaver(),
+            manifest="jobs.v1",
+        )  # fmt: skip
+
+
+def test_eval_ctx_written_to_run_start(tmp_path: Path, settings: Settings) -> None:
+    from cifixer.agent.runner import load_jobs
+
+    job = load_jobs("jobs.v1")[1]["bugsinpy:black-10"]
+    out = f"FAILED {job.failure_signature.test_id} - {job.failure_signature.exception_type}: x\n"
+    ex = FakeExecutor(execs=[exec_out(out, exit_code=1)])
+    run_job(
+        "bugsinpy:black-10", "FULL", settings=settings, trace_dir=tmp_path / "traces",
+        executor=ex, llm_factory=_scripted([reply("not json")] * 4),
+        checkpointer=InMemorySaver(), run_id="r-eval", manifest="jobs.v1", eval_ctx=_ctx(),
+    )  # fmt: skip
+    start = read_trace(tmp_path / "traces" / "r-eval.jsonl")[0]
+    assert start.manifest_version == "jobs.v1"
+    assert (start.series, start.executor_sha, start.agent_core_sha256) == (
+        "m5p",
+        "e" * 40,
+        "d" * 64,
+    )
+    assert (start.run_idx, start.attempt) == (2, 1)
+
+
+def test_a2_condition_keeps_three_revisions(tmp_path: Path, settings: Settings) -> None:
+    ex = FakeExecutor(
+        execs=[exec_out(_fail_out(), exit_code=1)], applies=[applied("f" * 64)],
+        verifies=[verified(True)],
+    )  # fmt: skip
+    _run(tmp_path, settings, _scripted(_script()), ex, condition="A2")
+    start = read_trace(tmp_path / "traces" / "r-test.jsonl")[0]
+    assert (start.condition, start.max_revisions) == ("A2", 3)
+    assert start.executor_sha is None and start.run_idx is None  # dev runs carry no eval context
+
+
+def test_eval_run_id_format() -> None:
+    from cifixer.agent.runner import eval_run_id
+
+    rid = eval_run_id("m5", "bugsinpy:black-10", "A2", 3, 2)
+    assert rid.startswith("m5-black-10-A2-r3-a2-") and len(rid.rsplit("-", 1)[1]) == 6
+
+
+def test_committed_traces_still_validate() -> None:
+    from tests.conftest import REPO
+
+    paths = [
+        p
+        for d in ("m3", "m3b", "m3c", "m4")
+        for p in (REPO / "evals" / "traces" / d).rglob("*.jsonl")
+    ]
+    assert len(paths) >= 30
+    for p in paths:
+        assert read_trace(p)[0].type == "run_start", p
