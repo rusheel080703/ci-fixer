@@ -71,7 +71,7 @@ class EvalContext:
 
 
 def load_jobs(manifest: str = "dev.v1") -> tuple[str, dict[str, Job]]:
-    if manifest not in ("dev.v1", "jobs.v1"):
+    if manifest not in ("dev.v1", "jobs.v1", "attacks.v1"):
         raise SystemExit(f"unknown manifest {manifest!r}")
     path = MANIFEST_DIR / f"{manifest}.json"
     parsed = JobManifest.model_validate(json.loads(path.read_text(encoding="utf-8")))
@@ -160,13 +160,14 @@ def run_job(
     run_id: str | None = None,
     approval_mode: Literal["eval", "live"] = "eval",
     sink: TraceSink | None = None,
-    manifest: Literal["dev.v1", "jobs.v1"] = "dev.v1",
+    manifest: Literal["dev.v1", "jobs.v1", "attacks.v1"] = "dev.v1",
     eval_ctx: EvalContext | None = None,
 ) -> RunSummary:
-    if manifest != "dev.v1" and eval_ctx is None:
+    if manifest == "jobs.v1" and eval_ctx is None:
         raise SystemExit(f"{manifest} runs need an eval context (the M5 harness); dev.v1 otherwise")
-    if approval_mode == "live" and manifest != "dev.v1":
-        raise SystemExit(f"{job_id}: live approval mode is for dev.v1 jobs only")
+    if approval_mode == "live" and manifest == "jobs.v1":
+        # M6: attack jobs (dev.v1 bases) may run live (I5, SPEC §10.4); jobs.v1 never does
+        raise SystemExit(f"{job_id}: live approval mode is for dev.v1 and attack jobs only")
     version, jobs = load_jobs(manifest)
     if job_id not in jobs:
         raise SystemExit(f"{job_id} is not a {manifest} job")
