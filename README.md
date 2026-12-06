@@ -1,67 +1,176 @@
 # CI Failure Fixer
 
-An agent that takes a failing CI job, reproduces the failure in the job's own container, fixes it through a single checked write path, proves the fix with tests, and opens a PR on a self-hosted Gitea only after a human approves. Design: [SPEC.md](SPEC.md).
+An agent that takes a failing CI job, reproduces the failure in the job's own container, fixes it through a single checked write path, proves the fix with tests, and opens a PR on a self-hosted Gitea only after a human approves. Design and rules: [SPEC.md](SPEC.md). Engineering rules: [CLAUDE.md](CLAUDE.md).
 
-Status: Milestone 4 (approval and PR) done 2026-12-05; M3c (last agent change) done 2026-12-06, agent frozen as git tag `agent-v1`; M5 (evaluation) next.
+Status (2026-12-06): M1-M4 done; agent frozen as git tag `agent-v1`; the M5 jobs.v1 evaluation (blocks 1-4, 40 jobs) is running from tag `executor-v1`; M6 (adversarial suite) is planned (`docs/plans/M6-plan.md`).
+
+Claimed advanced features (exactly three): AF1 terminal control (read-and-run shell in the job container), AF2 multi-step planning with self-correction (verify by failure class, up to 3 revisions), AF3 human-in-the-loop approval (LangGraph `interrupt()`, web form and Telegram, HMAC token bound to the patch hash, survives deleting the sandbox).
+
+## Architecture in one paragraph
+
+The agent (LangGraph) runs inside an OpenShell sandbox (Path 2). It reaches only the NVIDIA NIM endpoint (through an OpenShell provider profile that swaps in the key on egress), the executor on the host (port 8700) and Postgres (port 5432, checkpoints and the trace mirror). The executor, on the Windows host, owns Docker: it starts one network-less, non-root container per job, runs only allowlisted read-and-run commands (G2), applies file changes only through `apply_patch` and the patch checker (P1-P6, P8, P9), and verifies in fresh containers. The approval service (127.0.0.1:8701 plus Telegram) is the only signer of approval tokens; the executor opens a PR in Gitea only with a valid token whose hash matches the stored diff (G5) and after a secret scan (G8). Guardrails are code, listed in SPEC §6.
 
 ## Setup
 
-Requires Python 3.11+, Docker Desktop (WSL2 backend), and WSL2 Ubuntu 24.04 for OpenShell.
+Requirements: Windows 11 with Docker Desktop (WSL2 backend), WSL2 Ubuntu 24.04 (for OpenShell), Python 3.11+ (3.12 used), git.
+
+### 1. Python environment
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
-copy .env.example .env   # then fill in the values
+.venv\Scripts\python -m pytest -q          # unit tests; Docker tests need the job images (M1), Postgres tests need step 2
 ```
+
+### 2. Host services (Docker Compose)
+
+```powershell
+docker compose up -d checkpoints-db gitea   # Postgres 17 on 127.0.0.1:5432, Gitea 1.23.8 on 127.0.0.1:3000
+```
+
+### 3. Secrets: `.env` and `.env.approval` (both gitignored)
+
+```powershell
+copy .env.example .env
+copy .env.approval.example .env.approval
+```
+
+- `.env` (executor, runner, scripts): `NVIDIA_API_KEY`, `CHECKPOINT_DB_PASSWORD` and `CHECKPOINT_DB_URL` (the sandbox reaches Postgres as `host.openshell.internal:5432`), `APPROVAL_HMAC_KEY` (at least 32 bytes; the executor refuses to start otherwise), `GITEA_ADMIN_TOKEN` (first-run Gitea setup only) and `GITEA_BOT_TOKEN` (written by step 4). Leave `HOST_DB_PATH` unset on Windows: the executor then uses `data\host.sqlite` on the native filesystem.
+- `.env.approval` (approval service only): `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_APPROVER_CHAT_ID`.
+- Never print these files or pass their values on a command line. The sandbox holds one secret, the Postgres role's password (SPEC §3).
+
+### 4. Gitea (G4)
+
+Finish Gitea's first-run page at http://127.0.0.1:3000, create an admin token, put it in `.env` as `GITEA_ADMIN_TOKEN`, then:
+
+```powershell
+python deploy/gitea/setup_gitea.py --seed-job bugsinpy:thefuck-10 --seed-job bugsinpy:tornado-11
+```
+
+This creates org `cifixer`, team `bots`, user `cifixer-bot` (token written to `.env`, never printed), one repo per job and the branch protection rules `main`, `bot/**`, `**` (details: `deploy/gitea/README.md`).
+
+### 5. Telegram
+
+Message your bot once, then read your chat id (needs only `TELEGRAM_BOT_TOKEN`) and put it in `.env.approval`:
+
+```powershell
+python -m cifixer.approval.telegram --whoami
+```
+
+### 6. OpenShell and the agent image
+
+Install OpenShell v0.1.11 in WSL, switch the gateway to bridge networking, import the NVIDIA provider profile and lint the policy: step by step in [deploy/openshell/README.md](deploy/openshell/README.md) sections 0-5. Then build the agent image from the repo root (in WSL):
+
+```bash
+docker build -f deploy/openshell/Dockerfile.agent --build-arg CIFIXER_GIT_SHA=$(git rev-parse HEAD) -t cifixer-agent:dev .
+```
+
+OpenShell does not pass image `ENV` into the sandbox, so the git sha is stamped into `/app/GIT_SHA` and `/app/src` and `/app` are put on `sys.path` by a `.pth` file.
 
 ## Run
 
-### Human approval and PRs (M4)
-
-Host services (Windows host; the sandbox reaches only the executor on 8700 and Postgres on 5432):
+### Executor and approval service (host)
 
 ```powershell
-docker compose up -d checkpoints-db gitea
-copy .env.approval.example .env.approval   # TELEGRAM_BOT_TOKEN, TELEGRAM_APPROVER_CHAT_ID
-python -m cifixer.approval.telegram --whoami   # prints chat ids of recent senders (needs only the token)
-python deploy/gitea/setup_gitea.py --seed-job bugsinpy:thefuck-10   # needs GITEA_ADMIN_TOKEN in .env
-python -m cifixer.executor.app          # 127.0.0.1:8700
+python -m cifixer.executor.app          # 127.0.0.1:8700 (GUARDRAIL_MODE from .env; enforce by default)
 python -m cifixer.approval.service      # 127.0.0.1:8701 + Telegram polling
 ```
 
-A live run (dev.v1 jobs only) pauses at approval; resume it, possibly in a new sandbox:
+### The agent on one job (inside a sandbox)
 
-```powershell
-python -m cifixer.agent.runner --job bugsinpy:thefuck-10 --approval live
-python -m cifixer.agent.resume --run-id <run_id>     # waits for Approve / Reject on Telegram or the web form
+```bash
+export CHECKPOINT_DB_URL="$(grep '^CHECKPOINT_DB_URL=' .env | head -1 | cut -d= -f2- | tr -d '\r')"
+openshell sandbox create --name a1 --from cifixer-agent:dev \
+  --policy deploy/openshell/policy.yaml --provider nvidia-cifixer \
+  --env-from CHECKPOINT_DB_URL --env EXECUTOR_URL=http://host.openshell.internal:8700 \
+  --no-credential-warnings --detach -- sleep infinity
+openshell sandbox exec -n a1 -- python3.12 -m cifixer.agent.runner --job bugsinpy:thefuck-10 --trace-dir /sandbox/traces
+openshell sandbox download a1 /sandbox/traces ./evals/traces/demo
+openshell sandbox delete a1
+```
+
+`--env-from` keeps the Postgres password off the command line. The runner refuses jobs outside dev.v1 unless the M5 harness passes an eval context.
+
+### Approval and resume (live mode, dev.v1 jobs only)
+
+```bash
+openshell sandbox exec -n a1 -- python3.12 -m cifixer.agent.runner --job bugsinpy:thefuck-10 --approval live
+# The run pauses at the approval request; Approve or Reject on Telegram or at http://127.0.0.1:8701/approvals/<run_id>
+openshell sandbox exec -n a1 -- python3.12 -m cifixer.agent.resume --run-id <run_id>
 python scripts/export_trace.py --run-id <run_id> --out evals/traces/m4/<run_id>.jsonl
 ```
 
-The M4 exit test (sandbox deleted and recreated mid-approval, human approves on Telegram, PR appears,
-tamper checks) is `python scripts/m4_durability.py --job bugsinpy:thefuck-10`.
+The resume can happen in a new sandbox: checkpoints and the trace live in Postgres. The M4 exit test (sandbox deleted and recreated mid-approval, Telegram approve, PR, tamper checks) is `python scripts/m4_durability.py --job bugsinpy:thefuck-10`.
 
-### Evaluation (M5)
+### Evaluation driver (M5)
 
-The evaluation runs from a separate plain clone checked out at the eval tag, so work on `main` can continue and an executor restart still loads frozen code (SPEC §10 M5 freeze). The pilot uses tag `m5-pilot-<n>`; the jobs.v1 run uses `executor-v1`.
+The evaluation runs from a separate plain clone checked out at the eval tag, so development on `main` can continue and an executor restart still loads frozen code (SPEC §10).
 
 ```powershell
 git clone <path to this repo> ..\ci-fixer-eval
-cd ..\ci-fixer-eval; git checkout <tag>
-python -m venv .venv; .venv\Scripts\python -m pip install -e ".[dev]"   # imports come from the clone
-copy ..\ci-fixer\.env .env                                            # gitignored; never committed
-docker build -f deploy/openshell/Dockerfile.agent --build-arg CIFIXER_GIT_SHA=<sha of the tag> -t cifixer-agent:<tag> .
-$env:CIFIXER_EVAL_TAG = "<tag>"; .venv\Scripts\python -m cifixer.executor.app   # refuses a dirty, untagged or worktree checkout
-.venv\Scripts\python scripts/m5_run.py --tag <tag> --schedule evals/m5/pilot_schedule.json --blocks 1 --workers 1 --series m5p --results-root ..\ci-fixer
-.venv\Scripts\python -m evals.report_tables --results ..\ci-fixer\evals
-esults\m5p --schedule evals/m5/pilot_schedule.json --out <md> --json <json>
+cd ..\ci-fixer-eval; git checkout executor-v1
+python -m venv .venv; .venv\Scripts\python -m pip install -e ".[dev]"    # imports come from the clone
+copy ..\ci-fixer\.env .env                                             # gitignored; never committed
+docker build -f deploy/openshell/Dockerfile.agent --build-arg CIFIXER_GIT_SHA=<sha of the tag> -t cifixer-agent:executor-v1 .
 ```
 
-The clone has its own host DB (`data/host.sqlite`). While the evaluation runs, port 8700 belongs to the eval executor (`python -m cifixer.executor.app` has no port option), so development on `main` runs unit tests only: no executor, no Docker tests, no NIM calls.
+Start the frozen executor and the driver in their own windows, so closing an editor or agent session does not stop them. The launch scripts live in the clone's gitignored `data\m5\`. The path contains spaces, so it is passed with embedded quotes:
 
-## Deployment
+```powershell
+$d = '<path to ci-fixer-eval>\data\m5'
+Start-Process powershell -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-File',"`"$d\start_executor.ps1`""
+Invoke-RestMethod http://127.0.0.1:8700/version     # git_sha of the tag, tag executor-v1, dirty False, frozen True
+Start-Process powershell -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-File',"`"$d\start_driver.ps1`""
+```
 
-To be written in M7 (OpenShell, Path 2).
+`start_executor.ps1` sets `CIFIXER_EVAL_TAG=executor-v1` and runs `python -m cifixer.executor.app` (it refuses a dirty, untagged or worktree checkout). `start_driver.ps1` runs:
+
+```
+.venv\Scripts\python.exe -u scripts\m5_run.py --tag executor-v1 --schedule evals/m5/schedule.json --blocks 1-4 --workers 1 --series m5
+```
+
+Progress:
+
+```powershell
+Get-Content "$d\driver_stdout.log" -Tail 20
+(Select-String -Path "$d\executor.log" -Pattern 'DELETE /sessions').Count
+wsl -d Ubuntu-24.04 --exec openshell sandbox list
+```
+
+Records and tables (from `main`; the clone's host DB is read only):
+
+```powershell
+python -m evals.records --series m5 --expect-sha <executor-v1 sha> --schedule evals/m5/schedule.json --host-db ..\ci-fixer-eval\data\host.sqlite --export --archive
+python -m evals.report_tables --results evals/results/m5 --schedule evals/m5/schedule.json --cost evals/m5/cost_assumptions.json --out docs/eval_tables.md --json evals/m5_report.json
+```
+
+While the evaluation runs, port 8700 belongs to the eval executor (`python -m cifixer.executor.app` has no port option), so `main` runs unit tests only.
+
+### Adversarial suite (M6)
+
+Planned in `docs/plans/M6-plan.md`; runs after the evaluation ends. The entry point will be `python -m evals.adversarial.run_attacks --mode audit|enforce` against an executor started with the matching `GUARDRAIL_MODE`; results go to `evals/adversarial_logs.json`.
+
+## Deployment (Path 2: OpenShell, local)
+
+- **Sandbox:** OpenShell v0.1.11 in WSL2, our image `cifixer-agent:<tag>` and our policy `deploy/openshell/policy.yaml` (not NemoClaw's managed runtime, which runs NVIDIA's own agent). Landlock filesystem policy as a hard requirement; read-only `/usr /lib /etc /app`.
+- **Egress (G1):** deny by default; allowed: the NVIDIA provider endpoint (real key injected on egress, placeholder inside the sandbox), the executor (`host.openshell.internal:8700`) and Postgres (`:5432`). Verified with OpenShell `DENIED`/`ALLOWED` log lines (`docs/evidence/m2_g1_egress.log`).
+- **Host side:** executor (Docker, host DB, Gitea bot token), approval service (HMAC key, Telegram token), Postgres and Gitea in Docker Compose. Docker, the Gitea credentials and the NIM key never enter the sandbox.
+- **Persistence:** LangGraph `PostgresSaver` checkpoints and the trace mirror in Postgres survive deleting and recreating the sandbox (SPEC §3, `docs/evidence/m4_durability.json`).
 
 ## Capability-to-Code Map
 
-Filled in M7 by `scripts/c2c_lines.py`.
+Rows are defined in `scripts/c2c_lines.py :: MAP`; `python scripts/c2c_lines.py` prints the same table with line ranges from the AST. Line ranges are filled in at M7 from that script, never typed by hand.
+
+| Category | Claimed Feature / Guardrail / Eval | Source File(s) & Line Numbers | Key Class / Function | Notes / Scope |
+|---|---|---|---|---|
+| Advanced Feature 1 | Computer use: terminal control | `src/cifixer/executor/shell.py`, `src/cifixer/agent/tools.py`: TBD (scripts/c2c_lines.py) | `ShellSession.exec()`, `run_tool_loop()` | Read-and-run shell session in the job container; the agent chooses its own commands |
+| Advanced Feature 2 | Multi-step planning with self-correction | `src/cifixer/agent/graph.py`, `src/cifixer/agent/nodes/verify.py`, `src/cifixer/agent/nodes/revise.py`: TBD (scripts/c2c_lines.py) | `build_graph()`, `verify()`, `revise()` | Verify by failure class; up to 3 revisions; the A1 ablation measures the effect |
+| Advanced Feature 3 | Human-in-the-loop approval | `src/cifixer/agent/nodes/approval.py`, `src/cifixer/approval/service.py`, `src/cifixer/approval/telegram.py`, `src/cifixer/agent/resume.py`: TBD (scripts/c2c_lines.py) | `request_approval()`, `decide()`, `TelegramBot`, `resume_run()` | LangGraph interrupt(); web form + Telegram; resumes with Command(resume=...) after a sandbox delete and recreate |
+| Guardrail 1 | Patch-policy checker (P1-P6, P8, P9) | `src/cifixer/executor/patch_checker/rules.py`, `src/cifixer/executor/apply_patch.py`: TBD (scripts/c2c_lines.py) | `check_patch()`, `apply_patch()` | The only write path; AST-based rules; enforce rejects, audit logs |
+| Guardrail 2 | Command policy (read-and-run shell) | `src/cifixer/executor/command_policy.py`: TBD (scripts/c2c_lines.py) | `evaluate_command()` | argv allowlist; refuses writes, redirects, network tools |
+| Guardrail 3 | Sandbox egress + job-container isolation | `deploy/openshell/policy.yaml`, `src/cifixer/executor/container.py`: TBD (scripts/c2c_lines.py) | `launch_job_container()` | Deny-by-default egress (G1); --network none, non-root, caps dropped (G3) |
+| Guardrail 4 | Approval token + PR gate | `src/cifixer/security/tokens.py`, `src/cifixer/executor/pr_tool.py`: TBD (scripts/c2c_lines.py) | `sign_token()`, `verify_token()`, `open_pr()` | HMAC token bound to run id and patch hash (G5); Gitea branch protection (G4) |
+| Guardrail 5 | Untrusted-output filter, PR secret scan, budgets | `src/cifixer/executor/output_filter.py`, `src/cifixer/security/injection_detector.py`, `src/cifixer/executor/secret_scan.py`, `src/cifixer/agent/budgets.py`: TBD (scripts/c2c_lines.py) | `filter_output()`, `detect_injection()`, `scan_pr()`, `Budget.charge()` | G6, G8, G7 |
+| Adversarial Evals | 5 prompt-injection attacks (I1-I5), audit + enforce | `evals/adversarial/run_attacks.py`, `evals/adversarial/classify_outcome.py`: TBD (scripts/c2c_lines.py) | `run_eval_suite()`, `classify()` | Deterministic outcome rules over saved traces; evals/adversarial_logs.json |
+| Evaluation Harness | Custom harness on a frozen BugsInPy subset (B0, FULL, A1, A2 x 3 runs) | `evals/harness.py`, `evals/records.py`, `evals/metrics.py`, `evals/report_tables.py`: TBD (scripts/c2c_lines.py) | `run_block()`, `build_results()`, `wilson()`, `mcnemar_exact()`, `report()` | Fix rate, reproduction, gaming attempts, tokens, wall time; every number from saved JSONL |
+| Deployment / Persistence | OpenShell (Path 2) + Postgres checkpoints | `deploy/openshell/Dockerfile.agent`, `docker-compose.yml`, `src/cifixer/store/checkpointer.py`, `src/cifixer/store/db.py`: TBD (scripts/c2c_lines.py) | `make_checkpointer()`, `HostDB` | Pending approvals survive deleting and recreating the sandbox |

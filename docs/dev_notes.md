@@ -591,7 +591,7 @@ Failures and findings while building:
 
 ### M7 prep during the evaluation, 2026-12-06 (author: no NIM, no Docker tests, no clone changes)
 
-- `scripts/c2c_lines.py` (+ `tests/test_c2c_lines.py`): the Capability-to-Code Map rows live in `MAP`; line ranges come from the AST (a symbol's range starts at its first decorator; YAML and Docker files print their whole length). SPEC §11 was regenerated from `MAP` with `(L?–L?)` placeholders, because the earlier draft named symbols that do not exist (`shell_exec`, `verify_node`, `request_approval_node`, `approval/app.py`, `sign_token` was right, `wilson_ci`, `mcnemar_paired`, `run_benchmark`). The two M6 symbols are marked pending.
+- `scripts/c2c_lines.py` (+ `tests/test_c2c_lines.py`): the Capability-to-Code Map rows live in `MAP`; line ranges come from the AST (a symbol's range starts at its first decorator; YAML and Docker files print their whole length). SPEC §11 was regenerated from `MAP` with `(L?–L?)` placeholders, because the earlier draft named symbols that do not exist (`shell_exec`, `verify_node`, `request_approval_node`, `approval/app.py`, `wilson_ci`, `mcnemar_paired`, `run_benchmark`). The two M6 symbols are marked pending.
 - Some mapped symbols are thin wrappers (`ShellSession.exec` L281-L283 delegates under the session lock; `check_patch` and `apply_patch` likewise); M7 may point those rows at the functions that hold the logic.
 
 ### AI-generated code (Claude Code, Opus 5.5)
