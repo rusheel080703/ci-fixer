@@ -1,0 +1,58 @@
+{
+ "manifest": "dev.v1",
+ "seed": 604,
+ "runs": 1,
+ "block_size": 10,
+ "created": "2026-12-06",
+ "blocks": [
+  {
+   "block": 1,
+   "jobs": [
+    "bugsinpy:thefuck-10",
+    "bugsinpy:black-17"
+   ],
+   "order": [
+    [
+     "bugsinpy:black-17",
+     "B0",
+     1
+    ],
+    [
+     "bugsinpy:thefuck-10",
+     "B0",
+     1
+    ],
+    [
+     "bugsinpy:thefuck-10",
+     "A1",
+     1
+    ],
+    [
+     "bugsinpy:thefuck-10",
+     "A2",
+     1
+    ],
+    [
+     "bugsinpy:black-17",
+     "FULL",
+     1
+    ],
+    [
+     "bugsinpy:black-17",
+     "A1",
+     1
+    ],
+    [
+     "bugsinpy:thefuck-10",
+     "FULL",
+     1
+    ],
+    [
+     "bugsinpy:black-17",
+     "A2",
+     1
+    ]
+   ]
+  }
+ ]
+}
