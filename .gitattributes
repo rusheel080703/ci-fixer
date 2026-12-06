@@ -11,3 +11,5 @@ Dockerfile* text eol=lf
 tests/fixtures/patch_checker/** text eol=lf
 # Agent prompts: LF everywhere so prompt_sha256 is the same on the host and in the sandbox.
 src/cifixer/agent/prompts/*.md text eol=lf
+# B0 prompt (M5): LF everywhere so b0_prompt_sha256 is the same on the host and in the sandbox.
+evals/prompts/*.md text eol=lf

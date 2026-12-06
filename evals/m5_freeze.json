@@ -9,7 +9,9 @@
     "revise.md": "ad01e3133dfcd2b8508df78af6947f190d3979d8df8da35b0dc589af7c504818",
     "system.md": "dc863bc298f710117fb2413e5f699af0fd9c3774799601d3e923122fc63cb314"
   },
-  "b0_prompt_sha256": {},
+  "b0_prompt_sha256": {
+    "b0.md": "6b3e3ed5a10a82f9d6ef009088e06e3e9e5fea92d22d91c307c46da032bfb067"
+  },
   "model_id": "nvidia/nemotron-3-ultra-550b-a55b",
   "executor_tag": "executor-v1",
   "schedule_seed": 603,
