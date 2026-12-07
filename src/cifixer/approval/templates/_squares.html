@@ -1,7 +1,22 @@
 {% set sq = v.squares %}
+{% if sq.mode == "scoreboard" %}
+<div class="sq-head"><span class="sq-title">{{ sq.title }}</span><span class="sq-hint">{{ sq.hint }}</span></div>
+<div class="score">
+  <div class="tile"><div class="tl">Before</div><div class="big c-red">{{ sq.before_n }}</div><div class="cap">failing</div></div>
+  <div class="arrow" aria-hidden="true">→</div>
+  <div class="tile"><div class="tl">After</div><div class="big {{ 'c-green' if sq.after_ok else ('c-red' if sq.after_ok is false else 'c-muted') }}">{{ sq.after_n }}</div><div class="cap">{% if sq.after_ok is none %}not tested yet{% else %}failing · {{ sq.broken_n }} newly broken{% endif %}</div></div>
+</div>
+<div class="tests">
+  {% for t in sq.tests %}
+  <div class="trow"><span class="tname" title="{{ t.full }}">{{ t.short }}</span><span class="chips"><span class="chip {{ 'chip-fail' if t.before == 'FAIL' else 'chip-pass' }}">{{ t.before }}</span><span class="tarrow" aria-hidden="true">→</span><span class="chip {{ 'chip-pass' if t.after == 'PASS' else ('chip-fail' if t.after == 'FAIL' else 'chip-na') }}">{{ t.after }}</span></span></div>
+  {% endfor %}
+  <div class="trow broken">Newly broken tests: {% if sq.broken %}{% for b in sq.broken %}<span class="tname c-red" title="{{ b.full }}">{{ b.short }}</span>{{ ", " if not loop.last else "" }}{% endfor %}{% else %}none{% endif %}</div>
+</div>
+{% else %}
 <div class="sq-head"><span class="sq-title">{{ sq.title }}</span><span class="sq-hint">{{ "one square = one test" if sq.totals_known else sq.hint }}</span></div>
 <div class="sq-row"><span>Before the fix</span><b class="c-{{ sq.before_cls }}">{{ sq.before_label }}</b></div>
 <div class="grid" role="img" aria-label="Before the fix: {{ sq.before_label }}">{% for q in sq.before %}<span class="q-{{ q }}"></span>{% endfor %}</div>
 <div class="sq-row"><span>After the fix</span><b class="c-{{ sq.after_cls }}">{{ sq.after_label }}</b></div>
 <div class="grid" role="img" aria-label="After the fix: {{ sq.after_label }}">{% for q in sq.after %}<span class="q-{{ q }}"></span>{% endfor %}</div>
+{% endif %}
 <div class="sq-foot">Checked in a fresh container with only this change applied.</div>

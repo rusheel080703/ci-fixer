@@ -179,13 +179,14 @@ def test_live_json_read_only(tmp_path: Path) -> None:
     assert r.status_code == 200
     d = r.json()
     assert set(d) == {"status", "poll", "trace_available", "pipeline", "commands", "stats", "html"}
-    assert set(d["html"]) == {"pipeline", "commands", "stats"}
+    assert set(d["html"]) == {"pipeline", "commands", "stats", "nav", "actions"}
+    assert d["html"]["actions"] is None  # never a form in live.json while pending
     assert d["status"] == "pending" and d["poll"] is True
     assert [c["denied"] for c in d["commands"]] == [False, True]
     text = json.dumps(d)
     assert "form_token" not in text and "token" not in d and SHA not in text
     assert r.headers["content-type"].startswith("application/json")
-    assert all("<script>alert" not in frag for frag in d["html"].values())  # escaped HTML
+    assert all("<script>alert" not in (frag or "") for frag in d["html"].values())  # escaped HTML
     assert "[U+202E]" in d["commands"][0]["argv"]  # data is cleaned; the page inserts only html
     assert len(db.audit_events(RUN)) == before
     assert db.get_approval(RUN).status == "pending"
@@ -295,16 +296,60 @@ def test_fonts_are_vendored_and_served_locally(tmp_path: Path) -> None:
     assert html.count("font-display: swap") == 3 and 'url("/static/fonts/' in html
 
 
-def test_nav_status_variants_and_poll_updates_nav(tmp_path: Path) -> None:
+def test_nav_status_is_a_live_fragment(tmp_path: Path) -> None:
     client, _ = make(tmp_path, events=FIRST_SEGMENT)
     html = client.get(f"/runs/{RUN}").text
-    for key in ("pending", "running", "approved", "rejected", "ended"):
-        assert f'data-s="{key}"' in html
+    assert '<span class="nav-status" id="live-nav" role="status">' in html
+    assert 'id="nav-status" data-status="pending"' in html and "Waiting for your review" in html
     script = html[html.index("<script>") : html.index("</script>")]
-    assert 'getElementById("nav-status")' in script and '"data-status"' in script
+    assert '"nav"' in script and '"live-actions"' in script
 
 
 def test_code_ligatures_disabled() -> None:
     """JetBrains Mono ligatures would show `!=` as `≠` and `->` as an arrow inside the diff."""
     css = (TEMPLATE_DIR / "run_page.html").read_text(encoding="utf-8")
     assert 'font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0;' in css
+
+
+def test_live_json_after_approval_with_pr_links_nav_and_actions(tmp_path: Path) -> None:
+    client, db = make(tmp_path, status="approve", events=FIRST_SEGMENT)
+    d = client.get(f"/runs/{RUN}/live.json").json()
+    assert d["poll"] is True  # approved, PR not opened yet, decided just now
+    assert "View pull request" not in (d["html"]["actions"] or "")
+    db.set_pr_url(RUN, "http://localhost:3000/cifixer/black-17/pulls/3")
+    d = client.get(f"/runs/{RUN}/live.json").json()
+    assert d["poll"] is False
+    link = 'href="http://localhost:3000/cifixer/black-17/pulls/3"'
+    assert link in d["html"]["nav"] and "Approved · pull request opened" in d["html"]["nav"]
+    assert link in d["html"]["actions"] and "View pull request" in d["html"]["actions"]
+    assert 'class="btn-primary"' in d["html"]["actions"]
+
+
+def test_live_json_pending_never_carries_actions(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    d = client.get(f"/runs/{RUN}/live.json").json()
+    assert d["html"]["actions"] is None and "form" not in json.dumps(d["html"]).lower().replace(
+        "platform", ""
+    )
+    script = client.get(f"/runs/{RUN}").text
+    script = script[script.index("<script>") : script.index("</script>")]
+    assert 'd.status !== "pending"' in script and '"live-actions"' in script
+
+
+def test_full_hash_only_in_title_attributes(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    assert "33e73d00…7f04" in html
+    assert html.count(SHA) == html.count(f'title="{SHA}"') >= 2  # receipt + footer
+
+
+def test_scoreboard_rendered_for_one_provided_test(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    card = html[html.index('id="live-stats"') :]
+    card = card[: card.index("Checked in a fresh container with only this change applied.")]
+    assert 'class="score"' in card and 'class="grid"' not in card
+    assert (
+        'title="tests/test_black.py::BlackTestCase::test_empty"' in card and ">test_empty<" in card
+    )
+    assert "Newly broken tests: none" in card and "failing · 0 newly broken" in card

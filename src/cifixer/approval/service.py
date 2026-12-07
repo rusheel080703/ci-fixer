@@ -46,7 +46,8 @@ from cifixer.store.db import ApprovalRow, Decision, HostDB, Via
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"  # vendored OFL fonts (no external requests)
 # live.json section key -> fragment template (the page element ids stay live-<key>)
-FRAGMENTS = {"pipeline": "_subway.html", "commands": "_commands.html", "stats": "_squares.html"}
+FRAGMENTS = {"pipeline": "_subway.html", "commands": "_commands.html", "stats": "_squares.html",
+             "nav": "_nav.html"}  # fmt: skip
 JINJA = Environment(
     loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True, undefined=StrictUndefined,
     trim_blocks=True, lstrip_blocks=True,
@@ -113,9 +114,19 @@ def render_page(view: RunView, key: bytes | None, static_url: str = "/static") -
 
 
 def live_payload(view: RunView) -> dict[str, Any]:
-    """Read-only data for the page's 3-second poll: pipeline, commands and stats (plus the same
-    sections as escaped HTML fragments). No form token, no hash, no approval token."""
-    frag = {k: JINJA.get_template(name).render(v=view) for k, name in FRAGMENTS.items()}
+    """Read-only data for the page's 3-second poll: pipeline, commands and stats, plus escaped HTML
+    fragments for the subway line, section 02, the test card, the nav status and (never while the
+    status is pending) the hero actions. No form token, no hash, no approval token."""
+    frag: dict[str, str | None] = {
+        k: JINJA.get_template(name).render(v=view) for k, name in FRAGMENTS.items()
+    }
+    frag["actions"] = (
+        None
+        if view.status == "pending"
+        else JINJA.get_template("_actions.html").render(
+            v=view, form_token=None, post_url="", max_note=MAX_NOTE_CHARS
+        )
+    )
     return {
         "status": view.status, "poll": view.poll, "trace_available": view.trace_available,
         "pipeline": [asdict(n) for n in view.pipeline],

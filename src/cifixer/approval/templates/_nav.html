@@ -1,0 +1,2 @@
+{% set item = v.nav %}
+<span id="nav-status" data-status="{{ v.status }}" class="st-{{ item[1] }}"><span class="sdot"></span>{% if v.status == "approved" and v.pr_href %}<a href="{{ v.pr_href }}" rel="noreferrer" class="st-green">{{ item[0] }}</a>{% else %}{{ item[0] }}{% endif %}</span>

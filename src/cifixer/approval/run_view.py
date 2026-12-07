@@ -251,8 +251,19 @@ def _dur(secs: float) -> str:
     return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
 
 
-def _short_test(test_id: str) -> str:
-    return test_id.split("::")[-1].split(".")[-1] if "::" in test_id else test_id.split(".")[-1]
+def short_test_name(test_id: str) -> str:
+    """The last "::" / "." segment of a test id; a parametrize suffix "[...]" is kept as is."""
+    name = test_id.split("::")[-1]
+    base, sep, param = name.partition("[")
+    return base.split(".")[-1] + sep + param
+
+
+_short_test = short_test_name
+
+
+def short_hash(sha: str) -> str:
+    """A full hash shown as <first 8>…<last 4> (the page puts the full value in a title)."""
+    return f"{sha[:8]}…{sha[-4:]}" if len(sha) > 12 else sha
 
 
 # ---- diff ---------------------------------------------------------------------------------------
@@ -814,6 +825,17 @@ def command_result(
 
 
 @dataclass(frozen=True)
+class TestRow:
+    short: str
+    full: str
+    before: str  # FAIL | PASS
+    after: str  # FAIL | PASS | NOT RUN
+
+
+SCOREBOARD_BELOW = 8  # fewer squares than this: show a scoreboard instead of the grids
+
+
+@dataclass(frozen=True)
 class Squares:
     title: str
     hint: str
@@ -824,6 +846,13 @@ class Squares:
     before_cls: str
     after_label: str
     after_cls: str
+    mode: str = "grid"  # grid | scoreboard
+    before_n: str = ""
+    after_n: str = ""
+    broken_n: int = 0
+    after_ok: bool | None = None
+    tests: list[TestRow] = field(default_factory=list)
+    broken: list[TestRow] = field(default_factory=list)
 
 
 def test_squares(ver: dict[str, Any] | None, job: Mapping[str, Any]) -> Squares:
@@ -839,8 +868,11 @@ def test_squares(ver: dict[str, Any] | None, job: Mapping[str, Any]) -> Squares:
     n = len(provided)
     s = "" if n == 1 else "s"
     if ver is None:
+        rows = [TestRow(clean(short_test_name(t)), clean(t), "FAIL", "NOT RUN") for t in provided]
         return Squares(title, f"{n} provided failing test{s} · other tests: not run yet", False,
-                       ["fail"] * n, ["unknown"] * n, f"{n} failing", "red", "not tested yet", "muted")  # fmt: skip
+                       ["fail"] * n, ["unknown"] * n, f"{n} failing", "red", "not tested yet", "muted",
+                       mode="scoreboard" if n < SCOREBOARD_BELOW else "grid", before_n=str(n),
+                       after_n="?", broken_n=0, after_ok=None, tests=rows)  # fmt: skip
     broken = list(ver.get("suite_new_failures") or [])
     p9 = ver.get("p9")
     failing_before = (p9.get("fails_before") if p9 is not None else True) is not False
@@ -849,10 +881,16 @@ def test_squares(ver: dict[str, Any] | None, job: Mapping[str, Any]) -> Squares:
     before = (["fail"] if failing_before else ["pass0"]) * n + ["pass0"] * len(broken)
     after = (["fixed"] if fixed else ["fail"]) * n + ["broken"] * len(broken)
     ok = still == 0 and not broken
+    rows = [TestRow(clean(short_test_name(t)), clean(t), "FAIL" if failing_before else "PASS",
+                    "PASS" if fixed else "FAIL") for t in provided]  # fmt: skip
+    broken_rows = [TestRow(clean(short_test_name(t)), clean(t), "PASS", "FAIL") for t in broken]
     return Squares(
         title, f"{n} provided failing test{s} · other tests: {len(broken)} newly broken", False,
         before, after, f"{n if failing_before else 0} failing", "red",
         f"{still} failing · {len(broken)} newly broken", "green" if ok else "red",
+        mode="scoreboard" if len(before) < SCOREBOARD_BELOW else "grid",
+        before_n=str(n if failing_before else 0), after_n=str(still), broken_n=len(broken),
+        after_ok=still == 0, tests=rows, broken=broken_rows,
     )  # fmt: skip
 
 
@@ -1242,10 +1280,27 @@ class RunView:
     did_summary: str = ""
     duration: str = ""
     model_calls: int = 0
+    sha_short8: str = ""  # <first 8>…<last 4> for the footer (full value in a title)
     flags: list[str] = field(default_factory=list)  # injection flags (warnings), section 03 only
 
 
 _STATUS = {"pending": "pending", "approve": "approved", "reject": "rejected"}
+APPROVED_POLL_S = 300  # after an approval, poll for the PR link for at most 5 minutes
+
+
+def _should_poll(status: str, row: Any, events: Sequence[dict[str, Any]], now: datetime) -> bool:
+    if status in ("running", "pending"):
+        return True
+    if status != "approved" or row is None or row.pr_url or not row.decided_at:
+        return False
+    resumed = [i for i, e in enumerate(events) if e.get("type") == "run_resume"]
+    if resumed and any(e.get("type") == "run_end" for e in events[resumed[-1] :]):
+        return False  # the resumed run ended without a PR link
+    try:
+        decided = _ts(str(row.decided_at))
+    except ValueError:
+        return False
+    return 0 <= (now - decided).total_seconds() < APPROVED_POLL_S
 
 
 def build_view(
@@ -1278,7 +1333,7 @@ def build_view(
     view = RunView(
         run_id=clean(run_id), job_id=clean(job_id), project_bug=clean(job_id.split(":")[-1]),
         failure_class=clean(job.get("failure_class_hint", "unknown class")), status=status,
-        poll=status in ("running", "pending"),
+        poll=_should_poll(status, row, evs, now),
         model_id=clean(start.get("model_id")) if start and start.get("model_id") else None,
         core=clean(str(core)[:8]) if core else None,
         guardrail_mode=clean(executor_info["guardrail_mode"])
@@ -1328,6 +1383,7 @@ def build_view(
     view.did_summary = did_summary(view.commands)
     view.duration = duration_text(view.stats.wall_s)
     view.model_calls = view.stats.llm_calls
+    view.sha_short8 = short_hash(view.sha)
     view.flags = [
         clean(f)
         for f in (

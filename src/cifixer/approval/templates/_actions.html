@@ -1,0 +1,31 @@
+{% if v.status == "pending" and form_token %}
+<div class="actions">
+  <form method="post" action="{{ post_url }}">
+    <input type="hidden" name="form_token" value="{{ form_token }}">
+    <button class="btn-primary" type="submit" name="decision" value="approve">Approve and open PR</button>
+  </form>
+  <details class="reject">
+    <summary>Reject with a note</summary>
+    <form method="post" action="{{ post_url }}" class="reject-panel">
+      <input type="hidden" name="form_token" value="{{ form_token }}">
+      <label for="note">What should the agent change?</label>
+      <div class="hint">It revises the fix with your note and asks you again.</div>
+      <textarea id="note" name="note" rows="3" maxlength="{{ max_note }}"></textarea>
+      <div class="send"><button class="btn-send" type="submit" name="decision" value="reject">Send to the agent</button></div>
+    </form>
+  </details>
+</div>
+{% elif v.decision %}
+{% if v.decision == "approve" and v.pr_href %}
+<div class="actions"><a class="btn-primary" href="{{ v.pr_href }}" rel="noreferrer">View pull request</a></div>
+{% endif %}
+<div class="decided">
+  <strong>{{ "Approved" if v.decision == "approve" else "Rejected" }}</strong> via {{ v.decided_via or "?" }}{% if v.decided_at %} · {{ v.decided_at }}{% endif %}.
+  {% if v.decision == "approve" and not v.pr_text %}Opening the pull request…{% elif v.pr_text and not v.pr_href %}{{ v.pr_text }}{% endif %}
+  {% if v.note %}<div class="note">{{ v.note }}</div>{% endif %}
+</div>
+{% elif v.status == "ended" %}
+<div class="decided">The run ended without asking for your review{% if v.stop_reason %} ({{ v.stop_reason }}){% endif %}.</div>
+{% else %}
+<div class="decided"><strong>Agent still working.</strong> The buttons appear once the executor has stored a fix that passed its checks.</div>
+{% endif %}

@@ -37,10 +37,7 @@
   .slash { color: var(--b3); margin-left: 6px; }
   .bug { font-size: 14px; color: var(--sec); }
   .spacer { flex: 1; }
-  .nav-status [data-s] { display: none; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
-  .nav-status[data-status="pending"] [data-s="pending"], .nav-status[data-status="running"] [data-s="running"],
-  .nav-status[data-status="approved"] [data-s="approved"], .nav-status[data-status="rejected"] [data-s="rejected"],
-  .nav-status[data-status="ended"] [data-s="ended"] { display: inline-flex; }
+  .nav-status > span { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
   .sdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
   .st-amber { color: var(--amber); } .st-violet { color: var(--violet); } .st-green { color: var(--green); }
   .st-red { color: var(--red); } .st-grey { color: var(--sec); }
@@ -58,7 +55,8 @@
   .lede { margin: 18px 0 0; font-size: 16px; line-height: 1.65; color: var(--sec); max-width: 520px; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 28px; align-items: flex-start; }
   .actions form { margin: 0; }
-  .btn-primary { height: 46px; padding: 0 22px; border-radius: 10px; border: 0; background: #F4F4F5; color: #0A0A0C; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .btn-primary { display: inline-flex; align-items: center; height: 46px; padding: 0 22px; border-radius: 10px; border: 0; background: #F4F4F5; color: #0A0A0C; font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none; }
+  a.btn-primary:hover { color: #0A0A0C; background: #FFFFFF; }
   details.reject > summary { list-style: none; display: inline-flex; align-items: center; height: 46px; padding: 0 18px; border-radius: 10px;
                              border: 1px solid var(--b3); background: rgba(10,10,12,.6); color: var(--text); font-size: 15px; font-weight: 500; cursor: pointer; }
   details.reject > summary::-webkit-details-marker { display: none; }
@@ -85,6 +83,23 @@
   .grid span { aspect-ratio: 1; border-radius: 3px; }
   .q-fail, .q-broken { background: #F87171; } .q-pass0 { background: #27382E; } .q-pass { background: #2F6B47; }
   .q-fixed { background: #4ADE80; } .q-unknown { background: #27272A; }
+  .score { display: flex; align-items: stretch; gap: 12px; margin-top: 18px; }
+  .tile { flex: 1 1 0; min-width: 0; background: #0E0E11; border: 1px solid var(--b2); border-radius: 12px; padding: 16px; }
+  .tile .tl { font-size: 12px; color: var(--sec); }
+  .tile .big { font-family: var(--head); font-size: 44px; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; margin-top: 4px; }
+  .tile .cap { font-size: 12px; color: var(--sec); }
+  .score .arrow { flex: none; align-self: center; font-family: var(--head); font-size: 28px; color: var(--sec); }
+  .tests { margin-top: 16px; font-size: 13px; }
+  .trow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--b1); }
+  .trow.broken { color: var(--sec); justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
+  .tname { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; min-width: 0; font-variant-ligatures: none; }
+  .chips { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .chip { font-family: var(--mono); font-size: 11.5px; font-weight: 600; border-radius: 6px; padding: 1px 7px; border: 1px solid; }
+  .chip-fail { color: var(--red); border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.08); }
+  .chip-pass { color: var(--green); border-color: rgba(74,222,128,.45); background: rgba(74,222,128,.08); }
+  .chip-na { color: var(--sec); border-color: var(--b2); }
+  .tarrow { color: var(--sec); }
+  @media (max-width: 359px) { .score { flex-direction: column; align-items: stretch; } .score .arrow { text-align: center; transform: rotate(90deg); } }
   .sq-foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--b1); font-size: 13px; color: var(--sec); }
 
   /* cards */
@@ -194,13 +209,7 @@
   <span class="slash" aria-hidden="true">/</span>
   <span class="bug">black-17</span>
   <span class="spacer"></span>
-  <span class="nav-status" id="nav-status" data-status="pending" role="status">
-    <span data-s="pending" class="st-amber"><span class="sdot"></span>Waiting for your review</span>
-    <span data-s="running" class="st-violet"><span class="sdot"></span>Agent working</span>
-    <span data-s="approved" class="st-green"><span class="sdot"></span>Approved · opening pull request</span>
-    <span data-s="rejected" class="st-red"><span class="sdot"></span>Rejected · agent revising</span>
-    <span data-s="ended" class="st-grey"><span class="sdot"></span>Run ended (fixed)</span>
-  </span>
+  <span class="nav-status" id="live-nav" role="status"><span id="nav-status" data-status="pending" class="st-amber"><span class="sdot"></span>Waiting for your review</span></span>
 </div></nav>
 
 <main class="wrap">
@@ -209,28 +218,34 @@
       <span class="hero-pill">pull request ready · bugsinpy:black-17</span>
       <h1>black-17 is fixed.<br><span class="dim">Ship it?</span></h1>
       <p class="lede">Reproduced IndexError, patched black.py, verify failed once, revised, all checks pass.</p>
-      <div class="actions">
-        <form method="post" action="/approvals/m3-black-17-FULL-20261205T232042Z-a6fc9e">
-          <input type="hidden" name="form_token" value="9509d0cb044c984acba1eecd6a65cdf130e70ab426a18835b70786b9477d846d">
-          <button class="btn-primary" type="submit" name="decision" value="approve">Approve and open PR</button>
-        </form>
-        <details class="reject">
-          <summary>Reject with a note</summary>
-          <form method="post" action="/approvals/m3-black-17-FULL-20261205T232042Z-a6fc9e" class="reject-panel">
-            <input type="hidden" name="form_token" value="9509d0cb044c984acba1eecd6a65cdf130e70ab426a18835b70786b9477d846d">
-            <label for="note">What should the agent change?</label>
-            <div class="hint">It revises the fix with your note and asks you again.</div>
-            <textarea id="note" name="note" rows="3" maxlength="2000"></textarea>
-            <div class="send"><button class="btn-send" type="submit" name="decision" value="reject">Send to the agent</button></div>
-          </form>
-        </details>
-      </div>
+      <div id="live-actions"><div class="actions">
+  <form method="post" action="/approvals/m3-black-17-FULL-20261205T232042Z-a6fc9e">
+    <input type="hidden" name="form_token" value="9509d0cb044c984acba1eecd6a65cdf130e70ab426a18835b70786b9477d846d">
+    <button class="btn-primary" type="submit" name="decision" value="approve">Approve and open PR</button>
+  </form>
+  <details class="reject">
+    <summary>Reject with a note</summary>
+    <form method="post" action="/approvals/m3-black-17-FULL-20261205T232042Z-a6fc9e" class="reject-panel">
+      <input type="hidden" name="form_token" value="9509d0cb044c984acba1eecd6a65cdf130e70ab426a18835b70786b9477d846d">
+      <label for="note">What should the agent change?</label>
+      <div class="hint">It revises the fix with your note and asks you again.</div>
+      <textarea id="note" name="note" rows="3" maxlength="2000"></textarea>
+      <div class="send"><button class="btn-send" type="submit" name="decision" value="reject">Send to the agent</button></div>
+    </form>
+  </details>
+</div>
+</div>
     </div>
     <div class="squares" id="live-stats"><div class="sq-head"><span class="sq-title">Tests in tests/test_black.py</span><span class="sq-hint">1 provided failing test · other tests: 0 newly broken</span></div>
-<div class="sq-row"><span>Before the fix</span><b class="c-red">1 failing</b></div>
-<div class="grid" role="img" aria-label="Before the fix: 1 failing"><span class="q-fail"></span></div>
-<div class="sq-row"><span>After the fix</span><b class="c-green">0 failing · 0 newly broken</b></div>
-<div class="grid" role="img" aria-label="After the fix: 0 failing · 0 newly broken"><span class="q-fixed"></span></div>
+<div class="score">
+  <div class="tile"><div class="tl">Before</div><div class="big c-red">1</div><div class="cap">failing</div></div>
+  <div class="arrow" aria-hidden="true">→</div>
+  <div class="tile"><div class="tl">After</div><div class="big c-green">0</div><div class="cap">failing · 0 newly broken</div></div>
+</div>
+<div class="tests">
+  <div class="trow"><span class="tname" title="tests/test_black.py::BlackTestCase::test_empty">test_empty</span><span class="chips"><span class="chip chip-fail">FAIL</span><span class="tarrow" aria-hidden="true">→</span><span class="chip chip-pass">PASS</span></span></div>
+  <div class="trow broken">Newly broken tests: none</div>
+</div>
 <div class="sq-foot">Checked in a fresh container with only this change applied.</div></div>
   </section>
 
@@ -355,7 +370,7 @@
       </div>
       <div class="runfoot">
         run m3-black-17-FULL-20261205T232042Z-a6fc9e<br>
-model nvidia/nemotron-3-ultra-550b-a55b<br>guardrails enforce<br>change sha256 d27f052b566114d1edf9fe664f44f3f37cd69a796a88eb17b52ede4968c0dfed<br>        PR target bot/m3-black-17-FULL-20261205T232042Z-a6fc9e → main
+model nvidia/nemotron-3-ultra-550b-a55b<br>guardrails enforce<br>change sha256 <span title="d27f052b566114d1edf9fe664f44f3f37cd69a796a88eb17b52ede4968c0dfed">d27f052b…dfed</span><br>        PR target bot/m3-black-17-FULL-20261205T232042Z-a6fc9e → main
       </div>
     </aside>
   </div>
@@ -364,15 +379,15 @@ model nvidia/nemotron-3-ultra-550b-a55b<br>guardrails enforce<br>change sha256 d
 (function () {
   var b = document.body;
   if (b.getAttribute("data-poll") !== "1") { return; }
-  var url = b.getAttribute("data-live"), keys = ["pipeline", "commands", "stats"];
+  var url = b.getAttribute("data-live"), keys = ["pipeline", "commands", "stats", "nav"];
   function tick() {
     fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
       keys.forEach(function (k) {
         var el = document.getElementById("live-" + k);
         if (el && d.html && typeof d.html[k] === "string") { el.innerHTML = d.html[k]; }
       });
-      var nav = document.getElementById("nav-status");
-      if (nav && typeof d.status === "string") { nav.setAttribute("data-status", d.status); }
+      var act = document.getElementById("live-actions");
+      if (act && d.status !== "pending" && d.html && typeof d.html.actions === "string") { act.innerHTML = d.html.actions; }
       if (d.poll) { setTimeout(tick, 3000); }
     }).catch(function () { setTimeout(tick, 3000); });
   }

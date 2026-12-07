@@ -701,3 +701,102 @@ def test_build_view_v4_fields() -> None:
     assert v.safety_summary == "1 issue blocked" and v.receipt.footer == "ALL CHECKS PASSED"
     assert v.model_calls == 1 and v.duration == rv.duration_text(148.191 + 0)
     assert set(v.nav_variants) == {"pending", "running", "approved", "rejected", "ended"}
+
+
+# ---- v4 polish: scoreboard mode, short test names, poll after approval --------------------------
+
+
+@pytest.mark.parametrize(
+    ("test_id", "short"),
+    [
+        ("tests/test_black.py::BlackTestCase::test_empty", "test_empty"),
+        ("test/test_utils.py::TestUtil::test_urljoin", "test_urljoin"),
+        ("tests.test_black.BlackTestCase.test_empty", "test_empty"),
+        (
+            "tests/rules/test_open.py::test_get_new_command[command6-xdg-open http://foo.io]",
+            "test_get_new_command[command6-xdg-open http://foo.io]",
+        ),
+        ("test_plain", "test_plain"),
+    ],
+)
+def test_short_test_name(test_id: str, short: str) -> None:
+    assert rv.short_test_name(test_id) == short
+
+
+def test_squares_scoreboard_mode_below_eight() -> None:
+    job = {"provided_failing_tests": ["tests/test_black.py::BlackTestCase::test_empty"]}
+    ver = {
+        "original_cmd_pass": True,
+        "suite_new_failures": [],
+        "p9": {"fails_before": True, "passes_after": True},
+    }
+    sq = rv.test_squares(ver, job)
+    assert sq.mode == "scoreboard"
+    assert (sq.before_n, sq.after_n, sq.broken_n) == ("1", "0", 0)
+    assert sq.after_ok is True
+    assert [(t.short, t.full, t.before, t.after) for t in sq.tests] == [
+        ("test_empty", "tests/test_black.py::BlackTestCase::test_empty", "FAIL", "PASS")
+    ]
+    assert sq.broken == []
+
+
+def test_squares_scoreboard_still_failing_and_broken() -> None:
+    job = {"provided_failing_tests": ["tests/a.py::t1", "tests/a.py::t2"]}
+    ver = {"original_cmd_pass": False, "suite_new_failures": ["tests/b.py::TestX::test_y"],
+           "p9": {"fails_before": True, "passes_after": False}}  # fmt: skip
+    sq = rv.test_squares(ver, job)
+    assert sq.mode == "scoreboard" and (sq.before_n, sq.after_n, sq.broken_n) == ("2", "2", 1)
+    assert sq.after_ok is False and [t.after for t in sq.tests] == ["FAIL", "FAIL"]
+    assert [(b.short, b.full) for b in sq.broken] == [("test_y", "tests/b.py::TestX::test_y")]
+
+
+def test_squares_scoreboard_untested() -> None:
+    sq = rv.test_squares(None, {"provided_failing_tests": ["tests/a.py::t1"]})
+    assert sq.mode == "scoreboard" and sq.after_n == "?" and sq.after_ok is None
+    assert sq.tests[0].after == "NOT RUN"
+
+
+def test_squares_grid_mode_from_eight() -> None:
+    job = {"provided_failing_tests": [f"tests/a.py::t{i}" for i in range(8)]}
+    ver = {
+        "original_cmd_pass": True,
+        "suite_new_failures": [],
+        "p9": {"fails_before": True, "passes_after": True},
+    }
+    assert rv.test_squares(ver, job).mode == "grid"
+    seven = {"provided_failing_tests": [f"tests/a.py::t{i}" for i in range(7)]}
+    assert rv.test_squares(ver, seven).mode == "scoreboard"
+    broken = dict(ver, suite_new_failures=["x"])
+    assert rv.test_squares(broken, seven).mode == "grid"  # 7 provided + 1 broken = 8 squares
+
+
+def test_poll_after_approval_until_pr_or_five_minutes() -> None:
+    decided = "2026-12-05T23:30:00+00:00"
+    at = datetime.fromisoformat(decided)
+    r = row("approve", decided_at=decided, decided_via="telegram")
+    first = [e for e in EVENTS if e["seq"] <= 79]
+    assert (
+        rv.build_view(RUN, r, first, [], executor_info=None, now=at.replace(minute=32)).poll is True
+    )
+    assert (
+        rv.build_view(RUN, r, first, [], executor_info=None, now=at.replace(minute=36)).poll
+        is False
+    )
+    with_pr = row("approve", decided_at=decided, pr_url="http://localhost:3000/c/b/pulls/1")
+    assert (
+        rv.build_view(RUN, with_pr, first, [], executor_info=None, now=at.replace(minute=31)).poll
+        is False
+    )
+    resumed_end = first + [dict(EVENTS[0], seq=80, type="run_resume", decision="approve", decided_via="telegram",
+                                waited_s=1.0), dict(EVENTS[13], seq=81)]  # fmt: skip
+    assert (
+        rv.build_view(RUN, r, resumed_end, [], executor_info=None, now=at.replace(minute=31)).poll
+        is False
+    )
+    no_time = row("approve", decided_at=None)
+    assert rv.build_view(RUN, no_time, first, [], executor_info=None, now=at).poll is False
+
+
+def test_short_hash() -> None:
+    sha = "33e73d00858ca5bd608f7510879a6719e1d4949909b4d8da9f49c1b457b77f04"
+    assert rv.short_hash(sha) == "33e73d00…7f04" and rv.short_hash("") == ""
