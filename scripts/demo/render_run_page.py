@@ -95,7 +95,8 @@ def render(trace: Path, *, first_segment: bool) -> str:
     note = clean(f"preview: trace {trace.relative_to(REPO).as_posix()}, fake pending approvals row "
                  "(diff = black-17 human fix as a stand-in), audit rows derived from the trace; "
                  "rendered by scripts/demo/render_run_page.py")  # fmt: skip
-    html = render_page(view, PREVIEW_KEY)
+    # fonts from the repo tree, relative to docs/evidence/ui/ (the service serves them at /static)
+    html = render_page(view, PREVIEW_KEY, static_url="../../../src/cifixer/approval/static")
     return html.replace(
         "<!doctype html>", f"<!doctype html>\n<!-- {note.replace('--', '- -')} -->", 1
     )

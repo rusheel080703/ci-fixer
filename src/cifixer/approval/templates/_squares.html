@@ -1,0 +1,7 @@
+{% set sq = v.squares %}
+<div class="sq-head"><span class="sq-title">{{ sq.title }}</span><span class="sq-hint">{{ "one square = one test" if sq.totals_known else sq.hint }}</span></div>
+<div class="sq-row"><span>Before the fix</span><b class="c-{{ sq.before_cls }}">{{ sq.before_label }}</b></div>
+<div class="grid" role="img" aria-label="Before the fix: {{ sq.before_label }}">{% for q in sq.before %}<span class="q-{{ q }}"></span>{% endfor %}</div>
+<div class="sq-row"><span>After the fix</span><b class="c-{{ sq.after_cls }}">{{ sq.after_label }}</b></div>
+<div class="grid" role="img" aria-label="After the fix: {{ sq.after_label }}">{% for q in sq.after %}<span class="q-{{ q }}"></span>{% endfor %}</div>
+<div class="sq-foot">Checked in a fresh container with only this change applied.</div>

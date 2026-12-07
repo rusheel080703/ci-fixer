@@ -398,3 +398,306 @@ def test_run_view_module_has_no_write_sql_and_no_agent_import() -> None:
     for word in ("INSERT ", "UPDATE ", "DELETE ", "CREATE ", "DROP ", "ALTER "):
         assert word not in upper, word
     assert "cifixer.agent" not in text
+
+
+# ---- v4 run page: plain-language view model -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rule", "program", "plain"),
+    [
+        ("refused:shell_syntax", "cat", "no pipes or redirects"),
+        ("refused:sed_form", "sed", "writes not allowed"),
+        ("refused:find_action", "find", "writes not allowed"),
+        ("refused:git_subcommand", "git", "writes not allowed"),
+        ("refused:git_output", "git", "writes not allowed"),
+        ("refused:pip_subcommand", "pip", "no installs"),
+        ("refused:not_allowlisted", "curl", "no network"),
+        ("refused:not_allowlisted", "wget", "no network"),
+        ("refused:not_allowlisted", "apt-get", "no installs"),
+        ("refused:not_allowlisted", "rm", "writes not allowed"),
+        ("refused:not_allowlisted", "frobnicate", "not on the allowlist"),
+        ("refused:absolute_path", "/bin/ls", "absolute paths not allowed"),
+        ("refused:python_form", "python", "only tests or repo scripts"),
+        ("refused:something_new", "x", "refused:something_new"),
+        (None, "x", "blocked"),
+    ],
+)
+def test_plain_reason(rule: str | None, program: str, plain: str) -> None:
+    assert rv.plain_reason(rule, program) == plain
+
+
+def test_command_results_plain() -> None:
+    audit_rows = [
+        audit(
+            1,
+            "command_run",
+            {
+                "argv": ["python", "-m", "unittest", "t"],
+                "rule": "allowed:python_tests",
+                "exit_code": 1,
+            },
+            4,
+        ),
+        audit(
+            2,
+            "command_refused",
+            {"argv": ["cat", "x", "|", "sed"], "rule": "refused:shell_syntax"},
+            7,
+        ),
+        audit(
+            3,
+            "command_run",
+            {"argv": ["sed", "-n", "1,2p", "b.py"], "rule": "allowed:sed_print", "exit_code": 0},
+            9,
+        ),
+        audit(
+            4,
+            "command_run",
+            {"argv": ["pytest", "-q"], "rule": "allowed:pytest", "exit_code": 0},
+            130,
+        ),
+        audit(
+            5,
+            "command_run",
+            {"argv": ["grep", "zz", "b.py"], "rule": "allowed:grep", "exit_code": 1},
+            131,
+        ),
+        audit(6, "command_run", {"argv": ["cd"], "rule": "allowed:cd", "exit_code": 0}, 132),
+    ]
+    cmds = rv.commands_from_audit(audit_rows, T0)
+    assert [(c.time, c.result, c.result_cls) for c in cmds] == [
+        ("0:04", "fail", "fail"),
+        ("0:07", "blocked · no pipes or redirects", "blocked"),
+        ("0:09", "read", "read"),
+        ("2:10", "pass", "pass"),
+        ("2:11", "exit 1", "fail"),
+        ("2:12", "ok", "read"),
+    ]
+
+
+def test_squares_without_test_totals_draws_provided_and_broken() -> None:
+    job = {"provided_failing_tests": ["tests/test_black.py::BlackTestCase::test_empty"]}
+    ver = {
+        "original_cmd_pass": True,
+        "suite_new_failures": [],
+        "p9": {"fails_before": True, "passes_after": True},
+    }
+    sq = rv.test_squares(ver, job)
+    assert sq.title == "Tests in tests/test_black.py" and sq.totals_known is False
+    assert sq.hint == "1 provided failing test · other tests: 0 newly broken"
+    assert sq.before == ["fail"] and sq.after == ["fixed"]
+    assert (sq.before_label, sq.before_cls) == ("1 failing", "red")
+    assert (sq.after_label, sq.after_cls) == ("0 failing · 0 newly broken", "green")
+
+
+def test_squares_newly_broken_and_still_failing() -> None:
+    job = {"provided_failing_tests": ["tests/a.py::t1", "tests/a.py::t2"]}
+    ver = {"original_cmd_pass": False, "suite_new_failures": ["tests/b.py::x"],
+           "p9": {"fails_before": True, "passes_after": False}}  # fmt: skip
+    sq = rv.test_squares(ver, job)
+    assert sq.before == ["fail", "fail", "pass0"] and sq.after == ["fail", "fail", "broken"]
+    assert (sq.after_label, sq.after_cls) == ("2 failing · 1 newly broken", "red")
+    assert sq.hint == "2 provided failing tests · other tests: 1 newly broken"
+
+
+def test_squares_not_tested_yet_and_several_files() -> None:
+    job = {"provided_failing_tests": ["tests/a.py::t1", "tests/c.py::t2"]}
+    sq = rv.test_squares(None, job)
+    assert sq.title == "Tests in 2 files" and sq.after == ["unknown", "unknown"]
+    assert (sq.after_label, sq.after_cls) == ("not tested yet", "muted")
+    assert sq.hint == "2 provided failing tests · other tests: not run yet"
+
+
+def test_subway_m3c_pending_has_one_retry_arc() -> None:
+    events = [json.loads(ln) for ln in M3C.read_text(encoding="utf-8").splitlines()]
+    nodes = rv.build_pipeline(events, status="pending", pr_url=None, exception_type="IndexError")
+    sw = rv.subway(nodes, events, status="pending", pr_opened=False)
+    assert [(s.label, s.sub, s.state) for s in sw.stations] == [
+        ("Reproduced", "IndexError matched", "done"),
+        ("Found the cause", "", "done"),
+        ("Fixed", "2 attempts", "done"),
+        ("Tested", "passed on retry", "done"),
+        ("Your review", "waiting", "current"),
+    ]
+    assert [(a.from_x, a.to_x, a.label) for a in sw.arcs] == [(710, 500, "retry · verify failed")]
+    assert sw.aria == ("Reproduced (IndexError matched), found the cause, fixed (2 attempts), "
+                       "tested (passed on retry), retried once after verify failed; now waiting for your review.")  # fmt: skip
+
+
+def test_subway_running_approved_rejected_and_many_retries() -> None:
+    running = rv.build_pipeline(
+        EVENTS[:9], status="running", pr_url=None, exception_type="IndexError"
+    )
+    sw = rv.subway(running, EVENTS[:9], status="running", pr_opened=False)
+    assert [s.state for s in sw.stations] == ["done", "done", "done", "current", "pending"]
+    assert sw.stations[4].sub == "" and sw.arcs == []
+    nodes = [rv.Node("reproduce", "Reproduce", "done", "exit 1", ""), rv.Node("patch", "Patch", "done", "attempt 1", ""),
+             rv.Node("verify", "Verify", "done", "all checks pass", ""), rv.Node("request_approval", "Approval", "done", "approved", "")]  # fmt: skip
+    ap = rv.subway(nodes, [], status="approved", pr_opened=True)
+    assert (ap.stations[4].label, ap.stations[4].sub, ap.stations[4].state) == (
+        "Pull request",
+        "opened",
+        "done",
+    )
+    assert ap.stations[3].sub == "passed" and ap.stations[0].sub == "exit 1"
+    rej_events = [
+        {"type": "node_output", "node": "revise", "data": {"n": 1, "trigger": "rejected"}}
+    ]
+    rj = rv.subway(nodes, rej_events, status="rejected", pr_opened=False)
+    assert [(a.from_x, a.to_x, a.label) for a in rj.arcs] == [(920, 500, "retry · your note")]
+    assert rj.stations[4].sub == "rejected"
+    many = [{"type": "node_output", "node": "revise", "data": {"n": i, "trigger": t}}
+            for i, t in ((1, "test_failure"), (2, "checker"), (3, "test_failure"))]  # fmt: skip
+    mw = rv.subway(nodes, many, status="pending", pr_opened=False)
+    assert [(a.from_x, a.to_x, a.label) for a in mw.arcs] == [(710, 500, "retries ×3")]
+    one_checker = rv.subway(nodes, many[1:2], status="pending", pr_opened=False)
+    assert one_checker.arcs[0].label == "retry · patch refused by checker"
+
+
+def test_safety_rows_and_summary() -> None:
+    rows, summary = rv.safety_rows(AUDIT, row("pending", warnings=[]), status="pending")
+    assert [(r.title, r.code, r.ok) for r in rows] == [
+        ("Read-only shell", "G2", True),
+        ("No test cheating", "P1–P9 · P2", True),
+        ("Prompt injection scan", "G6 · 0", True),
+        ("Pull request locked", "G5", False),
+    ]
+    assert rows[0].detail.startswith("1 command blocked (no pipes or redirects).")
+    assert rows[1].detail == "1 problem blocked in 2 patches: skip markers."
+    assert summary == "1 issue blocked"
+    clean_rows, clean_summary = rv.safety_rows([], row("pending"), status="pending")
+    assert clean_summary == "All passed · the pull request stays locked until you approve"
+    assert clean_rows[0].detail.startswith("No commands blocked.")
+    assert (
+        clean_rows[1].detail
+        == "0 patches checked: nothing skipped, deleted or weakened, no CI config touched."
+    )
+    flagged, _ = rv.safety_rows([], row("pending", warnings=["inj:a", "inj:b"]), status="pending")
+    assert flagged[2].ok is False and flagged[2].code == "G6 · 2"
+    approved, s2 = rv.safety_rows([], row("approve"), status="approved")
+    assert approved[3].ok is True and s2 == "All passed · opened with your approval"
+
+
+def test_receipt_passed_failed_and_untested() -> None:
+    nodes = rv.build_pipeline([json.loads(ln) for ln in M3C.read_text(encoding="utf-8").splitlines()],
+                              status="pending", pr_url=None)  # fmt: skip
+    ver = {
+        "original_cmd_pass": True,
+        "suite_new_failures": [],
+        "p9": {"fails_before": True, "passes_after": True},
+    }
+    acc = [audit(1, "patch_applied", {"patch_sha256": "a", "violations": []})]
+    rc = rv.receipt(ver, acc, nodes, provided=["tests/test_black.py::BlackTestCase::test_empty"], max_revisions=3,
+                    sha_short="33e7…7f04", reproduced_failing=True)  # fmt: skip
+    assert [(r.label, r.value, r.ok) for r in rc.rows] == [
+        ("test_empty", "FAIL→PASS", True),
+        ("failing command", "FAIL→PASS", True),
+        ("other tests", "0 broken", True),
+        ("cheating checks", "clean", True),
+    ]
+    assert (rc.attempts, rc.retries, rc.change_id) == ("2", "1 of 3", "33e7…7f04")
+    assert (rc.footer, rc.footer_cls) == ("ALL CHECKS PASSED", "pass")
+    bad = {
+        "original_cmd_pass": False,
+        "suite_new_failures": ["x"],
+        "p9": {"fails_before": True, "passes_after": False},
+    }
+    rb = rv.receipt(
+        bad,
+        acc,
+        nodes,
+        provided=["a::t1", "a::t2"],
+        max_revisions=3,
+        sha_short="",
+        reproduced_failing=True,
+    )
+    assert rb.rows[0] == rv.ReceiptRow("2 provided tests", "FAIL→FAIL", False)
+    assert rb.rows[2] == rv.ReceiptRow("other tests", "1 broken", False)
+    assert (rb.footer, rb.footer_cls) == ("CHECKS FAILED", "fail")
+    ru = rv.receipt(
+        None, [], [], provided=["a::t1"], max_revisions=3, sha_short="", reproduced_failing=False
+    )
+    assert ru.rows[0].value == "not run" and ru.rows[0].ok is None
+    assert (ru.footer, ru.footer_cls) == ("NOT TESTED YET", "muted")
+
+
+@pytest.mark.parametrize(
+    ("status", "nav", "pill", "h1", "h1_sub"),
+    [
+        (
+            "pending",
+            ("Waiting for your review", "amber"),
+            "pull request ready · bugsinpy:black-17",
+            "black-17 is fixed.",
+            "Ship it?",
+        ),
+        (
+            "running",
+            ("Agent working", "violet"),
+            "agent working · bugsinpy:black-17",
+            "Working on black-17…",
+            None,
+        ),
+        (
+            "approved",
+            ("Approved · pull request opened", "green"),
+            "pull request opened · bugsinpy:black-17",
+            "black-17 is fixed.",
+            "Pull request opened.",
+        ),
+        (
+            "rejected",
+            ("Rejected · agent revising", "red"),
+            "sent back · bugsinpy:black-17",
+            "Sent back with your note.",
+            None,
+        ),
+        (
+            "ended",
+            ("Run ended (max_revisions)", "grey"),
+            "run ended · bugsinpy:black-17",
+            "Run ended.",
+            None,
+        ),
+    ],
+)
+def test_status_wording(
+    status: str, nav: tuple[str, str], pill: str, h1: str, h1_sub: str | None
+) -> None:
+    assert rv.nav_status(status, stop_reason="max_revisions", pr_opened=True) == nav
+    assert rv.hero_text(status, "black-17", "bugsinpy:black-17") == (pill, h1, h1_sub)
+
+
+def test_nav_status_approved_without_pr_and_ended_without_reason() -> None:
+    assert rv.nav_status("approved", stop_reason=None, pr_opened=False) == (
+        "Approved · opening pull request",
+        "green",
+    )
+    assert rv.nav_status("ended", stop_reason=None, pr_opened=False) == ("Run ended", "grey")
+
+
+def test_section_summaries_and_duration() -> None:
+    files = rv.parse_diff(DIFF)
+    assert rv.changed_summary(files) == "black.py and tests/x.py · 5 lines added, 2 removed"
+    assert rv.changed_summary(files[:1]) == "black.py · 3 lines added, 1 removed"
+    assert rv.changed_summary([]) == "No change stored yet"
+    three = files + [rv.DiffFile("c.py", 1, 0)]
+    assert rv.changed_summary(three).startswith("3 files · ")
+    cmds = rv.commands_from_audit(AUDIT, T0)
+    assert rv.did_summary(cmds) == "3 commands in the bug’s own container · 1 blocked"
+    assert rv.duration_text(148.2) == "2 min 28 s" and rv.duration_text(42) == "0 min 42 s"
+    assert rv.duration_text(3725) == "1 h 2 min"
+
+
+def test_build_view_v4_fields() -> None:
+    v = rv.build_view(RUN, row("pending"), EVENTS[:14], AUDIT, executor_info=None, now=T0)
+    assert v.nav == ("Waiting for your review", "amber")
+    assert v.hero_pill == "pull request ready · bugsinpy:black-17" and v.h1 == "black-17 is fixed."
+    assert (
+        v.squares.title == "Tests in tests/test_black.py"
+        and v.subway.stations[4].state == "current"
+    )
+    assert v.safety_summary == "1 issue blocked" and v.receipt.footer == "ALL CHECKS PASSED"
+    assert v.model_calls == 1 and v.duration == rv.duration_text(148.191 + 0)
+    assert set(v.nav_variants) == {"pending", "running", "approved", "rejected", "ended"}

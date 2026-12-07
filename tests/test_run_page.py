@@ -65,26 +65,34 @@ FIRST_SEGMENT = [e for e in EVENTS if e["seq"] <= 79]
 
 
 @pytest.mark.parametrize(
-    ("status", "events", "pill", "h1"),
+    ("status", "events", "data_status", "nav", "h1"),
     [
-        (None, EVENTS[:9], "Agent working", "Agent working"),
-        ("pending", FIRST_SEGMENT, "Waiting for your approval", "Fix ready for your review"),
-        ("approve", EVENTS, "Approved", "Approved"),
-        ("reject", FIRST_SEGMENT, "Rejected", "Rejected, agent revising"),
+        (None, EVENTS[:9], "running", "Agent working", "Working on black-17…"),
+        ("pending", FIRST_SEGMENT, "pending", "Waiting for your review", "black-17 is fixed."),
+        ("approve", EVENTS, "approved", "Approved · opening pull request", "black-17 is fixed."),
+        (
+            "reject",
+            FIRST_SEGMENT,
+            "rejected",
+            "Rejected · agent revising",
+            "Sent back with your note.",
+        ),
     ],
 )
 def test_page_renders_each_status(
-    tmp_path: Path, status: str | None, events: list[dict], pill: str, h1: str
+    tmp_path: Path, status: str | None, events: list[dict], data_status: str, nav: str, h1: str
 ) -> None:
     client, _ = make(tmp_path, status=status, events=events)
     html = client.get(f"/runs/{RUN}").text
-    assert 'class="pill' in html and pill in html
-    assert re.search(r"<h1[^>]*>\s*" + re.escape(h1), html)
-    assert "cifixer / black-17 / " in html and "bugsinpy:black-17 · code" in html
+    assert f'id="nav-status" data-status="{data_status}"' in html and nav in html
+    assert re.search(r"<h1>" + re.escape(h1), html)
+    assert "CI Failure Fixer" in html and 'class="hero-pill"' in html
     if status == "pending":
-        assert "Approve and open PR" in html and "Send rejection" in html and "<details" in html
+        assert '<span class="dim">Ship it?</span>' in html
+        assert "Approve and open PR" in html and "Send to the agent" in html
+        assert "What should the agent change?" in html and '<details class="reject">' in html
         assert re.search(r'name="form_token" value="[0-9a-f]{64}"', html)
-        assert f"bot/{RUN} → main" in html and "33e7…7f04" in html
+        assert "33e7…7f04" in html and f"bot/{RUN} → main" in html
     else:
         assert "Approve and open PR" not in html and 'name="form_token"' not in html
     if status is None:
@@ -113,26 +121,36 @@ def test_untrusted_strings_escaped_everywhere(tmp_path: Path) -> None:
 def test_page_has_diff_rows_with_line_numbers(tmp_path: Path) -> None:
     client, _ = make(tmp_path, events=FIRST_SEGMENT)
     html = client.get(f"/runs/{RUN}").text
-    assert "stored by the executor, not taken from the agent" in html
+    assert '<details name="sections" class="acc" open>' in html
+    assert html.count('<details name="sections"') == 3 and html.count('class="acc" open>') == 1
+    assert "What changed" in html and "black.py · 2 lines added, 1 removed" in html
     assert re.search(r'class="ln">607<', html) and re.search(r'class="ln">609<', html)
     assert "+2" in html and "−1" in html
 
 
-def test_page_terminal_guardrails_verification(tmp_path: Path) -> None:
+def test_page_sections_receipt_and_squares(tmp_path: Path) -> None:
     client, _ = make(tmp_path, events=FIRST_SEGMENT, executor={"guardrail_mode": "enforce"})
     html = client.get(f"/runs/{RUN}").text
-    assert "Commands in the job container" in html and "1 run · 1 denied" in html
-    assert "DENY" in html and "refused:program_not_allowed" in html
-    assert "guardrails: enforce" in html
-    assert "1 injection flag: inj:print_env" in html and "PR locked until a signed approval" in html
-    assert "Attempt 1 · verify failed" in html and "test_empty_ff" in html
-    for label in (
-        "Provided failing tests (P9)",
-        "Original failing command",
-        "New failures vs fixed-commit baseline",
-        "Patch checker",
+    assert "2 commands in the bug’s own container · 1 blocked" in html
+    assert "blocked · refused:program_not_allowed" in html  # unknown rule ids are shown as they are
+    for title in (
+        "Read-only shell",
+        "No test cheating",
+        "Prompt injection scan",
+        "Pull request locked",
     ):
-        assert label in html
+        assert title in html
+    assert "All passed · the pull request stays locked until you approve" in html
+    assert "inj:print_env" in html and ">G2<" in html and ">G5<" in html
+    assert "VERIFICATION RECEIPT" in html and "test_empty" in html and "FAIL→PASS" in html
+    assert "ALL CHECKS PASSED" in html
+    assert "Tests in tests/test_black.py" in html
+    assert "1 provided failing test · other tests: 0 newly broken" in html
+    assert "retry · verify failed" in html and "now waiting for your review" in html
+    assert "guardrails enforce" in html
+    hero = html[html.index('<section class="hero"') : html.index("</section>")]
+    for code in ("G2", "P9", "sha256", "t+", "refused:", "suite_new"):
+        assert code not in hero, code
 
 
 def test_guardrail_chip_omitted_when_executor_unreachable(tmp_path: Path) -> None:
@@ -205,10 +223,8 @@ def test_approved_page_links_pr(tmp_path: Path) -> None:
     client, db = make(tmp_path, status="approve")
     db.set_pr_url(RUN, "http://localhost:3000/cifixer/black-17/pulls/3")
     html = client.get(f"/runs/{RUN}").text
-    assert (
-        'href="http://localhost:3000/cifixer/black-17/pulls/3"' in html
-        and "Approved, PR opened" in html
-    )
+    assert 'href="http://localhost:3000/cifixer/black-17/pulls/3"' in html
+    assert "Approved · pull request opened" in html and "Pull request opened." in html
 
 
 def test_templates_have_no_external_urls_or_safe_filter() -> None:
@@ -235,7 +251,7 @@ def test_preview_script_renders_without_server_or_db(tmp_path: Path) -> None:
     assert mod.main(["--out", str(out)]) == 0
     html = out.read_text(encoding="utf-8")
     assert (
-        "Waiting for your approval" in html
+        "Waiting for your review" in html
         and "Approve and open PR" in html
         and "<script>alert" not in html
     )
@@ -257,15 +273,38 @@ def test_reject_is_a_details_button_without_js(tmp_path: Path) -> None:
     html = client.get(f"/runs/{RUN}").text
     block = html[html.index('<details class="reject">') : html.index("</details>")]
     assert "<summary>Reject with a note</summary>" in block
-    assert '<textarea id="note"' in block and "Send rejection" in block
+    assert '<textarea id="note"' in block and "Send to the agent" in block
+    assert "It revises the fix with your note and asks you again." in block
     css = (TEMPLATE_DIR / "run_page.html").read_text(encoding="utf-8")
     assert (
-        "min-height: 44px; border: 1px solid #5C2B2B; border-radius: 10px; color: #FF8F8F;" in css
+        "details.reject > summary { list-style: none;" in css
+        and "border: 1px solid var(--b3)" in css
     )
-    assert "summary:focus-visible" in css and "::-webkit-details-marker { display: none; }" in css
+    assert ":focus-visible" in css and "::-webkit-details-marker { display: none; }" in css
 
 
-def test_terminal_header_count_does_not_wrap() -> None:
+def test_fonts_are_vendored_and_served_locally(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    for name in ("inter", "space-grotesk", "jetbrains-mono"):
+        r = client.get(f"/static/fonts/{name}-latin-wght-normal.woff2")
+        assert r.status_code == 200 and r.content[:4] == b"wOF2"
+    assert "SIL Open Font License" in (
+        TEMPLATE_DIR.parent / "static" / "fonts" / "OFL.txt"
+    ).read_text(encoding="utf-8")
+    html = client.get(f"/runs/{RUN}").text
+    assert html.count("font-display: swap") == 3 and 'url("/static/fonts/' in html
+
+
+def test_nav_status_variants_and_poll_updates_nav(tmp_path: Path) -> None:
+    client, _ = make(tmp_path, events=FIRST_SEGMENT)
+    html = client.get(f"/runs/{RUN}").text
+    for key in ("pending", "running", "approved", "rejected", "ended"):
+        assert f'data-s="{key}"' in html
+    script = html[html.index("<script>") : html.index("</script>")]
+    assert 'getElementById("nav-status")' in script and '"data-status"' in script
+
+
+def test_code_ligatures_disabled() -> None:
+    """JetBrains Mono ligatures would show `!=` as `≠` and `->` as an arrow inside the diff."""
     css = (TEMPLATE_DIR / "run_page.html").read_text(encoding="utf-8")
-    assert ".term-head { display: flex; flex-wrap: nowrap;" in css
-    assert "@media (max-width: 379px) { .term-head { flex-wrap: wrap; } }" in css
+    assert 'font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0;' in css

@@ -347,7 +347,7 @@ ci-fixer/
 │   │             gitea.py,          # M4: Gitea client, repo naming, argv-only git with the token in env
 │   │             checkout.py}       # M5: checkout identity for GET /version and the frozen start check
 │   │   └── patch_checker/{__init__.py, rules.py, ast_utils.py}
-│   ├── approval/{service.py, config.py, telegram.py, run_view.py, templates/{run_page.html, _pipeline.html, _commands.html, _stats.html}}   # M4, 127.0.0.1:8701; M7 run page (run_view: read-only view model + trace reader)
+│   ├── approval/{service.py, config.py, telegram.py, run_view.py, templates/{run_page.html, _subway.html, _squares.html, _commands.html}, static/fonts/ (vendored OFL woff2 + OFL.txt)}   # M4, 127.0.0.1:8701; M7 run page v4 (run_view: read-only view model + trace reader)
 │   ├── security/{tokens.py, injection_detector.py}
 │   └── store/{db.py, checkpointer.py, trace_store.py}   # trace_store: Postgres trace mirror (M4)
 ├── benchmark/

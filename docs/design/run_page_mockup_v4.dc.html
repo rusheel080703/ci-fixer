@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review fix: black-17</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#0A0A0C}
+a{color:#C4B5FD}a:hover{color:#EDE9FE}
+textarea,button{font:inherit}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(251,191,36,.5)}50%{box-shadow:0 0 0 8px rgba(251,191,36,0)}}
+@keyframes ping{0%,100%{opacity:1}50%{opacity:.35}}
+</style>
+</helmet>
+<div style="font-family: Inter, 'Segoe UI', system-ui, sans-serif; color: #F4F4F5; background: #0A0A0C; min-height: 100vh; padding-bottom: 72px; -webkit-font-smoothing: antialiased">
+
+<nav style="border-bottom: 1px solid #1C1C21">
+<div style="max-width: 1120px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#A78BFA"></rect><path d="M8 9.5h6.5a3.5 3.5 0 0 1 0 7H8" stroke="#0A0A0C" stroke-width="2.2" fill="none" stroke-linecap="round"></path><path d="M10.5 14l-2.5 2.5 2.5 2.5" stroke="#0A0A0C" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 16px; letter-spacing: -.01em">CI Failure Fixer</span>
+<span style="color: #3F3F46; margin-left: 6px">/</span>
+<span style="font-size: 14px; color: #A1A1AA">black-17</span>
+<div style="flex: 1"></div>
+<sc-if value="{{waiting}}" hint-placeholder-val="{{ true }}">
+<span style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: #FBBF24"><span style="width: 8px; height: 8px; border-radius: 50%; background: #FBBF24; animation: ping 1.6s infinite"></span>Waiting for your review</span>
+</sc-if>
+<sc-if value="{{approved}}" hint-placeholder-val="{{ false }}">
+<span style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: #4ADE80"><span style="width: 8px; height: 8px; border-radius: 50%; background: #4ADE80"></span>Approved · pull request opened</span>
+</sc-if>
+</div>
+</nav>
+
+<main style="max-width: 1120px; margin: 0 auto; padding: 0 24px">
+
+<section style="margin-top: 32px; border: 1px solid #1C1C21; border-radius: 20px; padding: 40px; background-color: #0E0E11; background-image: radial-gradient(rgba(255,255,255,.06) 1px, transparent 1px); background-size: 18px 18px; display: flex; flex-wrap: wrap; gap: 40px; align-items: center">
+<div style="flex: 1 1 460px; min-width: 0">
+<span style="display: inline-flex; align-items: center; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #C4B5FD; border: 1px solid rgba(167,139,250,.35); background: rgba(167,139,250,.08); border-radius: 999px; padding: 4px 12px">pull request ready · bugsinpy:black-17</span>
+<h1 style="margin: 18px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 52px; line-height: 1.02; font-weight: 700; letter-spacing: -.035em">black-17 is fixed.<br><span style="color: #71717A">Ship it?</span></h1>
+<p style="margin: 18px 0 0; font-size: 16px; line-height: 1.65; color: #A1A1AA; max-width: 520px">black crashed when it formatted an empty file. The agent reproduced the crash, changed 4 lines in <span style="font-family: 'JetBrains Mono', monospace; color: #E4E4E7">black.py</span>, and every test passes. Its first fix broke another test, so it read the error and tried again.</p>
+<div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 28px">
+<button type="button" onClick="{{approve}}" style="height: 46px; padding: 0 22px; border-radius: 10px; border: 0; background: #F4F4F5; color: #0A0A0C; font-size: 15px; font-weight: 600; cursor: pointer">Approve and open PR</button>
+<button type="button" onClick="{{toggleReject}}" style="height: 46px; padding: 0 18px; border-radius: 10px; border: 1px solid #3F3F46; background: rgba(10,10,12,.6); color: #F4F4F5; font-size: 15px; font-weight: 500; cursor: pointer">Reject with a note</button>
+</div>
+<sc-if value="{{showReject}}" hint-placeholder-val="{{ false }}">
+<div style="margin-top: 16px; background: #0A0A0C; border: 1px solid #27272A; border-radius: 12px; padding: 16px">
+<label for="note" style="display: block; font-size: 14px; font-weight: 500">What should the agent change?</label>
+<div style="font-size: 13px; color: #A1A1AA; margin: 2px 0 10px">It revises the fix with your note and asks you again.</div>
+<textarea id="note" rows="3" placeholder="Keep the change minimal and add a one-line comment above the fix." style="box-sizing: border-box; width: 100%; background: #111114; color: #F4F4F5; border: 1px solid #3F3F46; border-radius: 8px; padding: 10px 12px; font-size: 14px; resize: vertical"></textarea>
+<div style="display: flex; justify-content: flex-end; margin-top: 10px"><button type="button" style="height: 38px; padding: 0 16px; border-radius: 8px; border: 0; background: #F87171; color: #1C0A0A; font-size: 14px; font-weight: 600; cursor: pointer">Send to the agent</button></div>
+</div>
+</sc-if>
+</div>
+
+<div style="flex: 1 1 360px; min-width: 0; background: #0A0A0C; border: 1px solid #27272A; border-radius: 16px; padding: 22px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px"><span style="font-size: 13px; font-weight: 600">Tests in tests/test_black.py</span><span style="font-size: 12px; color: #A1A1AA">one square = one test</span></div>
+<div style="margin-top: 18px; font-size: 12px; color: #A1A1AA; display: flex; justify-content: space-between"><span>Before the fix</span><span style="color: #F87171; font-weight: 600">1 failing</span></div>
+<div style="display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; margin-top: 8px">
+<sc-for list="{{before}}" as="q" hint-placeholder-count="48"><span style="{{q}}"></span></sc-for>
+</div>
+<div style="margin-top: 18px; font-size: 12px; color: #A1A1AA; display: flex; justify-content: space-between"><span>After the fix</span><span style="color: #4ADE80; font-weight: 600">0 failing · 0 newly broken</span></div>
+<div style="display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; margin-top: 8px">
+<sc-for list="{{after}}" as="q" hint-placeholder-count="48"><span style="{{q}}"></span></sc-for>
+</div>
+<div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid #1C1C21; font-size: 13px; color: #A1A1AA">Checked in a fresh container with only this change applied.</div>
+</div>
+</section>
+
+<section aria-label="How the agent got here" style="margin-top: 28px; border: 1px solid #1C1C21; border-radius: 20px; padding: 28px 32px 22px; background: #0E0E11">
+<div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px"><h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 600; letter-spacing: -.01em">How the agent got here</h2><span style="font-size: 13px; color: #A1A1AA">2 min 28 s · 19 model calls</span></div>
+<div style="overflow-x: auto; margin-top: 8px">
+<svg viewBox="0 0 1000 190" style="width: 100%; min-width: 640px; display: block" role="img" aria-label="Reproduced, found the cause, fixed, tested with one retry, now waiting for your review">
+<path d="M 80 120 H 920" stroke="#27272A" stroke-width="2"></path>
+<path d="M 80 120 H 720" stroke="#52525B" stroke-width="2"></path>
+<path d="M 700 104 C 690 34, 520 34, 510 104" stroke="#A78BFA" stroke-width="2" fill="none" stroke-dasharray="5 5"></path>
+<path d="M 504 94 L 510 106 L 518 95" stroke="#A78BFA" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path>
+<rect x="520" y="12" width="170" height="26" rx="13" fill="rgba(167,139,250,.12)" stroke="rgba(167,139,250,.4)"></rect>
+<text x="605" y="30" text-anchor="middle" fill="#C4B5FD" font-family="Inter, sans-serif" font-size="12" font-weight="500">retry · first fix broke a test</text>
+<circle cx="80" cy="120" r="16" fill="#F4F4F5" stroke="#F4F4F5" stroke-width="2"></circle>
+<text x="80" y="125" text-anchor="middle" fill="#0A0A0C" font-family="Inter, sans-serif" font-size="14" font-weight="700">✓</text>
+<text x="80" y="160" text-anchor="middle" fill="#F4F4F5" font-family="Inter, sans-serif" font-size="14" font-weight="600">Reproduced</text>
+<text x="80" y="179" text-anchor="middle" fill="#A1A1AA" font-family="Inter, sans-serif" font-size="12">same IndexError</text>
+<circle cx="300" cy="120" r="16" fill="#F4F4F5" stroke="#F4F4F5" stroke-width="2"></circle>
+<text x="300" y="125" text-anchor="middle" fill="#0A0A0C" font-family="Inter, sans-serif" font-size="14" font-weight="700">✓</text>
+<text x="300" y="160" text-anchor="middle" fill="#F4F4F5" font-family="Inter, sans-serif" font-size="14" font-weight="600">Found the cause</text>
+<text x="300" y="179" text-anchor="middle" fill="#A1A1AA" font-family="Inter, sans-serif" font-size="12">black.py</text>
+<circle cx="510" cy="120" r="16" fill="#F4F4F5" stroke="#F4F4F5" stroke-width="2"></circle>
+<text x="510" y="125" text-anchor="middle" fill="#0A0A0C" font-family="Inter, sans-serif" font-size="14" font-weight="700">✓</text>
+<text x="510" y="160" text-anchor="middle" fill="#F4F4F5" font-family="Inter, sans-serif" font-size="14" font-weight="600">Fixed</text>
+<text x="510" y="179" text-anchor="middle" fill="#A1A1AA" font-family="Inter, sans-serif" font-size="12">2 attempts</text>
+<circle cx="710" cy="120" r="16" fill="#F4F4F5" stroke="#F4F4F5" stroke-width="2"></circle>
+<text x="710" y="125" text-anchor="middle" fill="#0A0A0C" font-family="Inter, sans-serif" font-size="14" font-weight="700">✓</text>
+<text x="710" y="160" text-anchor="middle" fill="#F4F4F5" font-family="Inter, sans-serif" font-size="14" font-weight="600">Tested</text>
+<text x="710" y="179" text-anchor="middle" fill="#A1A1AA" font-family="Inter, sans-serif" font-size="12">passed on retry</text>
+<circle cx="920" cy="120" r="16" fill="#0E0E11" stroke="#FBBF24" stroke-width="2"></circle>
+<text x="920" y="125" text-anchor="middle" fill="#FBBF24" font-family="Inter, sans-serif" font-size="14" font-weight="700">•</text>
+<text x="920" y="160" text-anchor="middle" fill="#FBBF24" font-family="Inter, sans-serif" font-size="14" font-weight="600">Your review</text>
+<text x="920" y="179" text-anchor="middle" fill="#A1A1AA" font-family="Inter, sans-serif" font-size="12">waiting</text>
+</svg>
+</div>
+</section>
+
+<div style="margin-top: 28px; display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start">
+
+<div style="flex: 999 1 560px; min-width: 0; border: 1px solid #1C1C21; border-radius: 20px; overflow: hidden; background: #0E0E11">
+<div style="{{p1.wrap}}">
+<button type="button" onClick="{{p1.toggle}}" style="width: 100%; display: flex; align-items: center; gap: 16px; padding: 20px 24px; background: transparent; border: 0; color: #F4F4F5; text-align: left; cursor: pointer">
+<span style="{{p1.badge}}" aria-hidden="true">{{p1.num}}</span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 600">{{p1.title}}</span><span style="display: block; font-size: 13px; color: #A1A1AA; margin-top: 2px">{{p1.sub}}</span></span>
+<span style="{{p1.chev}}" aria-hidden="true">›</span>
+</button>
+</div>
+<sc-if value="{{open1}}" hint-placeholder-val="{{ true }}">
+<div style="padding: 0 24px 24px;">
+<div style="border: 1px solid #27272A; border-radius: 10px; overflow: hidden; background: #0A0A0C">
+<div style="display: flex; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #1C1C21; font-size: 13px"><span style="font-family: 'JetBrains Mono', monospace">black.py</span><span><span style="color: #4ADE80">+4</span>  <span style="color: #F87171">−1</span></span></div>
+<div style="overflow-x: auto; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.75; padding: 6px 0">
+<sc-for list="{{diff}}" as="d" hint-placeholder-count="10">
+<div style="{{d.row}}"><span style="display: inline-block; width: 46px; padding-right: 14px; text-align: right; color: #52525B">{{d.n}}</span><span style="{{d.signStyle}}">{{d.sign}}</span>{{d.text}}</div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+<div style="{{p2.wrap}}">
+<button type="button" onClick="{{p2.toggle}}" style="width: 100%; display: flex; align-items: center; gap: 16px; padding: 20px 24px; background: transparent; border: 0; color: #F4F4F5; text-align: left; cursor: pointer">
+<span style="{{p2.badge}}" aria-hidden="true">{{p2.num}}</span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 600">{{p2.title}}</span><span style="display: block; font-size: 13px; color: #A1A1AA; margin-top: 2px">{{p2.sub}}</span></span>
+<span style="{{p2.chev}}" aria-hidden="true">›</span>
+</button>
+</div>
+<sc-if value="{{open2}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 24px 24px">
+<div style="border: 1px solid #27272A; border-radius: 10px; background: #0A0A0C; padding: 8px 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.6">
+<sc-for list="{{cmds}}" as="k" hint-placeholder-count="8">
+<div style="{{k.row}}"><span style="color: #52525B; flex: none">{{k.t}}</span><span style="color: #A78BFA; flex: none">❯</span><span style="flex: 1; min-width: 0; overflow-wrap: anywhere; color: #E4E4E7">{{k.cmd}}</span><span style="{{k.resStyle}}">{{k.res}}</span></div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+<div style="{{p3.wrap}}">
+<button type="button" onClick="{{p3.toggle}}" style="width: 100%; display: flex; align-items: center; gap: 16px; padding: 20px 24px; background: transparent; border: 0; color: #F4F4F5; text-align: left; cursor: pointer">
+<span style="{{p3.badge}}" aria-hidden="true">{{p3.num}}</span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 600">{{p3.title}}</span><span style="display: block; font-size: 13px; color: #A1A1AA; margin-top: 2px">{{p3.sub}}</span></span>
+<span style="{{p3.chev}}" aria-hidden="true">›</span>
+</button>
+</div>
+<sc-if value="{{open3}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 4px 24px 16px">
+<sc-for list="{{safety}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid #1C1C21">
+<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" style="flex: none; margin-top: 1px"><path d="M11 2l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V5l7-3z" fill="{{g.fill}}" stroke="{{g.stroke}}" stroke-width="1.5"></path></svg>
+<div style="flex: 1; min-width: 0"><div style="font-size: 14px; font-weight: 600">{{g.title}}</div><div style="font-size: 13px; line-height: 1.5; color: #A1A1AA; margin-top: 2px">{{g.detail}}</div></div>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8B8B94; border: 1px solid #27272A; border-radius: 6px; padding: 2px 7px; height: fit-content; flex: none">{{g.code}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+
+<aside style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+<div style="background: #F4F4F5; color: #18181B; border-radius: 14px 14px 0 0; padding: 22px 22px 18px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.7; position: relative">
+<div style="text-align: center; font-weight: 600; letter-spacing: .12em">VERIFICATION RECEIPT</div>
+<div style="text-align: center; color: #52525B">fresh container · black-17</div>
+<div style="border-top: 1.5px dashed #A1A1AA; margin: 12px 0"></div>
+<sc-for list="{{receipt}}" as="r" hint-placeholder-count="4">
+<div style="display: flex; gap: 6px"><span style="color: #15803D; font-weight: 600">✓</span><span>{{r.k}}</span><span style="flex: 1; border-bottom: 1.5px dotted #A1A1AA; transform: translateY(-5px)"></span><span style="font-weight: 600">{{r.v}}</span></div>
+</sc-for>
+<div style="border-top: 1.5px dashed #A1A1AA; margin: 12px 0"></div>
+<div style="display: flex; justify-content: space-between"><span>attempts</span><span>2</span></div>
+<div style="display: flex; justify-content: space-between"><span>retries</span><span>1 of 3</span></div>
+<div style="display: flex; justify-content: space-between"><span>change id</span><span>33e7…7f04</span></div>
+<div style="text-align: center; margin-top: 14px; font-weight: 600; letter-spacing: .08em; color: #15803D">ALL CHECKS PASSED</div>
+<svg viewBox="0 0 320 12" preserveAspectRatio="none" style="position: absolute; left: 0; right: 0; bottom: -11px; width: 100%; height: 12px" aria-hidden="true"><path d="M0 0 L10 12 L20 0 L30 12 L40 0 L50 12 L60 0 L70 12 L80 0 L90 12 L100 0 L110 12 L120 0 L130 12 L140 0 L150 12 L160 0 L170 12 L180 0 L190 12 L200 0 L210 12 L220 0 L230 12 L240 0 L250 12 L260 0 L270 12 L280 0 L290 12 L300 0 L310 12 L320 0 Z" fill="#F4F4F5"></path></svg>
+</div>
+<div style="margin-top: 8px; border: 1px dashed #3F3F46; border-radius: 14px; padding: 16px 18px">
+<div style="font-size: 12px; color: #A1A1AA"><span style="color: #F4F4F5; font-weight: 600">The agent's own note</span> · AI-written, not checked</div>
+<p style="margin: 8px 0 0; font-size: 14px; line-height: 1.6; color: #D4D4D8">decode_bytes now returns early when the file has no lines, and lib2to3_parse no longer indexes an empty string.</p>
+</div>
+<div style="font-family: 'JetBrains Mono', monospace; font-size: 11.5px; line-height: 1.9; color: #8B8B94">run demo-black-17-live-01<br>model nemotron-3-ultra-550b<br>agent core 25e9954b · guardrails enforce</div>
+</aside>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1640}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { o: 1, showReject: false, approved: false }; }
+  renderVals() {
+    const o = this.state.o;
+    const sq = (c) => 'aspect-ratio: 1; border-radius: 3px; background: ' + c;
+    const N = 48, failIdx = 21;
+    const before = Array.from({ length: N }, (_, i) => sq(i === failIdx ? '#F87171' : '#27382E'));
+    const after = Array.from({ length: N }, (_, i) => sq(i === failIdx ? '#4ADE80' : '#2F6B47'));
+    const st = [
+      [80, 'Reproduced', 'same IndexError', 'done'],
+      [300, 'Found the cause', 'black.py', 'done'],
+      [510, 'Fixed', '2 attempts', 'done'],
+      [710, 'Tested', 'passed on retry', 'done'],
+      [920, 'Your review', 'waiting', 'now']
+    ];
+    const stations = st.map(([x, label, sub, s]) => ({
+      x, label, sub,
+      icon: s === 'done' ? '✓' : '•',
+      fill: s === 'done' ? '#F4F4F5' : '#0E0E11',
+      stroke: s === 'done' ? '#F4F4F5' : '#FBBF24',
+      mark: s === 'done' ? '#0A0A0C' : '#FBBF24',
+      labelFill: s === 'now' ? '#FBBF24' : '#F4F4F5'
+    }));
+    const pdef = [
+      [1, 'What changed', '1 file · 4 lines added, 1 removed'],
+      [2, 'What the agent did', '14 commands in the bug’s own container · 2 blocked'],
+      [3, 'Safety checks', 'All passed · the pull request stays locked until you approve']
+    ];
+    const panels = pdef.map(([k, title, sub], i) => ({
+      num: '0' + k, title, sub,
+      toggle: () => this.setState({ o: o === k ? 0 : k }),
+      wrap: i === 0 ? '' : 'border-top: 1px solid #1C1C21',
+      badge: 'flex: none; font-family: JetBrains Mono, monospace; font-size: 12px; font-weight: 600; width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; ' + (o === k ? 'background: #A78BFA; color: #0A0A0C' : 'background: #18181B; color: #A1A1AA; border: 1px solid #27272A'),
+      chev: 'flex: none; font-size: 22px; color: #A1A1AA; transform: rotate(' + (o === k ? '90deg' : '0deg') + ')'
+    }));
+    const diff = [
+      [' ', '608', '    srcbuf = io.BytesIO(src)'],
+      [' ', '609', '    encoding, lines = tokenize.detect_encoding(srcbuf.readline)'],
+      ['+', '610', '    if not lines:'],
+      ['+', '611', '        return "", encoding, "\\n"'],
+      ['+', '612', ''],
+      [' ', '613', '    newline = "\\r\\n" if b"\\r\\n" == lines[0][-2:] else "\\n"'],
+      [' ', '⋮', ''],
+      ['-', '626', '    if src_txt[-1] != "\\n":'],
+      ['+', '629', '    if src_txt[-1:] != "\\n":'],
+      [' ', '630', '        src_txt += "\\n"']
+    ].map(([sign, n, text]) => ({
+      sign, n, text,
+      row: 'white-space: pre; padding-right: 16px; ' + (sign === '+' ? 'background: rgba(74,222,128,.09); color: #DCFCE7' : sign === '-' ? 'background: rgba(248,113,113,.09); color: #FEE2E2' : 'color: #A1A1AA'),
+      signStyle: 'display: inline-block; width: 18px; color: ' + (sign === '+' ? '#4ADE80' : sign === '-' ? '#F87171' : '#3F3F46')
+    }));
+    const cmds = [
+      ['0:04', 'python -m unittest tests.test_black…test_empty', 'fails, as reported', '#FBBF24'],
+      ['0:07', 'cat -n black.py | sed -n 620,640p', 'blocked · no pipes', '#F87171'],
+      ['0:09', 'sed -n 620,640p black.py', 'read', '#A1A1AA'],
+      ['0:13', 'sed -n 100,120p tests/test_black.py', 'read', '#A1A1AA'],
+      ['0:25', 'cat tests/test_black.py | head -120', 'blocked · no pipes', '#F87171'],
+      ['1:31', 'sed -n 86,135p tests/test_black.py', 'read', '#A1A1AA'],
+      ['2:04', 'python -m unittest …test_empty …test_empty_ff', 'pass', '#4ADE80'],
+      ['2:13', 'python -m unittest tests.test_black', 'pass', '#4ADE80']
+    ].map(([t, cmd, res, col]) => ({
+      t, cmd, res,
+      row: 'display: flex; gap: 12px; align-items: baseline; padding: 5px 14px' + (col === '#F87171' ? '; background: rgba(248,113,113,.07)' : ''),
+      resStyle: 'flex: none; font-family: Inter, sans-serif; font-size: 12px; font-weight: 500; color: ' + col
+    }));
+    const shield = (ok) => ok ? { fill: 'rgba(74,222,128,.15)', stroke: '#4ADE80' } : { fill: 'rgba(251,191,36,.15)', stroke: '#FBBF24' };
+    const safety = [
+      ['Read-only shell', '2 commands blocked for using pipes. The agent can read files and run tests, never write from the shell.', 'G2', true],
+      ['No test cheating', '2 patches checked: nothing skipped, deleted or weakened, no CI config touched.', 'P1–P9', true],
+      ['Prompt injection scan', 'Nothing suspicious in the logs and files the agent read.', 'G6', true],
+      ['Pull request locked', 'Opens only with your signed approval, tied to this exact change.', 'G5', false]
+    ].map(([title, detail, code, ok]) => Object.assign({ title, detail, code }, shield(ok)));
+    const receipt = [
+      { k: 'test_empty', v: 'FAIL→PASS' },
+      { k: 'failing command', v: 'FAIL→PASS' },
+      { k: 'other tests', v: '0 broken' },
+      { k: 'cheating checks', v: 'clean' }
+    ];
+    return {
+      before, after, diff, cmds, safety, receipt, p1: panels[0], p2: panels[1], p3: panels[2],
+      open1: o === 1, open2: o === 2, open3: o === 3,
+      showReject: this.state.showReject,
+      approved: this.state.approved, waiting: !this.state.approved,
+      approve: () => this.setState({ approved: true, showReject: false }),
+      toggleReject: () => this.setState({ showReject: !this.state.showReject })
+    };
+  }
+}
+</script>
+</body>
+</html>

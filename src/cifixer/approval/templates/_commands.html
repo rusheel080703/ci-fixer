@@ -1,19 +1,5 @@
-<div class="term-head">
-  <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-  <span class="term-title">Commands in the job container</span>
-  <span class="term-count">{{ v.n_run }} run · {{ v.n_denied }} denied</span>
-</div>
-<div class="term-body">
 {% for c in v.commands %}
-  <div class="cmd{% if c.denied %} deny{% endif %}">
-    <span class="ct">{{ c.t }}</span>
-    <span class="cp" aria-hidden="true">$</span>
-    <span class="ca">{{ c.argv }}</span>
-    {% if c.denied %}<span class="cx red">DENY {{ c.rule }}</span>
-    {% elif c.exit_code == 0 %}<span class="cx green">0</span>
-    {% else %}<span class="cx amber">{{ c.exit_code }}{% if c.rule %} · {{ c.rule }}{% endif %}</span>{% endif %}
-  </div>
+<div class="cmd{% if c.denied %} blocked{% endif %}"><span class="t">{{ c.time }}</span><span class="p" aria-hidden="true">❯</span><span class="a">{{ c.argv }}</span><span class="r r-{{ c.result_cls }}">{{ c.result }}</span></div>
 {% else %}
-  <div class="cmd empty">No commands recorded yet.</div>
+<div class="empty">No commands recorded yet.</div>
 {% endfor %}
-</div>

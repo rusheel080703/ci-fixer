@@ -35,6 +35,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from cifixer.approval.config import DEFAULT_HOST, ApprovalSettings, load_approval_settings
@@ -43,6 +44,9 @@ from cifixer.security.tokens import sign_token
 from cifixer.store.db import ApprovalRow, Decision, HostDB, Via
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
+STATIC_DIR = Path(__file__).parent / "static"  # vendored OFL fonts (no external requests)
+# live.json section key -> fragment template (the page element ids stay live-<key>)
+FRAGMENTS = {"pipeline": "_subway.html", "commands": "_commands.html", "stats": "_squares.html"}
 JINJA = Environment(
     loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True, undefined=StrictUndefined,
     trim_blocks=True, lstrip_blocks=True,
@@ -94,7 +98,7 @@ def executor_version(url: str = EXECUTOR_VERSION_URL) -> dict[str, Any] | None:
     return r.json() if r.status_code == 200 else None
 
 
-def render_page(view: RunView, key: bytes | None) -> str:
+def render_page(view: RunView, key: bytes | None, static_url: str = "/static") -> str:
     """The run page. A form token only for a pending row (key None: preview without forms)."""
     tok = (
         form_token(key, view.run_id, view.sha)
@@ -104,17 +108,14 @@ def render_page(view: RunView, key: bytes | None) -> str:
     run_q = quote(view.run_id, safe="")
     return JINJA.get_template("run_page.html").render(
         v=view, form_token=tok, post_url=f"/approvals/{run_q}", live_url=f"/runs/{run_q}/live.json",
-        max_note=MAX_NOTE_CHARS,
+        max_note=MAX_NOTE_CHARS, static_url=static_url,
     )  # fmt: skip
 
 
 def live_payload(view: RunView) -> dict[str, Any]:
     """Read-only data for the page's 3-second poll: pipeline, commands and stats (plus the same
     sections as escaped HTML fragments). No form token, no hash, no approval token."""
-    frag = {
-        k: JINJA.get_template(f"_{k}.html").render(v=view)
-        for k in ("pipeline", "commands", "stats")
-    }
+    frag = {k: JINJA.get_template(name).render(v=view) for k, name in FRAGMENTS.items()}
     return {
         "status": view.status, "poll": view.poll, "trace_available": view.trace_available,
         "pipeline": [asdict(n) for n in view.pipeline],
@@ -134,6 +135,7 @@ def create_app(
     key = settings.hmac_key_bytes()
     origins = {f"http://127.0.0.1:{settings.port}", f"http://localhost:{settings.port}"}
     app = FastAPI(title="cifixer approval service")
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     def _row(run_id: str) -> ApprovalRow:
         row = db.get_approval(run_id)

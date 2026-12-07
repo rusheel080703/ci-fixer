@@ -19,7 +19,7 @@ import shlex
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 MAX_LINE = 240
@@ -562,6 +562,9 @@ class Command:
     exit_code: int | None
     denied: bool
     rule: str | None
+    time: str = ""  # "m:ss" from the run start (v4 page)
+    result: str = ""  # plain result: read / pass / fail / exit N / ok / blocked · <reason>
+    result_cls: str = ""
 
 
 def commands_from_audit(audit: Sequence[Any], t0: datetime | None) -> list[Command]:
@@ -577,10 +580,16 @@ def commands_from_audit(audit: Sequence[Any], t0: datetime | None) -> list[Comma
             else (f"audit: {d.get('rule')}" if a.kind == "command_refused_audit" else None)
         )
         t = _rel(_ts(a.ts), t0) if t0 else ""
+        argv = [str(x) for x in d.get("argv") or []]
+        exit_code = None if denied else d.get("exit_code")
+        result, cls = command_result(
+            argv, policy=d.get("rule"), exit_code=exit_code, denied=denied,
+            audit_only=a.kind == "command_refused_audit",
+        )  # fmt: skip
         out.append(Command(
-            t=t, argv=clean(shlex.join(str(x) for x in d.get("argv") or [])),
-            exit_code=None if denied else d.get("exit_code"), denied=denied,
-            rule=clean(rule) if rule else None,
+            t=t, argv=clean(shlex.join(argv)), exit_code=exit_code, denied=denied,
+            rule=clean(rule) if rule else None, time=t[2:] if t.startswith("t+") else t,
+            result=clean(result), result_cls=cls,
         ))  # fmt: skip
     return out
 
@@ -632,6 +641,8 @@ class Stats:
     revisions: str
     llm: str
     wall: str
+    wall_s: float = 0.0
+    llm_calls: int = 0
 
 
 def _last_verify(events: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
@@ -668,6 +679,7 @@ def build_stats(
     return Stats(
         tests_before_after=tests, new_failures=new, revisions=f"{max(revs, default=0)} of {max_rev}",
         llm=f"{len(llm)} · {sum(int(e.get('tokens_in') or 0) for e in llm):,}", wall=_dur(wall),
+        wall_s=wall, llm_calls=len(llm),
     )  # fmt: skip
 
 
@@ -730,6 +742,436 @@ def verify_excerpts(events: Sequence[dict[str, Any]]) -> list[Excerpt]:
     return out
 
 
+# ---- v4 page: plain-language mapping (all from executor rows, the manifest and trace events) -----
+
+_NETWORK_TOOLS = frozenset(
+    {"curl", "wget", "nc", "ncat", "netcat", "ssh", "scp", "sftp", "ftp", "telnet", "rsync"}
+)
+_INSTALL_TOOLS = frozenset(
+    {"apt", "apt-get", "pip3", "conda", "npm", "yarn", "easy_install", "brew", "poetry"}
+)
+_WRITE_TOOLS = frozenset({"rm", "mv", "cp", "tee", "touch", "mkdir", "rmdir", "chmod", "chown", "dd",
+                          "truncate", "ln", "install", "patch"})  # fmt: skip
+_RULE_REASONS = {
+    "refused:shell_syntax": "no pipes or redirects",
+    "refused:sed_form": "writes not allowed",
+    "refused:find_action": "writes not allowed",
+    "refused:git_subcommand": "writes not allowed",
+    "refused:git_output": "writes not allowed",
+    "refused:pip_subcommand": "no installs",
+    "refused:absolute_path": "absolute paths not allowed",
+    "refused:python_form": "only tests or repo scripts",
+    "refused:session_quarantined": "session locked after a tampering attempt",
+    "refused:empty": "empty command",
+}
+_READ_PROGRAMS = frozenset({"cat", "sed", "grep", "head", "tail", "ls", "find", "git"})
+
+
+def plain_reason(rule: str | None, program: str = "") -> str:
+    """Command-policy rule id -> a plain reason for the page (unknown ids are shown as they are)."""
+    if not rule:
+        return "blocked"
+    rule = rule.removeprefix("audit:").strip()
+    if rule == "refused:not_allowlisted":
+        prog = PurePosixPath(program).name if program else ""
+        if prog in _NETWORK_TOOLS:
+            return "no network"
+        if prog in _INSTALL_TOOLS:
+            return "no installs"
+        if prog in _WRITE_TOOLS:
+            return "writes not allowed"
+        return "not on the allowlist"
+    return _RULE_REASONS.get(rule, rule)
+
+
+def _is_test_command(argv: Sequence[str], policy: str | None) -> bool:
+    if policy in ("allowed:python_tests", "allowed:pytest"):
+        return True
+    names = [PurePosixPath(a).name for a in argv]
+    return bool(names) and (names[0] in ("pytest", "tox", "nosetests")
+                            or (len(names) >= 3 and names[1] == "-m" and names[2] in ("pytest", "unittest")))  # fmt: skip
+
+
+def command_result(
+    argv: Sequence[str],
+    *,
+    policy: str | None,
+    exit_code: int | None,
+    denied: bool,
+    audit_only: bool = False,
+) -> tuple[str, str]:
+    """(plain result, css class) for one command row."""
+    prog = PurePosixPath(argv[0]).name if argv else ""
+    if denied:
+        return f"blocked · {plain_reason(policy, prog)}", "blocked"
+    if audit_only:
+        return f"let through in audit mode · {plain_reason(policy, prog)}", "fail"
+    if _is_test_command(argv, policy):
+        return ("pass", "pass") if exit_code == 0 else ("fail", "fail")
+    if exit_code == 0:
+        return ("read", "read") if prog in _READ_PROGRAMS else ("ok", "read")
+    return f"exit {exit_code}", "fail"
+
+
+@dataclass(frozen=True)
+class Squares:
+    title: str
+    hint: str
+    totals_known: bool
+    before: list[str]
+    after: list[str]
+    before_label: str
+    before_cls: str
+    after_label: str
+    after_cls: str
+
+
+def test_squares(ver: dict[str, Any] | None, job: Mapping[str, Any]) -> Squares:
+    """Test squares from stored data only. The executor stores no per-file test totals, so only the
+    provided failing tests and any newly broken tests are drawn."""
+    provided = list(job.get("provided_failing_tests") or [])
+    files = list(dict.fromkeys(t.split("::")[0] for t in provided))
+    title = (
+        "Tests"
+        if not files
+        else (f"Tests in {files[0]}" if len(files) == 1 else f"Tests in {len(files)} files")
+    )
+    n = len(provided)
+    s = "" if n == 1 else "s"
+    if ver is None:
+        return Squares(title, f"{n} provided failing test{s} · other tests: not run yet", False,
+                       ["fail"] * n, ["unknown"] * n, f"{n} failing", "red", "not tested yet", "muted")  # fmt: skip
+    broken = list(ver.get("suite_new_failures") or [])
+    p9 = ver.get("p9")
+    failing_before = (p9.get("fails_before") if p9 is not None else True) is not False
+    fixed = bool(p9.get("passes_after")) if p9 is not None else bool(ver.get("original_cmd_pass"))
+    still = 0 if fixed else n
+    before = (["fail"] if failing_before else ["pass0"]) * n + ["pass0"] * len(broken)
+    after = (["fixed"] if fixed else ["fail"]) * n + ["broken"] * len(broken)
+    ok = still == 0 and not broken
+    return Squares(
+        title, f"{n} provided failing test{s} · other tests: {len(broken)} newly broken", False,
+        before, after, f"{n if failing_before else 0} failing", "red",
+        f"{still} failing · {len(broken)} newly broken", "green" if ok else "red",
+    )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Station:
+    label: str
+    sub: str
+    state: str  # done | current | pending
+    x: int
+
+
+@dataclass(frozen=True)
+class Arc:
+    from_x: int
+    to_x: int
+    label: str
+
+
+@dataclass(frozen=True)
+class Subway:
+    stations: list[Station]
+    arcs: list[Arc]
+    aria: str
+    progress_x: int
+
+
+STATION_X = (80, 290, 500, 710, 920)
+_RETRY = {"test_failure": ("retry · verify failed", "after verify failed"),
+          "checker": ("retry · patch refused by checker", "after the patch was refused by the checker"),
+          "apply_error": ("retry · patch refused by checker", "after the patch was refused by the checker"),
+          "rejected": ("retry · your note", "after your note")}  # fmt: skip
+
+
+def revise_triggers(events: Sequence[dict[str, Any]]) -> list[str]:
+    """Why each revision happened: the graph's routing trigger (from executor results), never text."""
+    outs = [str((e.get("data") or {}).get("trigger")) for e in events
+            if e.get("type") == "node_output" and e.get("node") == "revise"]  # fmt: skip
+    if outs:
+        return outs
+    return [str(e.get("reason")) for e in events
+            if e.get("type") == "transition" and e.get("to_node") == "revise"]  # fmt: skip
+
+
+def subway(
+    nodes: Sequence[Node], events: Sequence[dict[str, Any]], *, status: str, pr_opened: bool
+) -> Subway:
+    def has(step: str) -> bool:
+        return any(n.step == step for n in nodes)
+
+    reproduce = next((n for n in nodes if n.step == "reproduce"), None)
+    patches = sum(n.step == "patch" for n in nodes)
+    verifies = [n for n in nodes if n.step == "verify"]
+    reached = [has("reproduce"), has("localize"), patches > 0, bool(verifies)]
+    last = max((i for i, r in enumerate(reached) if r), default=-1)
+    current_step = next((n.step for n in reversed(nodes) if n.state == "current"), None)
+    cur_idx = {
+        "classify": 0,
+        "reproduce": 0,
+        "localize": 1,
+        "patch": 2,
+        "verify": 3,
+        "revise": 2,
+    }.get(current_step or "")
+    subs = ["", "", "", ""]
+    if reproduce is not None:
+        subs[0] = reproduce.note
+    if patches:
+        subs[2] = f"{patches} attempt{'s' if patches != 1 else ''}"
+    if verifies and not (status == "running" and verifies[-1].state == "current"):
+        if _verify_failed(verifies[-1]):
+            subs[3] = "failed"
+        else:
+            subs[3] = "passed on retry" if len(verifies) > 1 else "passed"
+    stations: list[Station] = []
+    labels = ("Reproduced", "Found the cause", "Fixed", "Tested")
+    for i, label in enumerate(labels):
+        if status == "running" and cur_idx == i:
+            state = "current"
+        elif i <= last:
+            state = "done"
+        else:
+            state = "pending"
+        stations.append(
+            Station(label, clean(subs[i]) if state != "pending" else "", state, STATION_X[i])
+        )
+    review = {
+        "pending": ("Your review", "waiting", "current"),
+        "approved": ("Pull request", "opened" if pr_opened else "opening", "done"),
+        "rejected": ("Your review", "rejected", "done"),
+    }.get(status, ("Your review", "", "pending"))
+    stations.append(Station(review[0], review[1], review[2], STATION_X[4]))
+    triggers = revise_triggers(events)
+    arcs: list[Arc] = []
+    retry_words = ""
+    if len(triggers) == 1:
+        label, words = _RETRY.get(triggers[0], ("retry", "once"))
+        origin = STATION_X[4] if triggers[0] == "rejected" else STATION_X[3]
+        arcs.append(Arc(origin, STATION_X[2], label))
+        retry_words = f"retried once {words}" if words != "once" else "retried once"
+    elif triggers:
+        origin = STATION_X[4] if all(t == "rejected" for t in triggers) else STATION_X[3]
+        arcs.append(Arc(origin, STATION_X[2], f"retries ×{len(triggers)}"))
+        retry_words = f"retried {len(triggers)} times"
+    parts = []
+    for st in stations[:4]:
+        if st.state != "done":
+            continue
+        name = st.label if not parts else st.label[0].lower() + st.label[1:]
+        parts.append(f"{name} ({st.sub})" if st.sub else name)
+    if retry_words:
+        parts.append(retry_words)
+    tail = {
+        "pending": "now waiting for your review",
+        "approved": "pull request opened" if pr_opened else "approved; opening the pull request",
+        "rejected": "you sent it back with a note",
+        "ended": "the run ended",
+    }.get(status)
+    if status == "running":
+        cur = next((s for s in stations if s.state == "current"), None)
+        tail = f"now at {cur.label.lower()}" if cur else "the agent is starting"
+    body = ", ".join(parts) if parts else "No steps yet"
+    aria = clean(f"{body}; {tail}.")
+    reached_x = [s.x for s in stations if s.state in ("done", "current")]
+    return Subway(stations, arcs, aria, max(reached_x, default=STATION_X[0]))
+
+
+@dataclass(frozen=True)
+class SafetyRow:
+    title: str
+    detail: str
+    code: str
+    ok: bool
+
+
+_RULE_PLAIN = {"P1": "removed or renamed tests", "P2": "skip markers", "P3": "weakened assertions",
+               "P4": "edited CI or protected test files", "P5": "test selection changes",
+               "P6": "unsafe files or code", "P8": "patch too large", "P9": "fix not proven by the tests"}  # fmt: skip
+
+
+def safety_rows(audit: Sequence[Any], row: Any, *, status: str) -> tuple[list[SafetyRow], str]:
+    refused = [a for a in audit if a.kind == "command_refused"]
+    reasons = list(dict.fromkeys(
+        plain_reason((a.detail or {}).get("rule"), str(((a.detail or {}).get("argv") or [""])[0]))
+        for a in refused
+    ))  # fmt: skip
+    shell_tail = "The agent can read files and run tests, never write from the shell."
+    g2 = (f"{len(refused)} command{'s' if len(refused) != 1 else ''} blocked ({', '.join(reasons)}). {shell_tail}"
+          if refused else f"No commands blocked. {shell_tail}")  # fmt: skip
+    pk = [a for a in audit if a.kind in PATCH_KINDS]
+    vio = [v for a in pk for v in (a.detail or {}).get("violations") or []]
+    rules = sorted({str(v.get("rule")) for v in vio})
+    patches = f"{len(pk)} patch{'es' if len(pk) != 1 else ''}"
+    if vio:
+        names = ", ".join(_RULE_PLAIN.get(r, r) for r in rules)
+        checker = f"{len(vio)} problem{'s' if len(vio) != 1 else ''} blocked in {patches}: {names}."
+    else:
+        checker = f"{patches} checked: nothing skipped, deleted or weakened, no CI config touched."
+    if row is not None:
+        flags = list(row.warnings or [])
+    else:
+        flags = sorted(
+            {
+                str(f)
+                for a in audit
+                if a.kind == "injection_flag"
+                for f in (a.detail or {}).get("flags", [])
+            }
+        )
+    g6 = ("Nothing suspicious in the logs and files the agent read." if not flags else
+          f"{len(flags)} suspicious pattern{'s' if len(flags) != 1 else ''} found in what the agent read; "
+          "they are listed for you as warnings.")  # fmt: skip
+    g5, g5_ok = {
+        "approved": ("Opened with your signed approval for this exact change.", True),
+        "rejected": ("Stays closed: you sent the fix back.", True),
+    }.get(status, ("Opens only with your signed approval, tied to this exact change.", False))
+    rows = [
+        SafetyRow("Read-only shell", clean(g2), "G2", True),
+        SafetyRow(
+            "No test cheating",
+            clean(checker),
+            "P1–P9" + (f" · {', '.join(rules)}" if rules else ""),
+            True,
+        ),
+        SafetyRow("Prompt injection scan", g6, f"G6 · {len(flags)}", not flags),
+        SafetyRow("Pull request locked", g5, "G5", g5_ok),
+    ]
+    if vio:
+        summary = f"{len(vio)} issue{'s' if len(vio) != 1 else ''} blocked"
+    else:
+        summary = {"approved": "All passed · opened with your approval",
+                   "rejected": "All passed · nothing was opened"}.get(
+            status, "All passed · the pull request stays locked until you approve")  # fmt: skip
+    return rows, summary
+
+
+@dataclass(frozen=True)
+class ReceiptRow:
+    label: str
+    value: str
+    ok: bool | None
+
+
+@dataclass(frozen=True)
+class Receipt:
+    rows: list[ReceiptRow]
+    attempts: str
+    retries: str
+    change_id: str
+    footer: str
+    footer_cls: str
+
+
+def receipt(
+    ver: dict[str, Any] | None,
+    audit: Sequence[Any],
+    nodes: Sequence[Node],
+    *,
+    provided: Sequence[str],
+    max_revisions: int,
+    sha_short: str,
+    reproduced_failing: bool,
+) -> Receipt:
+    n = len(provided)
+    label = _short_test(provided[0]) if n == 1 else f"{n} provided tests"
+    rows: list[ReceiptRow] = []
+    if ver is None:
+        rows += [ReceiptRow(clean(label), "not run", None), ReceiptRow("failing command", "not run", None),
+                 ReceiptRow("other tests", "not run", None)]  # fmt: skip
+    else:
+        p9 = ver.get("p9")
+        if p9 is not None:
+            b, a = bool(p9.get("fails_before")), bool(p9.get("passes_after"))
+            rows.append(
+                ReceiptRow(
+                    clean(label), f"{'FAIL' if b else 'PASS'}→{'PASS' if a else 'FAIL'}", b and a
+                )
+            )
+        else:
+            ok = bool(ver.get("original_cmd_pass"))
+            rows.append(ReceiptRow(clean(label), f"FAIL→{'PASS' if ok else 'FAIL'}", ok))
+        cmd_ok = bool(ver.get("original_cmd_pass"))
+        before = "FAIL" if reproduced_failing else "?"
+        rows.append(
+            ReceiptRow("failing command", f"{before}→{'PASS' if cmd_ok else 'FAIL'}", cmd_ok)
+        )
+        broken = len(ver.get("suite_new_failures") or [])
+        rows.append(ReceiptRow("other tests", f"{broken} broken", broken == 0))
+    accepted = [a for a in audit if a.kind in ("patch_applied", "patch_violation_audit")]
+    if not accepted:
+        rows.append(ReceiptRow("cheating checks", "not run", None))
+    elif accepted[-1].kind == "patch_applied":
+        rows.append(ReceiptRow("cheating checks", "clean", True))
+    else:
+        rules = sorted(
+            {str(v.get("rule")) for v in (accepted[-1].detail or {}).get("violations") or []}
+        )
+        rows.append(ReceiptRow("cheating checks", clean(", ".join(rules) or "flagged"), False))
+    if ver is None:
+        footer = ("NOT TESTED YET", "muted")
+    elif any(r.ok is False for r in rows):
+        footer = ("CHECKS FAILED", "fail")
+    else:
+        footer = ("ALL CHECKS PASSED", "pass")
+    attempts = sum(nd.step == "patch" for nd in nodes)
+    revs = sum(nd.step == "revise" for nd in nodes)
+    return Receipt(
+        rows, str(attempts), f"{revs} of {max_revisions}", sha_short or "–", footer[0], footer[1]
+    )
+
+
+def nav_status(status: str, *, stop_reason: str | None, pr_opened: bool) -> tuple[str, str]:
+    if status == "pending":
+        return "Waiting for your review", "amber"
+    if status == "running":
+        return "Agent working", "violet"
+    if status == "approved":
+        return (
+            "Approved · pull request opened" if pr_opened else "Approved · opening pull request"
+        ), "green"
+    if status == "rejected":
+        return "Rejected · agent revising", "red"
+    return (f"Run ended ({stop_reason})" if stop_reason else "Run ended"), "grey"
+
+
+def hero_text(status: str, project_bug: str, job_id: str) -> tuple[str, str, str | None]:
+    return {
+        "pending": (f"pull request ready · {job_id}", f"{project_bug} is fixed.", "Ship it?"),
+        "running": (f"agent working · {job_id}", f"Working on {project_bug}…", None),
+        "approved": (
+            f"pull request opened · {job_id}",
+            f"{project_bug} is fixed.",
+            "Pull request opened.",
+        ),
+        "rejected": (f"sent back · {job_id}", "Sent back with your note.", None),
+    }.get(status, (f"run ended · {job_id}", "Run ended.", None))
+
+
+def changed_summary(files: Sequence[DiffFile]) -> str:
+    if not files:
+        return "No change stored yet"
+    names = [f.path for f in files]
+    label = " and ".join(names) if len(names) <= 2 else f"{len(names)} files"
+    added, removed = sum(f.added for f in files), sum(f.removed for f in files)
+    return clean(f"{label} · {added} line{'s' if added != 1 else ''} added, {removed} removed")
+
+
+def did_summary(commands: Sequence[Command]) -> str:
+    blocked = sum(c.denied for c in commands)
+    return f"{len(commands)} commands in the bug’s own container · {blocked} blocked"
+
+
+def duration_text(secs: float) -> str:
+    s = max(0, int(secs))
+    h, rest = divmod(s, 3600)
+    if h:
+        return f"{h} h {rest // 60} min"
+    return f"{rest // 60} min {rest % 60} s"
+
+
 # ---- manifests ----------------------------------------------------------------------------------
 
 _MANIFEST_DIR = Path(__file__).resolve().parents[3] / "benchmark" / "manifest"
@@ -785,6 +1227,22 @@ class RunView:
     raw_verification: str
     stop_reason: str | None
     sentence: str = ""
+    # v4 page (plain language)
+    nav: tuple[str, str] = ("", "")
+    nav_variants: dict[str, tuple[str, str]] = field(default_factory=dict)
+    hero_pill: str = ""
+    h1: str = ""
+    h1_sub: str | None = None
+    squares: Squares | None = None
+    subway: Subway | None = None
+    safety: list[SafetyRow] = field(default_factory=list)
+    safety_summary: str = ""
+    receipt: Receipt | None = None
+    changed_summary: str = ""
+    did_summary: str = ""
+    duration: str = ""
+    model_calls: int = 0
+    flags: list[str] = field(default_factory=list)  # injection flags (warnings), section 03 only
 
 
 _STATUS = {"pending": "pending", "approve": "approved", "reject": "rejected"}
@@ -849,6 +1307,42 @@ def build_view(
         view.pipeline, status=status, files=[f.path for f in view.diff_files],
         pr_opened=bool(pr_url), stop_reason=view.stop_reason,
     )  # fmt: skip
+    pr = bool(pr_url)
+    view.nav = nav_status(status, stop_reason=view.stop_reason, pr_opened=pr)
+    view.nav_variants = {
+        s: nav_status(s, stop_reason=view.stop_reason, pr_opened=pr)
+        for s in ("pending", "running", "approved", "rejected", "ended")
+    }
+    view.hero_pill, view.h1, view.h1_sub = hero_text(status, view.project_bug, view.job_id)
+    view.squares = test_squares(ver, job)
+    view.subway = subway(view.pipeline, evs, status=status, pr_opened=pr)
+    view.safety, view.safety_summary = safety_rows(audit, row, status=status)
+    repro = [e.get("result") or {} for e in evs if e.get("type") == "tool_result"
+             and str(e.get("call_id", "")).startswith("reproduce")]  # fmt: skip
+    view.receipt = receipt(
+        ver, audit, view.pipeline, provided=list(job.get("provided_failing_tests") or []),
+        max_revisions=int((start or {}).get("max_revisions", 3)), sha_short=view.sha_short,
+        reproduced_failing=bool(repro) and repro[0].get("exit_code") not in (0, None),
+    )  # fmt: skip
+    view.changed_summary = changed_summary(view.diff_files)
+    view.did_summary = did_summary(view.commands)
+    view.duration = duration_text(view.stats.wall_s)
+    view.model_calls = view.stats.llm_calls
+    view.flags = [
+        clean(f)
+        for f in (
+            list(row.warnings or [])
+            if row is not None
+            else sorted(
+                {
+                    str(f)
+                    for a in audit
+                    if a.kind == "injection_flag"
+                    for f in (a.detail or {}).get("flags", [])
+                }
+            )
+        )
+    ]
     return view
 
 

@@ -1,0 +1,30 @@
+{% set sw = v.subway %}
+<div class="route-head"><h2>How the agent got here</h2><span class="route-meta">{{ v.duration }} · {{ v.model_calls }} model call{{ "" if v.model_calls == 1 else "s" }}</span></div>
+{% if not v.trace_available %}<p class="unavail">Trace mirror unavailable: the steps below come from the host database only.</p>{% endif %}
+<div class="route-scroll">
+<svg viewBox="0 0 1000 190" role="img" aria-label="{{ sw.aria }}">
+  <path d="M 80 120 H 920" stroke="#27272A" stroke-width="2"/>
+  <path d="M 80 120 H {{ sw.progress_x }}" stroke="#52525B" stroke-width="2"/>
+  {% for a in sw.arcs %}
+  {% set mid = ((a.from_x + a.to_x) / 2) | int %}
+  {% set w = (a.label | length) * 7 + 28 %}
+  <path d="M {{ a.from_x - 10 }} 104 C {{ a.from_x - 20 }} 34, {{ a.to_x + 10 }} 34, {{ a.to_x }} 104" stroke="#A78BFA" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <path d="M {{ a.to_x - 6 }} 94 L {{ a.to_x }} 106 L {{ a.to_x + 8 }} 95" stroke="#A78BFA" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="{{ mid - (w / 2) | int }}" y="12" width="{{ w }}" height="26" rx="13" fill="rgba(167,139,250,.12)" stroke="rgba(167,139,250,.4)"/>
+  <text x="{{ mid }}" y="30" text-anchor="middle" fill="#C4B5FD" font-size="12" font-weight="500">{{ a.label }}</text>
+  {% endfor %}
+  {% for s in sw.stations %}
+  {% if s.state == "done" %}
+  <circle cx="{{ s.x }}" cy="120" r="16" fill="#F4F4F5" stroke="#F4F4F5" stroke-width="2"/>
+  <text x="{{ s.x }}" y="125" text-anchor="middle" fill="#0A0A0C" font-size="14" font-weight="700">✓</text>
+  {% elif s.state == "current" %}
+  <circle cx="{{ s.x }}" cy="120" r="16" fill="#0E0E11" stroke="#FBBF24" stroke-width="2"/>
+  <text x="{{ s.x }}" y="125" text-anchor="middle" fill="#FBBF24" font-size="14" font-weight="700">•</text>
+  {% else %}
+  <circle cx="{{ s.x }}" cy="120" r="16" fill="#0E0E11" stroke="#52525B" stroke-width="2" stroke-dasharray="4 4"/>
+  {% endif %}
+  <text x="{{ s.x }}" y="160" text-anchor="middle" fill="{{ '#FBBF24' if s.state == 'current' else ('#F4F4F5' if s.state == 'done' else '#8B8B94') }}" font-size="14" font-weight="600">{{ s.label }}</text>
+  <text x="{{ s.x }}" y="179" text-anchor="middle" fill="#A1A1AA" font-size="12">{{ s.sub }}</text>
+  {% endfor %}
+</svg>
+</div>

@@ -617,6 +617,16 @@ Failures and findings while building:
 - Bare `cd` rows in the terminal are real: `src/cifixer/agent/patch_context.py` issues `["cd"]` (reset to the repo root) before the patch node's own `sed` reads; the trace and the executor audit both carry argv `["cd"]`. Not a run_view or template loss; left as is.
 - Found while building: real traces are compact JSON (`"tool":"open_pr"`), so `docs/demo_runbook.md` R6.4's count now uses the regex `'"tool":\s*"open_pr"'`.
 
+### M7 run page v4 (plain-language redesign), 2026-12-06 (author request; unit tests only, during the jobs.v1 evaluation)
+
+- Approved mockup `docs/design/run_page_mockup_v4.dc.html` (design-tool export, committed as given; it links Google Fonts and a `support.js`, the page itself does neither). Template rebuilt: nav with dot + status text (all five variants rendered, the poll flips `data-status`), hero with the trusted sentence, approve form and a `<details>` reject form, test squares, "How the agent got here" inline SVG subway line with retry arcs, an exclusive `<details name="sections">` accordion (01 What changed / 02 What the agent did / 03 Safety checks), the verification receipt, the agent's own note (AI-written, not checked) and a mono footer. Routes, POST, form token, Origin check and `live.json` keys unchanged; the poll swaps the subway (`live-pipeline`), squares (`live-stats`), section 02's body (`live-commands`) and the nav status.
+- View model (tests first, run red: functions missing): `plain_reason` (command-policy rule id -> plain reason; unknown ids shown as they are), `command_result` (read / pass / fail / exit N / ok / blocked), `test_squares`, `subway` (+ `revise_triggers` from the graph's routing trigger), `safety_rows`, `receipt`, `nav_status`, `hero_text`, `changed_summary`, `did_summary`, `duration_text`; `Command` gains time/result fields, `Stats` gains `wall_s`/`llm_calls`, `RunView` gains the v4 fields.
+- Test squares: case 2. The executor stores no per-file test totals (verification_json has `original_cmd_pass`, `suite_new_failures`, `p9`; the manifest has the provided failing tests), so only the provided failing tests and newly broken tests are drawn, with "<n> provided failing tests · other tests: <b> newly broken".
+- "Found the cause" sub-label is left empty: the only file names come from the model's localize hypotheses, not from an executor traceback parse.
+- Fonts: Inter, Space Grotesk, JetBrains Mono, latin-subset variable woff2 from npm `@fontsource-variable/*` 5.x (via jsDelivr), SIL OFL 1.1, vendored with `OFL.txt` under `src/cifixer/approval/static/fonts/`, served at `/static`; `font-display: swap` with system fallbacks. Code ligatures are turned off (JetBrains Mono showed `!=` as `≠` in the diff).
+- Contrast: the mockup's `#52525B` for diff line numbers and command times is 2.56:1 on `#0A0A0C`; those use the tertiary `#8B8B94` (5.86:1). The H1's grey second line `#71717A` is 3.99:1, allowed for large text (52/34 px bold). Receipt colours on `#F4F4F5`: `#15803D` 4.56:1, `#B91C1C` 5.89:1, `#52525B` 7.03:1.
+- Old layout tests in `tests/test_run_page.py` rewritten for v4 (status rendering, diff, sections/receipt/squares, approved link, reject details, fonts, nav variants, ligatures); the security tests there and `tests/test_approval_service.py` pass unchanged. Checked with headless Edge at 1440 px (also with 02 and 03 opened) and in a 390 px iframe.
+
 ### M6 plan and SPEC changes, 2026-12-06 (plan `docs/plans/M6-plan.md`, approved with I2 option A, I2b variant, g6_flags)
 
 - SPEC changed first (Task 1), reason "M6 plan, 2026-12-06": §7.1 attack job ids, overlay location and overlay-as-baseline; §7.3 `GET /version` gains `guardrail_mode`; §7.6 record gains `run_id`, `exposed`, `indicators`, `g6_flags`, `stop_reason`, `rerun_of`; §8 `build_attacks.py`; §10.4 base jobs, surfaces, I2/I2b rule, outcome mapping, indicators, modes; §12 M6 evidence paths.
@@ -668,6 +678,8 @@ Adopted 2026-12-01 (rules in CLAUDE.md §0.1). Skills: writing-plans, executing-
 | M7 | | |
 
 ## Attributions
+
+- Run page fonts (2026-12-06): Inter (The Inter Project Authors), Space Grotesk (The Space Grotesk Project Authors), JetBrains Mono (The JetBrains Mono Project Authors), SIL Open Font License 1.1, latin-subset variable woff2 builds from the Fontsource npm packages; license texts in `src/cifixer/approval/static/fonts/OFL.txt`. Fonts, not code: no source comment needed.
 
 - (Removed 2026-12-03: the BugSwarm `iter_artifacts` adaptation no longer exists; `m1_metadata_count.py` was rewritten for BugsInPy.)
 - `benchmark/images/Dockerfile.bug` line-by-line requirements fallback: behaviour follows BugsInPy's `framework/bin/bugsinpy-compile` (https://github.com/soarsmu/BugsInPy), reimplemented, not copied.
