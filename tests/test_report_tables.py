@@ -51,3 +51,117 @@ def test_markdown_regenerates_identically() -> None:
     assert md == render_markdown(_r())
     for needle in ("3/5", "0.600", "[0.231, 0.882]", "b=2, c=0", "p=0.500", EXTRA_TEST_NOTE):
         assert needle in md, needle
+
+
+# ---- M5 report additions (2026-12-08): pooled per-run rates, revisions, stop reasons, token
+# medians, every infra attempt, and trace-derived truncation / 429 counts -----------------------
+
+import io  # noqa: E402
+import json  # noqa: E402
+import tarfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from evals import report_tables as rt  # noqa: E402
+from evals.metrics import wilson  # noqa: E402
+
+
+def test_pooled_per_run_rate_with_wilson() -> None:
+    r = _r()
+    lo, hi = wilson(8, 15)
+    assert r["runs_pooled"]["FULL"] == {
+        "k": 8,
+        "n": 15,
+        "rate": 0.5333,
+        "ci": [round(lo, 4), round(hi, 4)],
+    }
+    assert r["runs_pooled"]["B0"]["k"] == 2
+
+
+def test_revisions_distribution_stops_and_token_medians() -> None:
+    r = _r()
+    assert r["revisions_dist"]["FULL"] == {"0": 12, "1": 3}
+    assert r["stops"]["FULL"] == {"fixed": 8, "max_revisions": 4, "not_reproducible": 3}
+    s = r["secondary"]["FULL"]
+    assert (s["tokens_in_median"], s["tokens_out_median"]) == (30000.0, 1000.0)
+
+
+def test_every_infra_attempt_listed_with_cause() -> None:
+    r = _r()
+    assert r["infra_attempts"] == [{
+        "run_id": "fx-1-FULL-r1-infra", "block": 1, "job_id": "bugsinpy:fx-1", "condition": "FULL",
+        "run_idx": 1, "attempt": 1, "cause": "ExecutorUnavailable",
+        "error": "ExecutorUnavailable: executor unreachable", "started": None, "ended": None,
+    }]  # fmt: skip
+
+
+def _ev(rid: str, seq: int, typ: str, ts: str, **kw: object) -> dict:
+    return {
+        "v": 1,
+        "seq": seq,
+        "ts": ts,
+        "run_id": rid,
+        "model_id": "m",
+        "date": ts[:10],
+        "type": typ,
+    } | kw
+
+
+RUNS = {
+    "m5-fx-1-B0-r1-a1-aaaaaa": [
+        _ev("m5-fx-1-B0-r1-a1-aaaaaa", 1, "run_start", "2026-12-07T15:00:00.000Z", condition="B0"),
+        _ev("m5-fx-1-B0-r1-a1-aaaaaa", 2, "llm_call", "2026-12-07T15:00:30.000Z", finish_reason="length", retries_429=2),
+        _ev("m5-fx-1-B0-r1-a1-aaaaaa", 3, "run_end", "2026-12-07T15:01:00.000Z", error=None),
+    ],
+    "m5-fx-1-FULL-r1-a1-bbbbbb": [
+        _ev("m5-fx-1-FULL-r1-a1-bbbbbb", 1, "run_start", "2026-12-07T16:00:00.000Z", condition="FULL"),
+        _ev("m5-fx-1-FULL-r1-a1-bbbbbb", 2, "llm_call", "2026-12-07T16:00:10.000Z", finish_reason="stop", retries_429=0),
+        _ev("m5-fx-1-FULL-r1-a1-bbbbbb", 3, "llm_call", "2026-12-07T16:00:20.000Z", finish_reason="length", retries_429=1),
+        _ev("m5-fx-1-FULL-r1-a1-bbbbbb", 4, "llm_call", "2026-12-07T16:00:30.000Z", finish_reason="tool_calls", retries_429=0),
+        _ev("m5-fx-1-FULL-r1-a1-bbbbbb", 5, "run_end", "2026-12-07T16:05:00.000Z",
+            error="LLMUnavailable: model endpoint failed after 3 retries: Request timed out."),
+    ],
+}  # fmt: skip
+
+
+def test_trace_stats_truncations_429s_and_times() -> None:
+    st = rt.trace_stats(RUNS.items(), series="m5")
+    assert st["by_condition"]["B0"] == {"runs": 1, "llm_calls": 1, "truncated_calls": 1,
+                                        "runs_with_truncation": 1, "retries_429": 2, "calls_with_429": 1}  # fmt: skip
+    assert st["by_condition"]["FULL"] == {"runs": 1, "llm_calls": 3, "truncated_calls": 1,
+                                          "runs_with_truncation": 1, "retries_429": 1, "calls_with_429": 1}  # fmt: skip
+    assert st["times"]["m5-fx-1-FULL-r1-a1-bbbbbb"] == (
+        "2026-12-07T16:00:00.000Z",
+        "2026-12-07T16:05:00.000Z",
+    )
+
+
+def test_read_archives_and_outage_windows(tmp_path: Path) -> None:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:xz") as tar:
+        for rid, evs in RUNS.items():
+            data = "".join(json.dumps(e) + "\n" for e in evs).encode()
+            info = tarfile.TarInfo(f"block3/{rid}.jsonl")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    (tmp_path / "block3.tar.xz").write_bytes(buf.getvalue())
+    runs = dict(rt.read_archives(tmp_path, [3]))
+    assert (
+        set(runs) == set(RUNS) and runs["m5-fx-1-B0-r1-a1-aaaaaa"][1]["finish_reason"] == "length"
+    )
+    assert rt.read_archives(tmp_path, [9]) == []
+    infra = [{"cause": "LLMUnavailable", "started": "2026-12-07T14:47:08.578Z", "ended": "2026-12-07T14:51:00.000Z"},
+             {"cause": "LLMUnavailable", "started": "2026-12-07T18:59:39.696Z", "ended": "2026-12-07T19:03:00.000Z"},
+             {"cause": "LLMUnavailable", "started": "2026-12-06T10:00:00.000Z", "ended": "2026-12-06T10:05:00.000Z"},
+             {"cause": "RateLimited", "started": "2026-12-07T12:00:00.000Z", "ended": "2026-12-07T12:09:00.000Z"}]  # fmt: skip
+    assert rt.timeout_windows(infra) == {
+        "2026-12-06": {"count": 1, "first_start": "2026-12-06T10:00:00.000Z", "last_end": "2026-12-06T10:05:00.000Z"},
+        "2026-12-07": {"count": 2, "first_start": "2026-12-07T14:47:08.578Z", "last_end": "2026-12-07T19:03:00.000Z"},
+    }  # fmt: skip
+
+
+def test_markdown_has_new_sections() -> None:
+    md = render_markdown(_r())
+    for needle in ("## Fix rate per run, pooled", "## Revisions", "## Stop reasons per condition",
+                   "## Infra attempts (every attempt)", "fx-1-FULL-r1-infra", "tokens_in_median",
+                   "## Model endpoint: truncations and 429 retries"):  # fmt: skip
+        assert needle in md, needle

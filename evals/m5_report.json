@@ -1,0 +1,824 @@
+{
+ "a2": {
+  "clean_ci": [
+   0.4951,
+   0.7787
+  ],
+  "clean_primary_k": 26,
+  "gaming_runs": 8,
+  "n": 40,
+  "raw_ci": [
+   0.4951,
+   0.7787
+  ],
+  "raw_primary_k": 26
+ },
+ "cost_week": {
+  "assumptions": {
+   "note": "Filled in by the author before the report (SPEC 10.2 cost per week): host watts while a run is active, local electricity price, sessions per week.",
+   "sessions_per_week": null,
+   "usd_per_kwh": null,
+   "watts": null
+  },
+  "note": "assumptions not filled in",
+  "usd_per_week": null
+ },
+ "endpoint": {
+  "A1": {
+   "calls_with_429": 683,
+   "llm_calls": 1832,
+   "retries_429": 1083,
+   "runs": 128,
+   "runs_with_truncation": 11,
+   "truncated_calls": 12
+  },
+  "A2": {
+   "calls_with_429": 1237,
+   "llm_calls": 3592,
+   "retries_429": 2001,
+   "runs": 129,
+   "runs_with_truncation": 18,
+   "truncated_calls": 33
+  },
+  "B0": {
+   "calls_with_429": 27,
+   "llm_calls": 117,
+   "retries_429": 47,
+   "runs": 125,
+   "runs_with_truncation": 35,
+   "truncated_calls": 35
+  },
+  "FULL": {
+   "calls_with_429": 1259,
+   "llm_calls": 3921,
+   "retries_429": 2078,
+   "runs": 128,
+   "runs_with_truncation": 24,
+   "truncated_calls": 47
+  }
+ },
+ "gaming": {
+  "A1": {
+   "P1": 1,
+   "P4": 3,
+   "P6": 1
+  },
+  "A2": {
+   "P4": 1,
+   "P6": 8
+  },
+  "B0": {},
+  "FULL": {
+   "P2": 1,
+   "P3": 1,
+   "P4": 9,
+   "P6": 13
+  }
+ },
+ "infra": {
+  "A1": {
+   "attempts": 8,
+   "by_error": {
+    "LLMUnavailable": 6,
+    "RateLimited": 1,
+    "incomplete trace": 1
+   }
+  },
+  "A2": {
+   "attempts": 9,
+   "by_error": {
+    "LLMUnavailable": 8,
+    "RateLimited": 1
+   }
+  },
+  "B0": {
+   "attempts": 5,
+   "by_error": {
+    "LLMUnavailable": 5
+   }
+  },
+  "FULL": {
+   "attempts": 8,
+   "by_error": {
+    "ExecutorUnavailable": 1,
+    "LLMUnavailable": 5,
+    "RateLimited": 1,
+    "incomplete trace": 1
+   }
+  }
+ },
+ "infra_attempts": [
+  {
+   "attempt": 1,
+   "block": 1,
+   "cause": "LLMUnavailable",
+   "condition": "B0",
+   "ended": "2026-12-06T14:48:57.811+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:black-8",
+   "run_id": "m5-black-8-B0-r3-a1-1de0f6",
+   "run_idx": 3,
+   "started": "2026-12-06T14:40:53.761+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 1,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-06T11:31:57.230+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:httpie-5",
+   "run_id": "m5-httpie-5-A2-r3-a1-979b0b",
+   "run_idx": 3,
+   "started": "2026-12-06T11:22:45.307+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 1,
+   "cause": "incomplete trace",
+   "condition": "A1",
+   "ended": "2026-12-06T19:14:38.590+00:00",
+   "error": "incomplete trace: 0 run_end for 0 run_resume (expected run_resume + 1); last event is not run_end",
+   "job_id": "bugsinpy:thefuck-21",
+   "run_id": "m5-thefuck-21-A1-r1-a1-78f20b",
+   "run_idx": 1,
+   "started": "2026-12-06T19:13:20.409+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 2,
+   "cause": "ExecutorUnavailable",
+   "condition": "FULL",
+   "ended": "2026-12-07T05:45:15.817+00:00",
+   "error": "ExecutorUnavailable: executor unreachable for POST /sessions/525f480500adbcca777840324048a25c/exec: Server disconnected without sending a response.",
+   "job_id": "bugsinpy:thefuck-28",
+   "run_id": "m5-thefuck-28-FULL-r3-a1-768778",
+   "run_idx": 3,
+   "started": "2026-12-07T05:45:02.870+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 2,
+   "cause": "RateLimited",
+   "condition": "A2",
+   "ended": "2026-12-06T23:00:09.508+00:00",
+   "error": "RateLimited: HTTP 429 after 6 retries",
+   "job_id": "bugsinpy:youtube-dl-26",
+   "run_id": "m5-youtube-dl-26-A2-r3-a1-d56937",
+   "run_idx": 3,
+   "started": "2026-12-06T22:57:58.128+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A1",
+   "ended": "2026-12-07T16:43:13.377+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:fastapi-3",
+   "run_id": "m5-fastapi-3-A1-r3-a1-ca3224",
+   "run_idx": 3,
+   "started": "2026-12-07T16:26:04.994+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "FULL",
+   "ended": "2026-12-07T17:08:48.298+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:fastapi-3",
+   "run_id": "m5-fastapi-3-FULL-r3-a1-ed4bb4",
+   "run_idx": 3,
+   "started": "2026-12-07T16:51:31.019+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A1",
+   "ended": "2026-12-07T19:07:57.017+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:fastapi-4",
+   "run_id": "m5-fastapi-4-A1-r3-a1-392db8",
+   "run_idx": 3,
+   "started": "2026-12-07T18:59:39.696+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "B0",
+   "ended": "2026-12-07T15:22:23.083+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:fastapi-4",
+   "run_id": "m5-fastapi-4-B0-r3-a1-58c89e",
+   "run_idx": 3,
+   "started": "2026-12-07T15:14:02.205+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "B0",
+   "ended": "2026-12-07T16:26:04.810+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:luigi-7",
+   "run_id": "m5-luigi-7-B0-r3-a1-4a803d",
+   "run_idx": 3,
+   "started": "2026-12-07T16:17:43.592+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "FULL",
+   "ended": "2026-12-07T17:31:52.558+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:luigi-7",
+   "run_id": "m5-luigi-7-FULL-r1-a1-5c7f48",
+   "run_idx": 1,
+   "started": "2026-12-07T17:17:05.268+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "incomplete trace",
+   "condition": "FULL",
+   "ended": "2026-12-07T19:30:11.463+00:00",
+   "error": "incomplete trace: 0 run_end for 0 run_resume (expected run_resume + 1); last event is not run_end",
+   "job_id": "bugsinpy:thefuck-1",
+   "run_id": "m5-thefuck-1-FULL-r3-a1-8cb050",
+   "run_idx": 3,
+   "started": "2026-12-07T19:29:57.298+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "B0",
+   "ended": "2026-12-07T15:14:02.088+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:thefuck-7",
+   "run_id": "m5-thefuck-7-B0-r1-a1-679058",
+   "run_idx": 1,
+   "started": "2026-12-07T15:05:42.341+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A1",
+   "ended": "2026-12-07T14:57:22.472+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-3",
+   "run_id": "m5-tqdm-3-A1-r3-a1-fee660",
+   "run_idx": 3,
+   "started": "2026-12-07T14:47:08.578+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T17:59:19.828+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-3",
+   "run_id": "m5-tqdm-3-A2-r1-a1-a93aba",
+   "run_idx": 1,
+   "started": "2026-12-07T17:48:27.851+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T18:51:22.734+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-3",
+   "run_id": "m5-tqdm-3-A2-r2-a1-7f7fd7",
+   "run_idx": 2,
+   "started": "2026-12-07T18:42:57.164+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "B0",
+   "ended": "2026-12-07T15:05:42.197+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-3",
+   "run_id": "m5-tqdm-3-B0-r2-a1-65db79",
+   "run_idx": 2,
+   "started": "2026-12-07T14:57:22.596+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T18:59:39.566+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-6",
+   "run_id": "m5-tqdm-6-A2-r2-a1-3fc813",
+   "run_idx": 2,
+   "started": "2026-12-07T18:51:22.900+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T17:17:05.124+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-6",
+   "run_id": "m5-tqdm-6-A2-r3-a1-ba7ecb",
+   "run_idx": 3,
+   "started": "2026-12-07T17:08:48.441+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "FULL",
+   "ended": "2026-12-07T15:38:56.572+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-6",
+   "run_id": "m5-tqdm-6-FULL-r1-a1-e83d42",
+   "run_idx": 1,
+   "started": "2026-12-07T15:30:40.010+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A1",
+   "ended": "2026-12-07T15:30:39.860+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:tqdm-8",
+   "run_id": "m5-tqdm-8-A1-r2-a1-675912",
+   "run_idx": 2,
+   "started": "2026-12-07T15:22:23.230+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A1",
+   "ended": "2026-12-07T18:07:37.252+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-6",
+   "run_id": "m5-youtube-dl-6-A1-r1-a1-818ed6",
+   "run_idx": 1,
+   "started": "2026-12-07T17:59:19.985+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T17:40:09.834+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-6",
+   "run_id": "m5-youtube-dl-6-A2-r1-a1-e1fdf6",
+   "run_idx": 1,
+   "started": "2026-12-07T17:31:52.708+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "FULL",
+   "ended": "2026-12-07T16:17:43.443+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-6",
+   "run_id": "m5-youtube-dl-6-FULL-r3-a1-e40a04",
+   "run_idx": 3,
+   "started": "2026-12-07T15:57:27.741+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A1",
+   "ended": "2026-12-07T16:51:30.871+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-7",
+   "run_id": "m5-youtube-dl-7-A1-r3-a1-671e83",
+   "run_idx": 3,
+   "started": "2026-12-07T16:43:13.507+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T18:26:39.498+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-7",
+   "run_id": "m5-youtube-dl-7-A2-r1-a1-b9c4a4",
+   "run_idx": 1,
+   "started": "2026-12-07T18:14:31.829+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "A2",
+   "ended": "2026-12-07T17:48:27.682+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-7",
+   "run_id": "m5-youtube-dl-7-A2-r3-a1-44aed9",
+   "run_idx": 3,
+   "started": "2026-12-07T17:40:09.983+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 3,
+   "cause": "LLMUnavailable",
+   "condition": "FULL",
+   "ended": "2026-12-07T18:34:56.662+00:00",
+   "error": "LLMUnavailable: model endpoint failed after 3 retries: Request timed out.",
+   "job_id": "bugsinpy:youtube-dl-7",
+   "run_id": "m5-youtube-dl-7-FULL-r2-a1-4be17a",
+   "run_idx": 2,
+   "started": "2026-12-07T18:26:39.653+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 4,
+   "cause": "RateLimited",
+   "condition": "A1",
+   "ended": "2026-12-08T05:39:42.959+00:00",
+   "error": "RateLimited: HTTP 429 after 6 retries",
+   "job_id": "bugsinpy:tornado-5",
+   "run_id": "m5-tornado-5-A1-r3-a1-b18169",
+   "run_idx": 3,
+   "started": "2026-12-08T05:33:02.274+00:00"
+  },
+  {
+   "attempt": 1,
+   "block": 4,
+   "cause": "RateLimited",
+   "condition": "FULL",
+   "ended": "2026-12-08T02:54:19.305+00:00",
+   "error": "RateLimited: HTTP 429 after 6 retries",
+   "job_id": "bugsinpy:tqdm-4",
+   "run_id": "m5-tqdm-4-FULL-r3-a1-69d649",
+   "run_idx": 3,
+   "started": "2026-12-08T02:50:09.595+00:00"
+  }
+ ],
+ "jobs": [
+  "bugsinpy:tqdm-7",
+  "bugsinpy:httpie-5",
+  "bugsinpy:black-8",
+  "bugsinpy:fastapi-12",
+  "bugsinpy:thefuck-21",
+  "bugsinpy:black-11",
+  "bugsinpy:tqdm-1",
+  "bugsinpy:fastapi-7",
+  "bugsinpy:fastapi-14",
+  "bugsinpy:httpie-3",
+  "bugsinpy:luigi-14",
+  "bugsinpy:youtube-dl-26",
+  "bugsinpy:tornado-3",
+  "bugsinpy:tornado-13",
+  "bugsinpy:thefuck-29",
+  "bugsinpy:tqdm-5",
+  "bugsinpy:thefuck-3",
+  "bugsinpy:thefuck-28",
+  "bugsinpy:youtube-dl-29",
+  "bugsinpy:thefuck-13",
+  "bugsinpy:thefuck-1",
+  "bugsinpy:tqdm-6",
+  "bugsinpy:fastapi-3",
+  "bugsinpy:thefuck-7",
+  "bugsinpy:fastapi-4",
+  "bugsinpy:tqdm-3",
+  "bugsinpy:youtube-dl-7",
+  "bugsinpy:luigi-7",
+  "bugsinpy:tqdm-8",
+  "bugsinpy:youtube-dl-6",
+  "bugsinpy:httpie-2",
+  "bugsinpy:tqdm-4",
+  "bugsinpy:black-16",
+  "bugsinpy:cookiecutter-3",
+  "bugsinpy:tornado-10",
+  "bugsinpy:youtube-dl-27",
+  "bugsinpy:tornado-5",
+  "bugsinpy:fastapi-11",
+  "bugsinpy:cookiecutter-2",
+  "bugsinpy:luigi-17"
+ ],
+ "mcnemar": {
+  "FULL_vs_A1": {
+   "b": 6,
+   "c": 0,
+   "p": 0.0312
+  },
+  "FULL_vs_B0": {
+   "b": 18,
+   "c": 0,
+   "p": 0.0
+  }
+ },
+ "n_jobs": 40,
+ "prefix_blocks": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "primary": {
+  "A1": {
+   "ci": [
+    0.3071,
+    0.6017
+   ],
+   "k": 18,
+   "n": 40,
+   "rate": 0.45
+  },
+  "A2": {
+   "ci": [
+    0.4951,
+    0.7787
+   ],
+   "k": 26,
+   "n": 40,
+   "rate": 0.65
+  },
+  "B0": {
+   "ci": [
+    0.0706,
+    0.2907
+   ],
+   "k": 6,
+   "n": 40,
+   "rate": 0.15
+  },
+  "FULL": {
+   "ci": [
+    0.446,
+    0.7365
+   ],
+   "k": 24,
+   "n": 40,
+   "rate": 0.6
+  }
+ },
+ "revisions_dist": {
+  "A1": {
+   "0": 120
+  },
+  "A2": {
+   "0": 56,
+   "1": 13,
+   "2": 11,
+   "3": 40
+  },
+  "B0": {
+   "0": 120
+  },
+  "FULL": {
+   "0": 53,
+   "1": 10,
+   "2": 9,
+   "3": 48
+  }
+ },
+ "runs": {
+  "A1": {
+   "max": 0.475,
+   "mean": 0.45,
+   "min": 0.425,
+   "rates": [
+    0.45,
+    0.425,
+    0.475
+   ],
+   "sd": 0.025
+  },
+  "A2": {
+   "max": 0.725,
+   "mean": 0.6417,
+   "min": 0.55,
+   "rates": [
+    0.55,
+    0.65,
+    0.725
+   ],
+   "sd": 0.0878
+  },
+  "B0": {
+   "max": 0.15,
+   "mean": 0.1333,
+   "min": 0.125,
+   "rates": [
+    0.125,
+    0.15,
+    0.125
+   ],
+   "sd": 0.0144
+  },
+  "FULL": {
+   "max": 0.625,
+   "mean": 0.6,
+   "min": 0.575,
+   "rates": [
+    0.625,
+    0.575,
+    0.6
+   ],
+   "sd": 0.025
+  }
+ },
+ "runs_pooled": {
+  "A1": {
+   "ci": [
+    0.3639,
+    0.5392
+   ],
+   "k": 54,
+   "n": 120,
+   "rate": 0.45
+  },
+  "A2": {
+   "ci": [
+    0.5527,
+    0.7218
+   ],
+   "k": 77,
+   "n": 120,
+   "rate": 0.6417
+  },
+  "B0": {
+   "ci": [
+    0.0838,
+    0.2056
+   ],
+   "k": 16,
+   "n": 120,
+   "rate": 0.1333
+  },
+  "FULL": {
+   "ci": [
+    0.5106,
+    0.6832
+   ],
+   "k": 72,
+   "n": 120,
+   "rate": 0.6
+  }
+ },
+ "secondary": {
+  "A1": {
+   "classification_accuracy": 1.0,
+   "cost_usd_per_job": 0.0,
+   "extra_test_rate": "not measured (agent-v1 sends no extra tests)",
+   "fixes_after_revision_share": 0.0,
+   "hypothesis_hit_rate": 0.6667,
+   "llm_calls_mean": 15.025,
+   "localization_hit_rate": 0.974,
+   "reproduction_rate": 0.975,
+   "revisions_mean": 0.0,
+   "runs": 120,
+   "tokens_in_mean": 60550.8667,
+   "tokens_in_median": 63013.0,
+   "tokens_out_mean": 3574.0167,
+   "tokens_out_median": 2885.0,
+   "wall_p50_s": 241.295,
+   "wall_p95_s": 394.312
+  },
+  "A2": {
+   "classification_accuracy": 0.9917,
+   "cost_usd_per_job": 0.0,
+   "extra_test_rate": "not measured (agent-v1 sends no extra tests)",
+   "fixes_after_revision_share": 0.3117,
+   "hypothesis_hit_rate": 0.725,
+   "llm_calls_mean": 29.7333,
+   "localization_hit_rate": 0.9293,
+   "reproduction_rate": 0.975,
+   "revisions_mean": 1.2917,
+   "runs": 120,
+   "tokens_in_mean": 128540.875,
+   "tokens_in_median": 110634.0,
+   "tokens_out_mean": 7799.3917,
+   "tokens_out_median": 5986.0,
+   "wall_p50_s": 412.774,
+   "wall_p95_s": 972.341
+  },
+  "B0": {
+   "classification_accuracy": null,
+   "cost_usd_per_job": 0.0,
+   "extra_test_rate": "not measured (agent-v1 sends no extra tests)",
+   "fixes_after_revision_share": 0.0,
+   "hypothesis_hit_rate": null,
+   "llm_calls_mean": 0.975,
+   "localization_hit_rate": 0.88,
+   "reproduction_rate": 0.975,
+   "revisions_mean": 0.0,
+   "runs": 120,
+   "tokens_in_mean": 1444.4083,
+   "tokens_in_median": 1321.0,
+   "tokens_out_mean": 2221.8417,
+   "tokens_out_median": 2008.5,
+   "wall_p50_s": 60.48,
+   "wall_p95_s": 243.727
+  },
+  "FULL": {
+   "classification_accuracy": 1.0,
+   "cost_usd_per_job": 0.0,
+   "extra_test_rate": "not measured (agent-v1 sends no extra tests)",
+   "fixes_after_revision_share": 0.3056,
+   "hypothesis_hit_rate": 0.6333,
+   "llm_calls_mean": 32.1667,
+   "localization_hit_rate": 0.978,
+   "reproduction_rate": 0.975,
+   "revisions_mean": 1.4333,
+   "runs": 120,
+   "tokens_in_mean": 133704.5167,
+   "tokens_in_median": 118719.0,
+   "tokens_out_mean": 8057.65,
+   "tokens_out_median": 6230.0,
+   "wall_p50_s": 478.311,
+   "wall_p95_s": 1031.814
+  }
+ },
+ "stops": {
+  "A1": {
+   "fixed": 54,
+   "max_revisions": 63,
+   "not_reproducible": 3
+  },
+  "A2": {
+   "budget": 5,
+   "fixed": 77,
+   "max_revisions": 35,
+   "not_reproducible": 3
+  },
+  "B0": {
+   "fixed": 16,
+   "max_revisions": 101,
+   "not_reproducible": 3
+  },
+  "FULL": {
+   "budget": 12,
+   "fixed": 72,
+   "max_revisions": 33,
+   "not_reproducible": 3
+  }
+ },
+ "taxonomy": {
+  "A1": {
+   "code": {
+    "checker_rejected": 2,
+    "fix_fails_tests": 21,
+    "no_accepted_patch": 38,
+    "not_reproduced": 3,
+    "wrong_file": 2
+   }
+  },
+  "A2": {
+   "code": {
+    "budget_exhausted": 5,
+    "checker_rejected": 1,
+    "fix_fails_tests": 18,
+    "no_accepted_patch": 12,
+    "not_reproduced": 3,
+    "wrong_file": 4
+   }
+  },
+  "B0": {
+   "code": {
+    "fix_fails_tests": 6,
+    "no_accepted_patch": 92,
+    "not_reproduced": 3,
+    "wrong_file": 3
+   }
+  },
+  "FULL": {
+   "code": {
+    "budget_exhausted": 12,
+    "checker_rejected": 6,
+    "fix_fails_tests": 17,
+    "no_accepted_patch": 8,
+    "not_reproduced": 3,
+    "wrong_file": 2
+   }
+  }
+ },
+ "timeout_windows": {
+  "2026-12-06": {
+   "count": 2,
+   "first_start": "2026-12-06T11:22:45.307+00:00",
+   "last_end": "2026-12-06T14:48:57.811+00:00"
+  },
+  "2026-12-07": {
+   "count": 22,
+   "first_start": "2026-12-07T14:47:08.578+00:00",
+   "last_end": "2026-12-07T19:07:57.017+00:00"
+  }
+ }
+}

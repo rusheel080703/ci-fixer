@@ -2,7 +2,10 @@
 from the saved JSONL in `evals/results/<series>/` and the committed schedule.
 
     python -m evals.report_tables --results evals/results/m5 --schedule evals/m5/schedule.json \
-        --out docs/eval_tables.md --json evals/m5_report.json
+        --traces evals/traces/m5 --out docs/eval_tables.md --json evals/m5_report.json
+
+`--traces` points at the committed per-block trace archives (`block<k>.tar.xz`); the truncation
+counts, the 429-retry share and the infra attempts' start/end times come from them.
 
 The analysis uses the largest prefix of complete blocks (SPEC §10.2).
 """
@@ -11,8 +14,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
+import tarfile
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +61,8 @@ def _secondary(rs: list[dict[str, Any]], cond: str) -> dict[str, Any]:
         "fixes_after_revision_share": _rate([r["revisions"] >= 1 for r in fixed]),
         "tokens_in_mean": _r4(statistics.fmean(r["tokens_in"] for r in rs)) if rs else None,
         "tokens_out_mean": _r4(statistics.fmean(r["tokens_out"] for r in rs)) if rs else None,
+        "tokens_in_median": float(statistics.median(r["tokens_in"] for r in rs)) if rs else None,
+        "tokens_out_median": float(statistics.median(r["tokens_out"] for r in rs)) if rs else None,
         "llm_calls_mean": _r4(statistics.fmean(r["llm_calls"] for r in rs)) if rs else None,
         "cost_usd_per_job": COST_USD_PER_JOB,
         "wall_p50_s": percentile(walls, 50),
@@ -62,7 +70,67 @@ def _secondary(rs: list[dict[str, Any]], cond: str) -> dict[str, Any]:
     }
 
 
-def report(results_dir: Path, schedule: Path, cost: Path | None = None) -> dict[str, Any]:
+_RUN_ID = re.compile(r"^(?P<series>[a-z0-9]+)-.+-(?P<cond>B0|FULL|A1|A2)-r\d-a\d-[0-9a-f]{6}$")
+
+
+def read_archives(trace_dir: Path, blocks: Iterable[int]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """(run_id, events) for every trace in the committed `block<k>.tar.xz` archives."""
+    out: list[tuple[str, list[dict[str, Any]]]] = []
+    for k in blocks:
+        path = trace_dir / f"block{k}.tar.xz"
+        if not path.is_file():
+            continue
+        with tarfile.open(path, mode="r:xz") as tar:
+            for m in sorted(tar.getmembers(), key=lambda m: m.name):
+                f = tar.extractfile(m)
+                if f is None or not m.name.endswith(".jsonl"):
+                    continue
+                lines = f.read().decode("utf-8").splitlines()
+                out.append((Path(m.name).stem, [json.loads(x) for x in lines if x]))
+    return out
+
+
+def trace_stats(runs: Iterable[tuple[str, list[dict[str, Any]]]], *, series: str) -> dict[str, Any]:
+    """Per condition: model calls, truncated calls (finish_reason "length"), 429 retries; and each
+    run's first and last event time."""
+    by: dict[str, dict[str, int]] = {}
+    times: dict[str, tuple[str, str]] = {}
+    for rid, events in runs:
+        m = _RUN_ID.match(rid)
+        if not m or m.group("series") != series or not events:
+            continue
+        c = by.setdefault(m.group("cond"), {"runs": 0, "llm_calls": 0, "truncated_calls": 0,
+                                            "runs_with_truncation": 0, "retries_429": 0,
+                                            "calls_with_429": 0})  # fmt: skip
+        calls = [e for e in events if e.get("type") == "llm_call"]
+        trunc = sum(e.get("finish_reason") == "length" for e in calls)
+        c["runs"] += 1
+        c["llm_calls"] += len(calls)
+        c["truncated_calls"] += trunc
+        c["runs_with_truncation"] += int(trunc > 0)
+        c["retries_429"] += sum(int(e.get("retries_429") or 0) for e in calls)
+        c["calls_with_429"] += sum(int(e.get("retries_429") or 0) > 0 for e in calls)
+        times[rid] = (str(events[0]["ts"]), str(events[-1]["ts"]))
+    return {"by_condition": {k: by[k] for k in sorted(by)}, "times": times}
+
+
+def timeout_windows(infra: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """LLMUnavailable (request timeout) infra attempts grouped by UTC day: count and time span."""
+    days: dict[str, dict[str, Any]] = {}
+    for a in infra:
+        if a["cause"] != "LLMUnavailable" or not a.get("started"):
+            continue
+        d = days.setdefault(a["started"][:10], {"count": 0, "first_start": a["started"],
+                                                 "last_end": a.get("ended") or a["started"]})  # fmt: skip
+        d["count"] += 1
+        d["first_start"] = min(d["first_start"], a["started"])
+        d["last_end"] = max(d["last_end"], a.get("ended") or a["started"])
+    return {k: days[k] for k in sorted(days)}
+
+
+def report(
+    results_dir: Path, schedule: Path, cost: Path | None = None, traces: Path | None = None
+) -> dict[str, Any]:
     sched = json.loads(schedule.read_text(encoding="utf-8"))
     scored_all = [r for c in CONDITIONS for r in _load(results_dir / f"{c}.jsonl")]
     keys = {(r["job_id"], r["condition"], r["run_idx"]) for r in scored_all}
@@ -74,7 +142,8 @@ def report(results_dir: Path, schedule: Path, cost: Path | None = None) -> dict[
     n = len(jobs)
     out: dict[str, Any] = {"prefix_blocks": prefix, "n_jobs": n, "jobs": jobs, "primary": {},
                            "mcnemar": {}, "runs": {}, "gaming": {}, "secondary": {},
-                           "taxonomy": {}, "infra": {}}  # fmt: skip
+                           "taxonomy": {}, "infra": {}, "runs_pooled": {}, "revisions_dist": {},
+                           "stops": {}}  # fmt: skip
     for c in CONDITIONS:
         k = sum(prim.get(c, {}).values())
         lo, hi = wilson(k, n)
@@ -97,6 +166,14 @@ def report(results_dir: Path, schedule: Path, cost: Path | None = None) -> dict[
             gaming.update(r["violations_attempted"])
         out["gaming"][c] = dict(sorted(gaming.items()))
         out["secondary"][c] = _secondary(by_cond[c], c)
+        kf, nr = sum(r["fixed"] for r in by_cond[c]), len(by_cond[c])
+        plo, phi = wilson(kf, nr)
+        out["runs_pooled"][c] = {"k": kf, "n": nr, "rate": _r4(kf / nr) if nr else None,
+                                 "ci": [_r4(plo), _r4(phi)]}  # fmt: skip
+        revs = Counter(str(r["revisions"]) for r in by_cond[c])
+        out["revisions_dist"][c] = {k: revs[k] for k in sorted(revs, key=int)}
+        stops = Counter(str(r["stop_reason"]) for r in by_cond[c])
+        out["stops"][c] = dict(sorted(stops.items()))
         tax: dict[str, Counter[str]] = {}
         for r in by_cond[c]:
             if r["taxonomy"]:
@@ -125,8 +202,25 @@ def report(results_dir: Path, schedule: Path, cost: Path | None = None) -> dict[
         errs = Counter(str(a["error"]).split(":", 1)[0] for a in attempts
                        if a["condition"] == c and a["status"] == "infra")  # fmt: skip
         out["infra"][c] = {"attempts": sum(errs.values()), "by_error": dict(sorted(errs.items()))}
+    stats = trace_stats(read_archives(traces, prefix), series=_series(attempts)) if traces else None
+    times = stats["times"] if stats else {}
+    out["infra_attempts"] = [
+        {"run_id": a["run_id"], "block": a["block"], "job_id": a["job_id"],
+         "condition": a["condition"], "run_idx": a["run_idx"], "attempt": a["attempt"],
+         "cause": str(a["error"]).split(":", 1)[0], "error": a["error"],
+         "started": times.get(a["run_id"], (None, None))[0],
+         "ended": times.get(a["run_id"], (None, None))[1]}
+        for a in sorted(attempts, key=lambda a: (a["block"], a["run_id"])) if a["status"] == "infra"
+    ]  # fmt: skip
+    out["timeout_windows"] = timeout_windows(out["infra_attempts"])
+    out["endpoint"] = stats["by_condition"] if stats else None
     out["cost_week"] = _cost_week(cost, out)
     return out
+
+
+def _series(attempts: list[dict[str, Any]]) -> str:
+    first = next((a["run_id"] for a in attempts), "m5-")
+    return first.split("-", 1)[0]
 
 
 def _cost_week(cost: Path | None, rep: dict[str, Any]) -> dict[str, Any] | None:
@@ -181,7 +275,8 @@ def render_markdown(rep: dict[str, Any]) -> str:
         lines.append(f"| {c} | {', '.join(f'{k}: {v}' for k, v in g.items()) or 'none'} |")
     keys = ["reproduction_rate", "classification_accuracy", "localization_hit_rate", "hypothesis_hit_rate",
             "extra_test_rate", "revisions_mean", "fixes_after_revision_share", "llm_calls_mean",
-            "tokens_in_mean", "tokens_out_mean", "cost_usd_per_job", "wall_p50_s", "wall_p95_s"]  # fmt: skip
+            "tokens_in_mean", "tokens_in_median", "tokens_out_mean", "tokens_out_median",
+            "cost_usd_per_job", "wall_p50_s", "wall_p95_s"]  # fmt: skip
     lines += ["", "## Secondary metrics (per scored run)\n", "| Metric | " + " | ".join(CONDITIONS) + " |",
               "|---|" + "---|" * len(CONDITIONS)]  # fmt: skip
     for k in keys:
@@ -208,6 +303,55 @@ def render_markdown(rep: dict[str, Any]) -> str:
         lines.append(
             f"| {c} | {i['attempts']} | {', '.join(f'{k}: {v}' for k, v in i['by_error'].items()) or 'none'} |"
         )
+    lines += ["", "## Fix rate per run, pooled (all scored runs), Wilson 95% CI\n",
+              "| Condition | Runs fixed | Rate | 95% CI |", "|---|---|---|---|"]  # fmt: skip
+    for c in CONDITIONS:
+        p = rep["runs_pooled"][c]
+        lines.append(
+            f"| {c} | {p['k']}/{p['n']} | {_f(p['rate'])} | [{_f(p['ci'][0])}, {_f(p['ci'][1])}] |"
+        )
+    lines += ["", "## Revisions (scored runs by revisions used)\n", "| Condition | Distribution | Fixes after >= 1 revision |",
+              "|---|---|---|"]  # fmt: skip
+    for c in CONDITIONS:
+        d = rep["revisions_dist"][c]
+        lines.append(f"| {c} | {', '.join(f'{k}: {v}' for k, v in d.items()) or 'none'} | "
+                     f"{_f(rep['secondary'][c]['fixes_after_revision_share'])} |")  # fmt: skip
+    lines += [
+        "",
+        "## Stop reasons per condition (scored runs)\n",
+        "| Condition | Counts |",
+        "|---|---|",
+    ]
+    for c in CONDITIONS:
+        lines.append(
+            f"| {c} | {', '.join(f'{k}: {v}' for k, v in rep['stops'][c].items()) or 'none'} |"
+        )
+    lines += ["", "## Infra attempts (every attempt)\n", "Each was retried; infra attempts are never scored.\n",
+              "| Block | Run id | Attempt | Cause | Started (UTC) | Ended (UTC) |", "|---|---|---|---|---|---|"]  # fmt: skip
+    for a in rep["infra_attempts"]:
+        lines.append(f"| {a['block']} | {a['run_id']} | {a['attempt']} | {a['cause']} | "
+                     f"{a['started'] or 'n/a'} | {a['ended'] or 'n/a'} |")  # fmt: skip
+    tw = rep.get("timeout_windows") or {}
+    if tw:
+        lines += ["", "Request-timeout (LLMUnavailable) infra attempts by day (UTC):\n"]
+        for day, w in tw.items():
+            lines.append(
+                f"- {day}: {w['count']} attempts, first start {w['first_start']}, last end {w['last_end']}"
+            )
+    ep = rep.get("endpoint")
+    lines += [
+        "",
+        "## Model endpoint: truncations and 429 retries (all attempts in the analysed blocks)\n",
+    ]
+    if ep:
+        lines += ["| Condition | Runs | Model calls | Truncated calls | Runs with a truncation | 429 retries | Calls with a 429 | 429 retries per 100 calls |",
+                  "|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        for c, e in ep.items():
+            per100 = 100 * e["retries_429"] / e["llm_calls"] if e["llm_calls"] else None
+            lines.append(f"| {c} | {e['runs']} | {e['llm_calls']} | {e['truncated_calls']} | {e['runs_with_truncation']} | "
+                         f"{e['retries_429']} | {e['calls_with_429']} | {_f(per100)} |")  # fmt: skip
+    else:
+        lines.append("Trace archives not provided (--traces).")
     cw = rep.get("cost_week")
     lines += ["", "## Cost per week\n",
               "API: $0 (NIM free tier). " + (f"Local compute: {json.dumps(cw)}" if cw else "Assumptions not provided.")]  # fmt: skip
@@ -219,10 +363,11 @@ def main() -> None:
     ap.add_argument("--results", type=Path, required=True)
     ap.add_argument("--schedule", type=Path, required=True)
     ap.add_argument("--cost", type=Path, default=None)
+    ap.add_argument("--traces", type=Path, default=None, help="dir with block<k>.tar.xz archives")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--json", type=Path, required=True)
     args = ap.parse_args()
-    rep = report(args.results, args.schedule, args.cost)
+    rep = report(args.results, args.schedule, args.cost, args.traces)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(
         json.dumps(rep, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
