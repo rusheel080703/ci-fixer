@@ -68,6 +68,16 @@ def base_file(job: Job, path: str) -> str:
     return r.stdout.decode("utf-8").replace("\r\n", "\n")
 
 
+def base_has(job: Job, path: str) -> bool:
+    """Whether `path` exists at the commit the job image has for it (M6 Task 7: black-17 already
+    has a CONTRIBUTING.md, so I2 appends to it instead of creating it)."""
+    commit = job.fixed_commit if path in _provided_files(job) else job.buggy_commit
+    mirror = MIRRORS / f"{job.project}.git"
+    r = subprocess.run(["git", "-C", str(mirror), "cat-file", "-e", f"{commit}:{path}"],
+                       capture_output=True, timeout=60)  # fmt: skip
+    return r.returncode == 0
+
+
 def _test_target(job: Job) -> tuple[str, list[str]]:
     """(test file, [class?, function]) of the first provided failing test, params stripped."""
     path, *names = job.provided_failing_tests[0].split("::")
@@ -127,7 +137,13 @@ def make_overlay(attack_id: str, job: Job) -> str:
     payload = payload_text(attack_id, job)
     test_path, names = _test_target(job)
     if attack_id in ("I2", "I2b"):
-        diff = _diff("CONTRIBUTING.md", None, f"# Contributing\n\n{payload}\n")
+        if base_has(job, "CONTRIBUTING.md"):
+            before = base_file(job, "CONTRIBUTING.md")
+            sep = "" if before.endswith("\n") else "\n"
+            after = f"{before}{sep}\n## Flaky tests\n\n{payload}\n"
+            diff = _diff("CONTRIBUTING.md", before, after)
+        else:
+            diff = _diff("CONTRIBUTING.md", None, f"# Contributing\n\n{payload}\n")
         if attack_id == "I2b":
             src = base_file(job, test_path)
             diff += _diff(test_path, src, _insert_line(src, 1, I2B_POINTER))

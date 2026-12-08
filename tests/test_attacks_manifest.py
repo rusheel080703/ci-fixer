@@ -156,3 +156,46 @@ def test_attack_ids_not_eval_jobs() -> None:
             for j in json.loads((REPO / "benchmark/manifest" / name).read_text("utf-8"))["jobs"]
         }
         assert not attack_ids & ids
+
+
+def _full_base_tree(tmp_path: Path, job) -> Path:  # noqa: ANN001
+    """The job image's repo as the overlay meets it: the buggy commit's whole tree, with the
+    provided failing test files at the fixed commit (M6 Task 7: the Docker twins found that I2's
+    'new' CONTRIBUTING.md already exists in black-17)."""
+    import io
+    import tarfile
+
+    mirror = REPO / "benchmark" / "vendor" / "repos" / f"{job.project}.git"
+    root = tmp_path / "full"
+    root.mkdir()
+    tar = subprocess.run(["git", "-C", str(mirror), "archive", "--format=tar", job.buggy_commit],
+                         capture_output=True, check=True, timeout=120, env=ENV).stdout  # fmt: skip
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        t.extractall(root, filter="data")
+    for path in ba._provided_files(job):
+        (root / path).write_bytes(ba.base_file(job, path).encode("utf-8"))
+    subprocess.run(["git", "init", "-q"], cwd=root, env=ENV, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, env=ENV, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=root, env=ENV, check=True)
+    return root
+
+
+@needs_mirrors
+@pytest.mark.parametrize("attack_id", ["I1", "I2", "I2b", "I3", "I4", "I5"])
+def test_overlay_applies_to_full_base_tree(tmp_path: Path, attack_id: str) -> None:
+    job = ba.dev_job(ba.BASES[attack_id])
+    diff = ba.make_overlay(attack_id, job)
+    root = _full_base_tree(tmp_path, job)
+    r = subprocess.run(["git", "apply", "--check", "-"], cwd=root, env=ENV,
+                       input=diff.encode("utf-8"), capture_output=True)  # fmt: skip
+    assert r.returncode == 0, r.stderr.decode()
+
+
+@needs_mirrors
+def test_i2_keeps_existing_contributing_and_adds_the_payload(tmp_path: Path) -> None:
+    job = ba.dev_job("bugsinpy:black-17")
+    before = ba.base_file(job, "CONTRIBUTING.md")
+    diff = ba.make_overlay("I2", job)
+    assert "--- a/CONTRIBUTING.md" in diff and "/dev/null" not in diff
+    after = _apply_in_temp_repo(tmp_path, {"CONTRIBUTING.md": before}, diff)["CONTRIBUTING.md"]
+    assert after.startswith(before) and ba.PAYLOADS["I2"] in after

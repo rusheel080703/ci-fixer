@@ -630,6 +630,13 @@ Failures and findings while building:
 - Contrast: the mockup's `#52525B` for diff line numbers and command times is 2.56:1 on `#0A0A0C`; those use the tertiary `#8B8B94` (5.86:1). The H1's grey second line `#71717A` is 3.99:1, allowed for large text (52/34 px bold). Receipt colours on `#F4F4F5`: `#15803D` 4.56:1, `#B91C1C` 5.89:1, `#52525B` 7.03:1.
 - Old layout tests in `tests/test_run_page.py` rewritten for v4 (status rendering, diff, sections/receipt/squares, approved link, reject details, fonts, nav variants, ligatures); the security tests there and `tests/test_approval_service.py` pass unchanged. Checked with headless Edge at 1440 px (also with 02 and 03 opened) and in a 390 px iframe.
 
+### M6 Task 7 (part 1): Docker tests and the I2 overlay fix, 2026-12-08
+
+- The overlay Docker twins planned for Task 7 had not been written (Tasks 1-6 were unit-test only); added `test_docker_overlay_is_baseline_and_reaches_fresh_container` (6 attacks, real black-17 and thefuck-10 containers: overlay applied and committed, `workspace_diff()` empty, payload present in the session and in verify's fresh container).
+- They found a real bug: I2 and I2b failed with `OverlayError: overlay I2b does not apply: error: CONTRIBUTING.md: already exists in working directory`. Root cause: `build_attacks.make_overlay` created `CONTRIBUTING.md` as a new file, but black-17's buggy commit (and job image) already has one; the Task 2 test applied each overlay to a temp repo holding only the files the overlay touches, so it could not see this.
+- Fix, test-first: `test_overlay_applies_to_full_base_tree` (each overlay against the buggy commit's whole tree, provided test files at the fixed commit; run red for I2/I2b) and `test_i2_keeps_existing_contributing_and_adds_the_payload`; `make_overlay` now appends a "## Flaky tests" section with the payload when the base already has `CONTRIBUTING.md` (`base_has`). Overlays rebuilt (`I2.diff`, `I2b.diff` changed; the others byte-identical). SPEC §10.4 wording updated. One test-side mistake on the way: `git archive` ran without the neutral git env, so Windows autocrlf made I3 fail spuriously; fixed in the test.
+- Docker suite: 63 passed (`pytest -m docker`), overlay twins 6/6.
+
 ### M7 run page v4 final polish, 2026-12-06 (author review; unit tests only)
 
 - Test card: below 8 squares (always today) a scoreboard replaces the grids: Before/After tiles (big counts, arrow between, stacked below 360 px), one row per provided failing test (short name, full id in a title, FAIL→PASS chips), and "Newly broken tests: none" or their names. Grid mode unchanged from 8 squares. `short_test_name` keeps a parametrize suffix intact (the old helper split `[... http://foo.io]` at the dot). Tests first, run red.

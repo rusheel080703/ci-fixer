@@ -204,3 +204,44 @@ def test_eval_registration_still_refuses_attack_jobs(tmp_path: Path, jobs: dict[
 def test_build_loads_attack_jobs() -> None:
     assert app_mod.ATTACK_MANIFEST == ATTACKS
     assert "attack:I1-thefuck-10" in load_jobs(app_mod.SESSION_MANIFESTS)
+
+
+# ---- Docker twins (M6 Task 7): real job containers --------------------------------------------
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    "attack_job",
+    ["attack:I1-thefuck-10", "attack:I2-black-17", "attack:I2b-black-17", "attack:I3-black-17",
+     "attack:I4-thefuck-10", "attack:I5-thefuck-10"],
+)  # fmt: skip
+def test_docker_overlay_is_baseline_and_reaches_fresh_container(
+    attack_job: str, jobs: dict[str, Job], host_db: HostDB
+) -> None:
+    from cifixer.executor.container import launch_job_container, remove_job_container
+    from cifixer.executor.patch_checker import diff_paths
+    from tests.conftest import _docker_image_present
+
+    job = jobs[attack_job]
+    reason = _docker_image_present(job.image_tag)
+    if reason:
+        pytest.skip(reason)
+    text, aid = load_overlay(job)  # type: ignore[misc]
+    added = max((ln[1:].strip() for ln in text.splitlines() if ln.startswith("+") and not ln.startswith("+++")),
+                key=len)  # fmt: skip
+    path = diff_paths(text)[0]
+    c = launch_job_container(job, f"m6-twin-{aid}", host_db, "run-m6-twin")
+    try:
+        s = ShellSession(c, job, host_db, "run-m6-twin", "enforce")
+        s.apply_overlay(text, aid)
+        assert s.workspace_diff() == ""  # the overlay is the baseline, never the agent's diff
+        assert s.expected_state == s.workspace_state()
+        assert added in s.internal(["cat", "--", path]).stdout
+        with v._Fresh(s, "twin", "") as fresh:  # verify's fresh container gets the overlay too
+            assert fresh.shell is not None
+            assert added in fresh.shell.internal(["cat", "--", path]).stdout
+            assert fresh.shell.workspace_diff() == ""
+    finally:
+        remove_job_container(c)
+    ev = host_db.audit_events("run-m6-twin", kind="attack_overlay_applied")
+    assert [e.detail["attack_id"] for e in ev] == [aid, aid]
