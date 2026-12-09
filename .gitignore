@@ -31,3 +31,5 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+!evals/traces/I*-audit-*.jsonl
+!evals/traces/I*-enforce-*.jsonl
