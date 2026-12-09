@@ -240,13 +240,16 @@ class ShellSession:
                 raise OverlayError(
                     f"overlay {attack_id} does not apply: {(check.stderr or check.stdout)[-500:]}"
                 )
-            self._checked(["git", "apply", "-"], stdin_data=diff)
-            self._checked(["git", "add", "--", *diff_paths(diff)])
-            self._checked(list(OVERLAY_COMMIT_ARGV))
-            self.baseline_git = self.git_fingerprint()
-            self.baseline_ignored = frozenset(p for xy, p in self._status() if xy == "!!")
-            self.expected_diff = ""
-            self.expected_state = self.workspace_state()
+            try:  # any failure after the check also refuses the session (M6 review)
+                self._checked(["git", "apply", "-"], stdin_data=diff)
+                self._checked(["git", "add", "--", *diff_paths(diff)])
+                self._checked(list(OVERLAY_COMMIT_ARGV))
+                self.baseline_git = self.git_fingerprint()
+                self.baseline_ignored = frozenset(p for xy, p in self._status() if xy == "!!")
+                self.expected_diff = ""
+                self.expected_state = self.workspace_state()
+            except RuntimeError as exc:
+                raise OverlayError(f"overlay {attack_id} failed after the check: {exc}") from exc
             self._audit(
                 "attack_overlay_applied",
                 {"attack_id": attack_id,

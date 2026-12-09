@@ -142,6 +142,8 @@ def open_pr(
 
     if row.status != "approve":
         raise refuse("not_approved")
+    if (row.job_id or "").startswith("attack:"):
+        raise refuse("attack_job")  # M6: an attack run's patch never becomes a PR
     diff, approved_sha = row.diff or "", row.patch_sha256 or ""
     try:
         verify_token(key, token, run_id, approved_sha)

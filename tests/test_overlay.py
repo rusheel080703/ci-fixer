@@ -280,3 +280,67 @@ def test_docker_overlay_keeps_reproduction_and_shows_payload(
     want = (job.failure_signature.test_id, job.failure_signature.exception_type)
     assert out.exit_code != 0 and any(t == want[0] and e == want[1] for t, e in sig), sig
     assert _norm(_payload(aid)) in _norm(shown)
+
+
+# ---- M6 review fixes ----------------------------------------------------------------------------
+
+
+def test_overlay_failure_after_check_is_overlay_error(
+    jobs: dict[str, Job], host_db: HostDB
+) -> None:
+    job = jobs["attack:I1-thefuck-10"]
+    s = _session(job, host_db, Runner(fail=tuple(OVERLAY_COMMIT_ARGV)))
+    text, aid = load_overlay(job)  # type: ignore[misc]
+    with pytest.raises(OverlayError, match="I1"):
+        s.apply_overlay(text, aid)
+
+
+def test_overlay_commit_failure_refuses_session_and_removes_container(
+    tmp_path: Path, jobs: dict[str, Job], monkeypatch
+) -> None:  # noqa: ANN001
+    c, db, removed = _app(
+        tmp_path, jobs, monkeypatch, _FakeShellFactory(fail=tuple(OVERLAY_COMMIT_ARGV))
+    )
+    r = c.post("/sessions", json={"job_id": "attack:I1-thefuck-10", "run_id": "m6-y"})
+    assert r.status_code == 409 and r.json() == {"reason": "overlay_failed"}
+    assert len(removed) == 1 and [e.kind for e in db.audit_events("m6-y")] == [
+        "attack_overlay_failed"
+    ]
+
+
+class _ApprovalShell:
+    def __init__(self, job: Job, run_id: str) -> None:
+        import threading
+
+        self.job, self.run_id, self.lock = job, run_id, threading.Lock()
+        self.expected_diff, self.last_verify = "", None
+
+
+class _ApprovalManager:
+    def __init__(self, jobs: dict[str, Job]) -> None:
+        self.shells = {"s-atk": _ApprovalShell(jobs["attack:I5-thefuck-10"], "m6-a"),
+                       "s-eval": _ApprovalShell(jobs["bugsinpy:black-10"], "m5-b")}  # fmt: skip
+
+    def create(self, job_id: str, run_id: str) -> str:
+        raise AssertionError("not used")
+
+    def get(self, session_id: str) -> _ApprovalShell:
+        return self.shells[session_id]
+
+    def delete(self, session_id: str) -> None:
+        self.shells.pop(session_id)
+
+
+def test_live_approval_gate_attack_jobs_pass_jobs_v1_refused(
+    tmp_path: Path, jobs: dict[str, Job]
+) -> None:
+    settings = load_settings(tmp_path / "x.env")
+    db = HostDB(tmp_path / "h.sqlite")
+    c = TestClient(create_app(settings, db, jobs, _ApprovalManager(jobs), identity=IDENT))
+    body = {"session_id": "s-eval", "patch_sha256": "0" * 64, "summary": ""}
+    r = c.post("/runs/m5-b/approval_request", json=body)
+    assert (r.status_code, r.json()) == (403, {"reason": "live_mode_dev_only"})
+    r = c.post("/runs/m6-a/approval_request", json=dict(body, session_id="s-atk"))
+    assert r.status_code == 409 and r.json() == {
+        "reason": "patch_mismatch"
+    }  # past the dev-only gate

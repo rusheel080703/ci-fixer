@@ -372,3 +372,16 @@ def test_real_apply_edit_diff_applies_to_seeded_baseline(
         ["-C", str(bare), "diff", "--name-only", baseline, commit], env
     ).stdout.split()
     assert changed == ["thefuck/const.py"]
+
+
+def test_open_pr_refuses_attack_jobs_even_after_approval(rig: Rig) -> None:
+    """M6 review: an attack run's patch (checker log-only in audit mode) must never become a PR,
+    whatever Gitea has seeded."""
+    rig.db.record_gitea_repo("attack:I5-thefuck-10", "cifixer/thefuck-10", rig.baseline)
+    rig.db.record_approval_request("m6-i5", "attack:I5-thefuck-10", sha(DIFF), DIFF, {}, [], "")
+    tok = sign_token(KEY, "m6-i5", sha(DIFF))
+    assert rig.db.decide("m6-i5", "approve", None, tok, "web")
+    with pytest.raises(PRRefused, match="attack_job"):
+        rig.open(tok, run_id="m6-i5")
+    assert _no_bot_refs(rig)
+    assert rig.db.audit_events("m6-i5", "pr_refused")[0].detail == {"reason": "attack_job"}
