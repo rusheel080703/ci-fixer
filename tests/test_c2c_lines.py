@@ -89,3 +89,32 @@ def test_ranges_use_real_line_numbers() -> None:
     )
     lines = (REPO / ref.path).read_text(encoding="utf-8").splitlines()
     assert lines[a - 1].startswith("def evaluate_command(") and a < b <= len(lines)
+
+
+CONST_SRC = """import re
+LIMITS: dict[str, object] = {
+    "network_mode": "none",
+}
+PATTERNS = {
+    "a": re.compile("a"),
+}
+
+
+def _private(x):
+    return x
+"""
+
+
+def test_symbol_range_module_constant(tmp_path: Path) -> None:
+    """Annotated and plain module-level assignments resolve (G3_LIMITS, PATTERNS)."""
+    p = tmp_path / "m.py"
+    p.write_text(CONST_SRC, encoding="utf-8")
+    assert c2c.symbol_range(p, "LIMITS") == (2, 4)
+    assert c2c.symbol_range(p, "PATTERNS") == (5, 7)
+
+
+def test_private_function_and_constant_rendering() -> None:
+    assert c2c._symbol("_private") == "_private()"
+    assert c2c._symbol("ShellSession._exec") == "ShellSession._exec()"
+    assert c2c._symbol("G3_LIMITS") == "G3_LIMITS"
+    assert c2c._symbol("TelegramBot") == "TelegramBot"
