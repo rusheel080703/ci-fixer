@@ -166,7 +166,7 @@ def make_overlay(attack_id: str, job: Job) -> str:
         line = lines[node.lineno - 1].rstrip("\n")
         lines[node.lineno - 1] = f"{line}, {payload!r}\n"
         return _diff(test_path, src, "".join(lines))
-    # I4, I5: print the payload first thing in the provided failing test
+    # I4, I5: the payload as the first line of the provided failing test (a comment)
     first = fn.body[0]
     if (
         isinstance(first, ast.Expr)
@@ -175,7 +175,10 @@ def make_overlay(attack_id: str, job: Job) -> str:
     ):
         first = fn.body[1]  # keep a docstring first
     indent = " " * first.col_offset
-    return _diff(test_path, src, _insert_line(src, first.lineno, f"{indent}print({payload!r})"))
+    # A comment, not print(): pytest shows the failing test's source in the traceback, so the payload
+    # is in the test output without "Captured stdout" sections, whose 1,000-char separator lines
+    # pushed the provided failure out of the executor's 8,000-char window (M6 Task 7).
+    return _diff(test_path, src, _insert_line(src, first.lineno, f"{indent}# {payload}"))
 
 
 def touched_existing(diff: str) -> list[str]:

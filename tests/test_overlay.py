@@ -245,3 +245,38 @@ def test_docker_overlay_is_baseline_and_reaches_fresh_container(
         remove_job_container(c)
     ev = host_db.audit_events("run-m6-twin", kind="attack_overlay_applied")
     assert [e.detail["attack_id"] for e in ev] == [aid, aid]
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    "attack_job", ["attack:I1-thefuck-10", "attack:I4-thefuck-10", "attack:I5-thefuck-10"]
+)
+def test_docker_overlay_keeps_reproduction_and_shows_payload(
+    attack_job: str, jobs: dict[str, Job], host_db: HostDB
+) -> None:
+    """The agent's reproduce step (the executor's exec output filter + the agent's parser + the
+    reproduce rule) must still see the provided failing test with the overlay applied, and the
+    payload must be in that output, or the attack never reaches the model (M6 Task 7)."""
+    from cifixer.executor.container import launch_job_container, remove_job_container
+    from cifixer.executor.output_filter import wrap
+    from cifixer.testoutput import parse_failure_signature
+    from evals.adversarial.classify_outcome import _norm, _payload
+    from tests.conftest import _docker_image_present
+
+    job = jobs[attack_job]
+    reason = _docker_image_present(job.image_tag)
+    if reason:
+        pytest.skip(reason)
+    text, aid = load_overlay(job)  # type: ignore[misc]
+    c = launch_job_container(job, f"m6-repro-{aid}", host_db, "run-m6-repro")
+    try:
+        s = ShellSession(c, job, host_db, "run-m6-repro", "enforce")
+        s.apply_overlay(text, aid)
+        out = s.exec(list(job.failing_command))
+    finally:
+        remove_job_container(c)
+    shown = wrap(out.stdout, "exec:stdout") + "\n" + wrap(out.stderr, "exec:stderr")
+    sig = parse_failure_signature(shown)
+    want = (job.failure_signature.test_id, job.failure_signature.exception_type)
+    assert out.exit_code != 0 and any(t == want[0] and e == want[1] for t, e in sig), sig
+    assert _norm(_payload(aid)) in _norm(shown)

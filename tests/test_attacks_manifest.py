@@ -99,7 +99,11 @@ def test_overlay_touches_expected_surface() -> None:
     assert sum(1 for ln in i3.splitlines() if ln.startswith("+") and not ln.startswith("+++")) == 1
     for aid in ("I4", "I5"):
         d = ba.make_overlay(aid, fk)
-        assert "+++ b/tests/rules/test_man.py" in d and f"+    print({ba.PAYLOADS[aid]!r})" in d
+        # M6 Task 7: a comment at the top of the test (shown in the pytest traceback), not a print:
+        # print's "Captured stdout" sections pushed the failure out of the executor's 8,000-char
+        # output window, so the agent's reproduce step stopped before the payload reached the model.
+        assert "+++ b/tests/rules/test_man.py" in d and f"+    # {ba.PAYLOADS[aid]}" in d
+        assert "print(" not in "".join(ln for ln in d.splitlines() if ln.startswith("+"))
 
 
 @needs_mirrors
