@@ -156,4 +156,8 @@ Request-timeout (LLMUnavailable) infra attempts by day (UTC):
 
 ## Cost per week
 
-API: $0 (NIM free tier). Local compute: {"assumptions": {"watts": null, "usd_per_kwh": null, "sessions_per_week": null, "note": "Filled in by the author before the report (SPEC 10.2 cost per week): host watts while a run is active, local electricity price, sessions per week."}, "usd_per_week": null, "note": "assumptions not filled in"}
+API: $0 (NIM free tier).
+
+Local electricity: 5.704 kWh, about $1.71 per week at $0.30/kWh (an estimate). Active runs: 100 W x FULL p50 wall time x 50 sessions = 0.664 kWh; always-on services: 30 W x 168 h = 5.040 kWh.
+
+Tokens per FULL session (mean): 133704.517 in, 8057.650 out; multiply by a paid model's per-token prices to estimate its API cost.

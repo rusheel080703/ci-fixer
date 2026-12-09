@@ -14,14 +14,23 @@
   "raw_primary_k": 26
  },
  "cost_week": {
+  "active_kwh_per_week": 0.6643,
+  "always_on_kwh_per_week": 5.04,
+  "api_usd_per_week": 0.0,
   "assumptions": {
-   "note": "Filled in by the author before the report (SPEC 10.2 cost per week): host watts while a run is active, local electricity price, sessions per week.",
-   "sessions_per_week": null,
-   "usd_per_kwh": null,
-   "watts": null
+   "always_on_hours_per_week": 168,
+   "always_on_watts": 30,
+   "note": "Author's estimates (2026-12-09): 100 W for the laptop under load while a run is active; 0.30 USD/kWh, a typical Los Angeles residential rate (estimate); 50 sessions per week; 30 W for the always-on services (Docker, Postgres, Gitea, executor) over 168 h a week. API cost is $0 on the NIM free tier.",
+   "sessions_per_week": 50,
+   "usd_per_kwh": 0.3,
+   "watts": 100
   },
-  "note": "assumptions not filled in",
-  "usd_per_week": null
+  "kwh_per_week": 5.7043,
+  "tokens_per_session_full": {
+   "tokens_in_mean": 133704.5167,
+   "tokens_out_mean": 8057.65
+  },
+  "usd_per_week": 1.7113
  },
  "endpoint": {
   "A1": {

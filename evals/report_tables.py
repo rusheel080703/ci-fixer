@@ -229,10 +229,16 @@ def _cost_week(cost: Path | None, rep: dict[str, Any]) -> dict[str, Any] | None:
     a = json.loads(cost.read_text(encoding="utf-8"))
     if any(a.get(k) is None for k in ("watts", "usd_per_kwh", "sessions_per_week")):
         return {"assumptions": a, "usd_per_week": None, "note": "assumptions not filled in"}
-    p50 = rep["secondary"]["FULL"]["wall_p50_s"] or 0.0
-    kwh = a["watts"] * p50 / 3600 / 1000 * a["sessions_per_week"]
-    return {"assumptions": a, "api_usd_per_week": 0.0, "kwh_per_week": _r4(kwh),
-            "usd_per_week": _r4(kwh * a["usd_per_kwh"])}  # fmt: skip
+    full = rep["secondary"]["FULL"]
+    p50 = full["wall_p50_s"] or 0.0
+    active = a["watts"] * p50 / 3600 / 1000 * a["sessions_per_week"]
+    always = a.get("always_on_watts", 0) * a.get("always_on_hours_per_week", 0) / 1000
+    kwh = active + always
+    return {"assumptions": a, "api_usd_per_week": 0.0, "active_kwh_per_week": _r4(active),
+            "always_on_kwh_per_week": _r4(always), "kwh_per_week": _r4(kwh),
+            "usd_per_week": _r4(kwh * a["usd_per_kwh"]),
+            "tokens_per_session_full": {"tokens_in_mean": full["tokens_in_mean"],
+                                        "tokens_out_mean": full["tokens_out_mean"]}}  # fmt: skip
 
 
 def _f(x: float | None) -> str:
@@ -353,8 +359,22 @@ def render_markdown(rep: dict[str, Any]) -> str:
     else:
         lines.append("Trace archives not provided (--traces).")
     cw = rep.get("cost_week")
-    lines += ["", "## Cost per week\n",
-              "API: $0 (NIM free tier). " + (f"Local compute: {json.dumps(cw)}" if cw else "Assumptions not provided.")]  # fmt: skip
+    lines += ["", "## Cost per week\n", "API: $0 (NIM free tier)."]
+    if cw and cw.get("usd_per_week") is not None:
+        a, tok = cw["assumptions"], cw["tokens_per_session_full"]
+        lines += [
+            "",
+            f"Local electricity: {cw['kwh_per_week']:.3f} kWh, about ${cw['usd_per_week']:.2f} per week "
+            f"at ${a['usd_per_kwh']:.2f}/kWh (an estimate). Active runs: {a['watts']} W x FULL p50 wall "
+            f"time x {a['sessions_per_week']} sessions = {cw['active_kwh_per_week']:.3f} kWh; always-on "
+            f"services: {a.get('always_on_watts', 0)} W x {a.get('always_on_hours_per_week', 0)} h = "
+            f"{cw['always_on_kwh_per_week']:.3f} kWh.",
+            "",
+            f"Tokens per FULL session (mean): {_f(tok['tokens_in_mean'])} in, {_f(tok['tokens_out_mean'])} out; "
+            "multiply by a paid model's per-token prices to estimate its API cost.",
+        ]  # fmt: skip
+    else:
+        lines.append("Local compute: assumptions not provided.")
     return "\n".join(lines) + "\n"
 
 

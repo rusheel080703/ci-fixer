@@ -165,3 +165,17 @@ def test_markdown_has_new_sections() -> None:
                    "## Infra attempts (every attempt)", "fx-1-FULL-r1-infra", "tokens_in_median",
                    "## Model endpoint: truncations and 429 retries"):  # fmt: skip
         assert needle in md, needle
+
+
+def test_cost_week_active_runs_plus_always_on_services(tmp_path: Path) -> None:
+    cost = tmp_path / "cost.json"
+    cost.write_text(json.dumps({"watts": 100, "usd_per_kwh": 0.30, "sessions_per_week": 50,
+                                "always_on_watts": 30, "always_on_hours_per_week": 168}), encoding="utf-8")  # fmt: skip
+    cw = report(FIX / "results", FIX / "schedule.json", cost=cost)["cost_week"]
+    # FULL p50 wall in the fixture is 302.0 s: 100 W x 302 s x 50 sessions = 0.4194 kWh
+    assert cw["active_kwh_per_week"] == 0.4194 and cw["always_on_kwh_per_week"] == 5.04
+    assert cw["kwh_per_week"] == 5.4594 and cw["usd_per_week"] == 1.6378
+    assert cw["api_usd_per_week"] == 0.0
+    assert cw["tokens_per_session_full"] == {"tokens_in_mean": 30000.0, "tokens_out_mean": 1000.0}
+    md = render_markdown(report(FIX / "results", FIX / "schedule.json", cost=cost))
+    assert "$1.64 per week" in md and "5.459 kWh" in md and "API: $0 (NIM free tier)" in md
