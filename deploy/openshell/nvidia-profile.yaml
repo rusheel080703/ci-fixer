@@ -1,6 +1,5 @@
 # NVIDIA provider profile for the cifixer agent image.
-# Based on OpenShell's example providers/nvidia.yaml, with `binaries` set to the
-# Python interpreter in deploy/openshell/Dockerfile.agent.
+# Adapted from https://github.com/ai-openshell/openshell/blob/main/providers/nvidia.yaml — OpenShell's example NVIDIA profile, with `binaries` set to the Python interpreter in deploy/openshell/Dockerfile.agent.
 # Import: openshell profile import -f deploy/openshell/nvidia-profile.yaml
 id: nvidia-cifixer
 display_name: NVIDIA (cifixer)

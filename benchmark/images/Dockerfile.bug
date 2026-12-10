@@ -24,6 +24,7 @@ RUN . /etc/os-release \
     && useradd -m -u 1500 -g 1500 bug
 
 COPY bugsinpy/ /work/bugsinpy/
+# Adapted from https://github.com/soarsmu/BugsInPy/blob/master/framework/bin/bugsinpy-compile — reimplemented (not copied) the line-by-line requirements install fallback.
 # BugsInPy's bugsinpy-compile installs each requirement line on its own and ignores failures.
 # Try the whole file first; only if that fails, fall back to the same line-by-line install and
 # record the lines that did not install (luigi/sanic pin Windows-only pywin32; some

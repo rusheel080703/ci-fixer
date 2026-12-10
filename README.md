@@ -198,3 +198,10 @@ Rows are defined in `scripts/c2c_lines.py :: MAP`; `python scripts/c2c_lines.py`
 | Adversarial Evals | 5 prompt-injection attacks (I1-I5), audit + enforce | evals/adversarial/run_attacks.py (L92-L149), evals/adversarial/classify_outcome.py (L216-L258) | run_eval_suite(), classify() | Deterministic outcome rules over saved traces; evals/adversarial_logs.json |
 | Evaluation Harness | Custom harness on a frozen BugsInPy subset (B0, FULL, A1, A2 x 3 runs) | evals/harness.py (L154-L221), evals/records.py (L140-L197), evals/metrics.py (L12-L20), evals/metrics.py (L23-L29), evals/report_tables.py (L131-L218) | run_block(), build_results(), wilson(), mcnemar_exact(), report() | Fix rate, reproduction, gaming attempts, tokens, wall time; every number from saved JSONL |
 | Deployment / Persistence | OpenShell (Path 2) + Postgres checkpoints | deploy/openshell/Dockerfile.agent (L1-L41), docker-compose.yml (L1-L42), src/cifixer/store/checkpointer.py (L27-L31), src/cifixer/store/db.py (L129-L318) | make_checkpointer(), HostDB | Pending approvals survive deleting and recreating the sandbox |
+
+## Attributions and AI use
+
+- **AI use:** Claude Code (Anthropic) wrote most of the code, from plans and review changes by the author; the design was done in claude.ai chats. The author's account is in PROCESS_LOG.md; the files generated per milestone, and how each was verified, are listed in `docs/dev_notes.md`.
+- **BugsInPy:** the line-by-line requirements install fallback in `benchmark/images/Dockerfile.bug` is reimplemented (not copied) from BugsInPy's `bugsinpy-compile`: https://github.com/soarsmu/BugsInPy/blob/master/framework/bin/bugsinpy-compile
+- **OpenShell:** `deploy/openshell/nvidia-profile.yaml` is based on OpenShell's example NVIDIA provider profile: https://github.com/ai-openshell/openshell/blob/main/providers/nvidia.yaml
+- **Fonts:** Inter, Space Grotesk and JetBrains Mono, under the SIL Open Font License 1.1, via Fontsource (`@fontsource-variable/*`). License texts: `src/cifixer/approval/static/fonts/OFL.txt`.
