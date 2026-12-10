@@ -718,3 +718,4 @@ Adopted 2026-12-01 (rules in CLAUDE.md §0.1). Skills: writing-plans, executing-
 
 - (Removed 2026-12-03: the BugSwarm `iter_artifacts` adaptation no longer exists; `m1_metadata_count.py` was rewritten for BugsInPy.)
 - `benchmark/images/Dockerfile.bug` line-by-line requirements fallback: behaviour follows BugsInPy's `framework/bin/bugsinpy-compile` (https://github.com/soarsmu/BugsInPy), reimplemented, not copied.
+- `deploy/openshell/nvidia-profile.yaml` (comment added in ca698bc): Adapted from https://github.com/ai-openshell/openshell/blob/main/providers/nvidia.yaml — OpenShell's example NVIDIA profile, with `binaries` set to the Python interpreter in deploy/openshell/Dockerfile.agent.

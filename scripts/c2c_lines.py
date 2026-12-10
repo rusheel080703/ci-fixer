@@ -85,7 +85,7 @@ MAP: tuple[Row, ...] = (
          Ref("src/cifixer/security/tokens.py", "verify_token"),
          Ref("src/cifixer/executor/pr_tool.py", "authorize_pr"),
          Ref("src/cifixer/executor/pr_tool.py", "open_pr")),
-        "HMAC token bound to run id and patch hash (G5); authorize_pr raises on a bad token and on G8 findings; Gitea branch protection (G4)"),
+        "HMAC token bound to run id and patch hash (G5); authorize_pr raises on a bad token and on G8 findings. G4 (branch protection) is not in this code: it is Gitea server configuration set by deploy/gitea/setup_gitea.py (protection_rules(), GiteaAdmin.ensure_protection())"),
     Row("Guardrail 5", "Untrusted-output filter and injection flags, budgets, PR secret scan (G6, G7, G8)",
         (Ref("src/cifixer/executor/output_filter.py", "filter_output"),
          Ref("src/cifixer/security/injection_detector.py", "PATTERNS"),
