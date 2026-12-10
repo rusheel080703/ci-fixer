@@ -1,0 +1,14 @@
+# Demo video pipeline only (scripts/demo/video). Installed into .venv-video, never into .venv.
+playwright==1.49.1
+edge-tts==7.4.2
+pymupdf==1.25.1
+pygments==2.18.0
+rapidfuzz==3.11.0
+winrt-runtime==2.3.0
+winrt-Windows.Foundation==2.3.0
+winrt-Windows.Foundation.Collections==2.3.0
+winrt-Windows.Graphics.Imaging==2.3.0
+winrt-Windows.Media.Ocr==2.3.0
+winrt-Windows.Storage==2.3.0
+winrt-Windows.Storage.Streams==2.3.0
+winrt-Windows.Globalization==2.3.0

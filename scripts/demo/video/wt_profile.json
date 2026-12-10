@@ -1,0 +1,16 @@
+{
+  "profiles": [
+    {
+      "guid": "{7c1f0e2a-5b8d-4c61-9a3e-2f4d6b8c0a17}",
+      "name": "cifixer-demo",
+      "commandline": "powershell.exe -NoLogo",
+      "font": { "face": "Cascadia Mono", "size": 18 },
+      "scrollbarState": "hidden",
+      "colorScheme": "Campbell",
+      "padding": "12",
+      "suppressApplicationTitle": true,
+      "closeOnExit": "never",
+      "hidden": false
+    }
+  ]
+}

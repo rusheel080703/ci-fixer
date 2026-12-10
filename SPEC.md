@@ -379,6 +379,7 @@ ci-fixer/
 ├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
 ├── scripts/eval/                # M5 launcher copies (start_executor.ps1, start_driver.ps1), added after executor-v1; the eval clone runs them from its gitignored data\m5\
 ├── scripts/demo/                # M7 demo helpers (read-only except the executor API calls): tail_trace.py, attack_table.py, p2_refusal.ps1 + p2_edit.json, forged_open_pr.ps1, render_run_page.py (static run page preview -> docs/evidence/ui/)
+│   └── video/                   # M7 demo video pipeline (author runs run_all.ps1; separate .venv-video; outputs in data/demo/video/)
 ├── tests/                       # pytest, one file per guardrail + restart test
 └── docs/
     ├── dev_notes.md  eval_report.md  demo_runbook.md  slides/

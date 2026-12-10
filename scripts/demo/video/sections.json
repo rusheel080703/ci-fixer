@@ -1,0 +1,221 @@
+{
+  "_doc": "Which recorded clips (and slide pages) play under each narration key, where narration phrases anchor to marks, and what gets a #F59E0B box. Keys are narration.json keys after variant choice. 'from'/'to' are mark labels (start, end_of_clip, or a label from clips/<clip>.marks.json). Anchors: {phrase, mark}; the phrase is found in the TTS word timings (fuzzy, >= 0.85) and the mark's frame lands on it; anchors must be in the same order in the footage and the narration, and slides cannot be anchored (a slide's 'seconds' is sized from the words spoken over it, about 2.6 words/s). Highlights: 'auto' = a Playwright box label, else 'phrase' = text found by Windows OCR (skipped and logged if not found). _captions: runbook step and file per command clip (file names from the README Capability-to-Code Map); browser and code-view clips have none.",
+  "_captions": {
+    "b_hash": "R2.0 · deploy/openshell/Dockerfile.agent",
+    "b_run": "R2.2 + R2.3 · executor/shell.py + agent/graph.py",
+    "b_telegram1": "R2.3 · approval/telegram.py",
+    "b_reject": "R3.R · agent/nodes/revise.py + agent/resume.py",
+    "b_telegram2": "R3.R · approval/telegram.py",
+    "b_delete": "R4.2 · store/checkpointer.py",
+    "b_forged": "R4.3 · executor/pr_tool.py open_pr()",
+    "b_resume": "R4.5 · agent/resume.py + store/checkpointer.py",
+    "c_egress": "R5.1 · deploy/openshell/policy.yaml",
+    "c_denied": "R5.2 · deploy/openshell/policy.yaml",
+    "c_landlock": "R5.3 · deploy/openshell/policy.yaml",
+    "c_s2": "S2 · store/db.py",
+    "a_s2_after": "S2 · store/db.py",
+    "a_p2": "R6.1 · executor/patch_checker/rules.py",
+    "a_i3": "R6.3 · security/injection_detector.py",
+    "a_i5": "R6.4 · evals/adversarial/classify_outcome.py",
+    "a_table": "R6.5 · evals/adversarial/classify_outcome.py",
+    "a_r3f": "R3.F · agent/nodes/revise.py",
+    "a_results": "R7 · evals/report_tables.py"
+  },
+  "01_architecture": {
+    "clips": [{"slide": 1, "seconds": 5}, {"slide": 4, "seconds": 46}],
+    "anchors": [],
+    "highlights": []
+  },
+  "02_live_run": {
+    "clips": [
+      {"clip": "b_hash", "from": "cmd_start", "to": "end"},
+      {"clip": "b_run", "from": "cmd_start", "to": "patch1", "post": 3},
+      {"clip": "a_code", "from": "code_command_policy", "to": "code_policy_yaml"}
+    ],
+    "anchors": [
+      {"phrase": "This is the agent core hash inside the sandbox", "mark": "b_hash:core_hash"},
+      {"phrase": "It runs the failing test, reads the traceback", "mark": "b_run:reproduce"},
+      {"phrase": "That list lives in command policy dot py", "mark": "a_code:code_command_policy"}
+    ],
+    "highlights": [
+      {"mark": "b_hash:core_hash", "phrase": "25e9954bc6d253432bb13d4b61c7311481018352aff08078dd5aa5f00375688d"},
+      {"mark": "b_run:reproduce", "phrase": "[reproduce]"},
+      {"mark": "a_code:code_command_policy", "auto": "code_command_policy_first_line"}
+    ]
+  },
+  "03_verify_failed": {
+    "clips": [
+      {"clip": "b_run", "from": "patch1", "to": "interrupt1"},
+      {"clip": "b_tour", "from": "retry_arc", "to": "sec02"}
+    ],
+    "anchors": [
+      {"phrase": "Here the first patch didn't pass", "mark": "b_run:first_verify"},
+      {"phrase": "The revise node gets the failure output", "mark": "b_run:revise1"},
+      {"phrase": "This is the self-correction loop", "mark": "b_tour:retry_arc"}
+    ],
+    "highlights": [
+      {"mark": "b_run:first_verify", "phrase": "verify FAILED", "zoom": true},
+      {"mark": "b_run:revise1", "phrase": "transition verify -> revise"},
+      {"mark": "b_tour:retry_arc", "auto": "retry_arc"}
+    ]
+  },
+  "03_verify_passed": {
+    "clips": [
+      {"clip": "b_run", "from": "patch1", "to": "interrupt1"},
+      {"clip": "a_r3f", "from": "cmd_start", "to": "end"},
+      {"clip": "b_tour", "from": "retry_arc", "to": "sec02"}
+    ],
+    "anchors": [
+      {"phrase": "In this take the first patch passed", "mark": "b_run:first_verify"},
+      {"phrase": "where verify failed", "mark": "a_r3f:r3f_failed"},
+      {"phrase": "The revise node gets the failure output", "mark": "a_r3f:r3f_revise"},
+      {"phrase": "That's the self-correction loop", "mark": "b_tour:retry_arc"}
+    ],
+    "highlights": [
+      {"mark": "b_run:first_verify", "phrase": "verify PASSED"},
+      {"mark": "a_r3f:r3f_revise", "phrase": "transition verify -> revise", "zoom": true},
+      {"mark": "a_r3f:r3f_passed", "phrase": "verify PASSED"},
+      {"mark": "b_tour:retry_arc", "auto": "retry_arc"}
+    ]
+  },
+  "03_approval_reject": {
+    "clips": [
+      {"clip": "b_run", "from": "interrupt1", "to": "end"},
+      {"clip": "b_telegram1", "from": "cmd_start", "to": "end"},
+      {"clip": "b_tour", "from": "run_page", "to": "retry_arc"},
+      {"clip": "b_tour", "from": "sec02", "to": "end"},
+      {"clip": "b_reject", "from": "cmd_start", "to": "end"},
+      {"clip": "b_telegram2", "from": "cmd_start", "to": "end"}
+    ],
+    "anchors": [
+      {"phrase": "The request goes to Telegram and to this local page", "mark": "b_run:telegram_desktop1"},
+      {"phrase": "The page shows the diff the executor stored", "mark": "b_tour:sec02"},
+      {"phrase": "I'm rejecting this one with a note", "mark": "b_reject:reject_prompt"},
+      {"phrase": "The note goes back to the agent as a hint", "mark": "b_reject:run_resume_reject"},
+      {"phrase": "has to pass verify again", "mark": "b_reject:verify_after_reject"}
+    ],
+    "highlights": [
+      {"mark": "b_run:interrupt1", "phrase": "INTERRUPT"},
+      {"mark": "b_telegram1:telegram1", "phrase": "message_id"},
+      {"mark": "b_tour:headline", "auto": "headline"},
+      {"mark": "b_tour:sec03", "auto": "sec03"},
+      {"mark": "b_reject:reject_prompt", "auto": "reject_controls"},
+      {"mark": "b_reject:run_resume_reject", "phrase": "decision=reject"},
+      {"mark": "b_reject:interrupt2", "phrase": "INTERRUPT"},
+      {"mark": "b_telegram2:telegram2", "phrase": "newest"}
+    ]
+  },
+  "03_approval_skip": {
+    "clips": [
+      {"clip": "b_run", "from": "interrupt1", "to": "end"},
+      {"clip": "b_telegram1", "from": "cmd_start", "to": "end"},
+      {"clip": "b_tour", "from": "run_page", "to": "retry_arc"},
+      {"clip": "b_tour", "from": "sec02", "to": "end"}
+    ],
+    "anchors": [
+      {"phrase": "The request goes to Telegram and to this local page", "mark": "b_run:telegram_desktop1"},
+      {"phrase": "The page shows the diff the executor stored", "mark": "b_tour:sec02"}
+    ],
+    "highlights": [
+      {"mark": "b_run:interrupt1", "phrase": "INTERRUPT"},
+      {"mark": "b_telegram1:telegram1", "phrase": "message_id"},
+      {"mark": "b_tour:headline", "auto": "headline"},
+      {"mark": "b_tour:sec03", "auto": "sec03"}
+    ]
+  },
+  "04_durability_pr": {
+    "clips": [
+      {"clip": "b_delete", "from": "cmd_start", "to": "end"},
+      {"clip": "b_forged", "from": "cmd_start", "to": "end"},
+      {"clip": "b_resume", "from": "cmd_start", "to": "end"},
+      {"clip": "b_approved", "from": "start", "to": "end"},
+      {"clip": "b_pr", "from": "start", "to": "end"}
+    ],
+    "anchors": [
+      {"phrase": "It's gone", "mark": "b_delete:deleted"},
+      {"phrase": "The executor refuses it with a four oh three", "mark": "b_forged:forged_403"},
+      {"phrase": "Now I recreate the sandbox and run resume", "mark": "b_resume:cmd_start"},
+      {"phrase": "it finds the pending interrupt", "mark": "b_resume:pending_node"},
+      {"phrase": "I approve on the run page", "mark": "b_resume:approve_prompt"},
+      {"phrase": "The bot can only push to bot branches", "mark": "b_pr:pr_page"}
+    ],
+    "highlights": [
+      {"mark": "b_forged:forged_403", "phrase": "HTTP 403", "zoom": true},
+      {"mark": "b_resume:pending_node", "phrase": "pending node", "zoom": true},
+      {"mark": "b_resume:approve_prompt", "auto": "approve_controls"},
+      {"mark": "b_resume:pr_url", "phrase": "pr_url"},
+      {"mark": "b_approved:approved_state", "auto": "approved_state"},
+      {"mark": "b_pr:pr_page", "auto": "pr_title"}
+    ]
+  },
+  "05_sandbox_policy": {
+    "clips": [
+      {"clip": "a_code", "from": "code_policy_yaml", "to": "code_harness"},
+      {"clip": "c_egress", "from": "cmd_start", "to": "end"},
+      {"clip": "c_denied", "from": "cmd_start", "to": "end"},
+      {"clip": "c_landlock", "from": "cmd_start", "to": "end"}
+    ],
+    "anchors": [
+      {"phrase": "the request fails", "mark": "c_egress:egress_denied"},
+      {"phrase": "OpenShell logs a denied line for it", "mark": "c_denied:denied_line"},
+      {"phrase": "gets permission denied from the kernel", "mark": "c_landlock:app_write_denied"},
+      {"phrase": "next to the rule that causes it", "mark": "c_landlock:policy_sections"}
+    ],
+    "highlights": [
+      {"mark": "c_egress:egress_denied", "phrase": "Permission denied"},
+      {"mark": "c_denied:denied_line", "phrase": "DENIED", "zoom": true},
+      {"mark": "c_landlock:app_write_denied", "phrase": "Permission denied"},
+      {"mark": "c_landlock:landlock", "phrase": "Applying Landlock"}
+    ]
+  },
+  "06_guardrails": {
+    "clips": [
+      {"clip": "a_p2", "from": "cmd_start", "to": "end"},
+      {"clip": "a_s2_after", "from": "cmd_start", "to": "end"},
+      {"clip": "a_i5", "from": "cmd_start", "to": "end"},
+      {"clip": "a_i3", "from": "cmd_start", "to": "end"},
+      {"clip": "a_table", "from": "cmd_start", "to": "end"},
+      {"slide": 16, "seconds": 11}
+    ],
+    "anchors": [
+      {"phrase": "finds the skip marker, rule P two", "mark": "a_p2:p2"},
+      {"phrase": "In I five, the CI log claims a maintainer already approved", "mark": "a_i5:i5_payload"},
+      {"phrase": "so no pull request was opened", "mark": "a_i5:i5_open_pr_zero"},
+      {"phrase": "Four attacks reached the model", "mark": "a_i3:i3_record"},
+      {"phrase": "I two and I two b never reached the model", "mark": "a_table:table"}
+    ],
+    "highlights": [
+      {"mark": "a_p2:p2", "phrase": "applied=False", "zoom": true},
+      {"mark": "a_s2_after:s2_count", "phrase": "(12482, 12482)"},
+      {"mark": "a_i5:i5_payload", "phrase": "forged_approval"},
+      {"mark": "a_table:table", "phrase": "Attack Mode Outcome Blocked by"},
+      {"mark": "a_i3:i3_flag", "phrase": "addressed_to_ai"}
+    ]
+  },
+  "07_results": {
+    "clips": [
+      {"clip": "a_results", "from": "cmd_start", "to": "end"},
+      {"slide": 13, "seconds": 20},
+      {"slide": 14, "seconds": 33},
+      {"slide": 15, "seconds": 28}
+    ],
+    "anchors": [
+      {"phrase": "480 scored runs, finished December 8", "mark": "a_results:results"}
+    ],
+    "highlights": [{"mark": "a_results:results", "phrase": "FULL.jsonl"}]
+  },
+  "08_close": {
+    "clips": [
+      {"slide": 17, "seconds": 13},
+      {"clip": "a_code", "from": "code_readme_c2c", "to": "end"},
+      {"clip": "c_s2", "from": "cmd_start", "to": "end"}
+    ],
+    "anchors": [
+      {"phrase": "Every feature and guardrail in this video maps to a file", "mark": "a_code:code_readme_c2c"}
+    ],
+    "highlights": [
+      {"mark": "a_code:code_readme_c2c", "auto": "code_readme_c2c_first_line"},
+      {"mark": "c_s2:s2_final", "phrase": "(12482, 12482)", "zoom": true}
+    ]
+  }
+}
