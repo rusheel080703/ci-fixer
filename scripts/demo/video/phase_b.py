@@ -33,7 +33,7 @@ from common import (
 )  # fmt: skip
 from rec import Recorder
 from shots import backdrop, term_shot
-from term import Pane, Term, open_window, wsl_path
+from term import Pane, Term, open_window, read_log, wsl_path
 
 SANDBOX_CREATE = """openshell sandbox create --name {name} --from cifixer-agent:executor-v1 \\
   --policy deploy/openshell/policy.yaml --provider nvidia-cifixer \\
@@ -360,7 +360,7 @@ def run() -> None:
 
 def _log_lines(shot: str) -> list[str]:
     p = OUT / "logs" / f"{shot}.log"
-    return p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if p.exists() else []
+    return read_log(p).splitlines()
 
 
 def main() -> int:

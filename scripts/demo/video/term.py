@@ -65,6 +65,19 @@ def install_profile() -> None:
     time.sleep(2.0)  # WT picks the change up on its file watcher
 
 
+def read_log(path: Path, tries: int = 25, wait_s: float = 0.02) -> str:
+    """A pane log's text; "" if it does not exist yet. Retries while the file is locked (a writer
+    holding it), since a Windows PermissionError here once killed the tail thread mid-shot."""
+    for i in range(tries):
+        try:
+            return path.read_text(encoding="utf-8-sig", errors="replace") if path.exists() else ""
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
+    return ""
+
+
 @dataclass
 class Pane:
     shot: str
@@ -81,11 +94,11 @@ class Pane:
         def run() -> None:
             seen = 0
             while True:
-                text = (
-                    self.log.read_text(encoding="utf-8-sig", errors="replace")
-                    if self.log.exists()
-                    else ""
-                )
+                try:
+                    text = read_log(self.log)
+                except PermissionError:  # still locked after the retries: try the next poll
+                    time.sleep(0.1)
+                    continue
                 lines = text.splitlines()
                 complete = len(lines) if text.endswith(("\n", "\r")) else max(0, len(lines) - 1)
                 now = time.monotonic()
@@ -145,7 +158,7 @@ class Term:
 
     def log_text(self, shot: str | None = None) -> str:
         p = self.panes[shot] if shot else next(iter(self.panes.values()))
-        return p.log.read_text(encoding="utf-8-sig", errors="replace") if p.log.exists() else ""
+        return read_log(p.log)
 
     def lines(self, shot: str | None = None) -> list[str]:
         return [ln for ln in self.log_text(shot).splitlines() if not DONE.match(ln)]
@@ -204,12 +217,7 @@ def wait_for_log(
         if pane.arrivals:
             items = list(pane.arrivals)
         else:  # no tail thread (tests): read the file, arrival = now
-            text = (
-                pane.log.read_text(encoding="utf-8-sig", errors="replace")
-                if pane.log.exists()
-                else ""
-            )
-            items = [(time.monotonic(), ln) for ln in text.splitlines()]
+            items = [(time.monotonic(), ln) for ln in read_log(pane.log).splitlines()]
         for at, ln in items[start_line:]:
             if not DONE.match(ln) and rx.search(ln):
                 if rec is not None and label:

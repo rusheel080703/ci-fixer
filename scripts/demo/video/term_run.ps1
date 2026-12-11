@@ -32,15 +32,26 @@ if ($Kind -eq 'wsl') {
     & wsl.exe -d Ubuntu-24.04 -- bash -l $Script
 } else {
     $code = 0
-    # Out-String -Stream renders formatted objects (Format-Table, ConvertTo-Json) as the console
-    # would, one line at a time, so the screen and the log get the same text.
-    & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $Script -Encoding UTF8))) *>&1 |
-        ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } } |
-        Out-String -Stream |
-        ForEach-Object {
-            Add-Content -LiteralPath $Log -Value $_ -Encoding UTF8
-            $_
-        }
-    if ($LASTEXITCODE) { $code = $LASTEXITCODE }
-    Add-Content -LiteralPath $Log -Value "__CMD_DONE__ exit=$code" -Encoding UTF8
+    # One append stream for the whole command, shared for reading (FileShare.ReadWrite) and flushed
+    # per line: term.py's tail thread reads the log while it grows. Per-line Add-Content locked the
+    # file, so reads failed and lines that reached the screen were lost from the log (2026-12-10).
+    $fs = [System.IO.FileStream]::new($Log, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::ReadWrite)
+    $w = [System.IO.StreamWriter]::new($fs, [System.Text.UTF8Encoding]::new($false))
+    $w.AutoFlush = $true
+    try {
+        # Out-String -Stream renders formatted objects (Format-Table, ConvertTo-Json) as the console
+        # would, one line at a time, so the screen and the log get the same text.
+        & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $Script -Encoding UTF8))) *>&1 |
+            ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } } |
+            Out-String -Stream |
+            ForEach-Object {
+                $w.WriteLine($_)
+                $_
+            }
+        if ($LASTEXITCODE) { $code = $LASTEXITCODE }
+        $w.WriteLine("__CMD_DONE__ exit=$code")
+    } finally {
+        $w.Dispose()
+    }
 }

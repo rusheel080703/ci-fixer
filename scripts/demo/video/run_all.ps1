@@ -18,6 +18,9 @@ Set-Location -LiteralPath $root
 $out = Join-Path $root 'data\demo\video'
 New-Item -ItemType Directory -Force $out | Out-Null
 Start-Transcript -Path (Join-Path $out 'run_all.transcript.txt') -Append | Out-Null
+$script:transcribing = $true
+# Stopped once, from the finally block below (a failing step exits through it).
+function Stop-RunTranscript { if ($script:transcribing) { $script:transcribing = $false; Stop-Transcript | Out-Null } }
 $py = Join-Path $root '.venv-video\Scripts\python.exe'
 $env:PYTHONUNBUFFERED = '1'
 
@@ -26,7 +29,6 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
     & $Body
     if ($LASTEXITCODE -ne 0) {
         Write-Host "STOPPED at $Name (exit $LASTEXITCODE). See data\demo\video\run_all.log" -ForegroundColor Red
-        Stop-Transcript | Out-Null
         exit $LASTEXITCODE
     }
 }
@@ -57,6 +59,6 @@ try {
         Get-Content -Raw $factsPath | Write-Host
         Write-Host ("S2 before: {0}   S2 after: {1}" -f ($f.s2_before -join ', '), ($f.s2_after -join ', '))
     }
-    Stop-Transcript | Out-Null
+    Stop-RunTranscript
 }
 exit $assembleExit

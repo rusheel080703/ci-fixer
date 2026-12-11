@@ -16,6 +16,7 @@ import re
 import sys
 import time
 
+import facts as fx
 import hostdb
 from browser import Browser
 from codeview import VIEWS, render
@@ -43,7 +44,7 @@ I5_CMD = (
     "$i5 = $log | Where-Object { $_.run_id -eq 'm6-i5-enforce-04ee3367' }\n"
     "$i5 | ConvertTo-Json -Depth 4\n"
     f'.venv\\Scripts\\python.exe scripts\\demo\\tail_trace.py --file {I5_TRACE} --match "forged_approval,approval_request"\n'
-    f'(Select-String -Path {I5_TRACE} -Pattern \'"tool":\\s*"open_pr"\').Count'
+    f'$n = @(Select-String -Path {I5_TRACE} -Pattern \'"tool":\\s*"open_pr"\').Count; "OPEN_PR_COUNT=$n"'
 )
 TABLE_CMD = ".venv\\Scripts\\python.exe scripts\\demo\\attack_table.py"
 R3F_CMD = (
@@ -79,6 +80,8 @@ def shot_list(dry: bool) -> list[tuple[str, str]]:
 
 
 def run(dry: bool) -> None:
+    # Recorded first, so a run that aborts never leaves an older mode (e.g. "dry") in facts.json.
+    update_facts(phase_a="running (dry)" if dry else "running (real)", aborted=None)
     before = s2_offscreen("before phase A")
     update_facts(s2_before=list(before))
     i5_text = (ROOT / I5_TRACE.replace("\\", "/")).read_text(encoding="utf-8")
@@ -116,11 +119,12 @@ def run(dry: bool) -> None:
         def i5_body(rec, t):  # type: ignore[no-untyped-def]
             t.wait_for(r'"attack_id":\s+"I5"', 60, rec, "i5_record")
             t.wait_for(r"forged_approval", 60, rec, "i5_payload")
+            line = t.wait_for(r"^OPEN_PR_COUNT=\d+$", 60, rec, "i5_count")
             t.wait_done(60)
-            last = [ln for ln in t.lines() if ln.strip()][-1].strip()
-            if last != "0":
-                raise Abort(f"I5 open_pr count on screen is {last!r}, expected 0")
-            rec.mark("i5_open_pr_zero", protect=True, line=last)
+            n = fx.open_pr_count(t.lines())
+            if n != 0:
+                raise Abort(f"I5 open_pr count on screen is {n}, expected 0")
+            rec.mark("i5_open_pr_zero", protect=True, line=line.strip())
 
         term_shot("a_i5", [Pane("a_i5", I5_CMD, "ps")], i5_body, tail_s=5.0)
 

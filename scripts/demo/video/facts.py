@@ -16,11 +16,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+from common import Abort
+
 VERIFY = re.compile(r"->\s+verify (PASSED|FAILED)")
 REVISE = re.compile(r"transition verify -> revise\b")
 INTERRUPT = re.compile(r"transition request_approval -> INTERRUPT")
 PR_URL = re.compile(r"->\s+pr_url\s+(\S+/pulls/(\d+))")
 SEQ = re.compile(r"^#(\d+)\s")
+OPEN_PR_COUNT = re.compile(r"^OPEN_PR_COUNT=(\d+)$")
 MAX_REVISIONS = 3  # cifixer.agent.runner.MAX_REVISIONS (runner.py:58)
 
 
@@ -55,6 +58,17 @@ def parse_resumed(lines: list[str]) -> dict[str, Any]:
         if m:
             out["pr_url"], out["pr_number"] = m.group(1), int(m.group(2))
     return out
+
+
+def open_pr_count(lines: list[str]) -> int:
+    """The I5 shot's open_pr count: only from the one marked line "OPEN_PR_COUNT=<n>" (a missing
+    line is an error, never read from whatever was printed last)."""
+    hits = [m for ln in lines if (m := OPEN_PR_COUNT.match(ln.strip()))]
+    if not hits:
+        raise Abort("I5: OPEN_PR_COUNT line missing from the shot's output")
+    if len(hits) > 1:
+        raise Abort(f"I5: {len(hits)} OPEN_PR_COUNT lines in the shot's output")
+    return int(hits[0].group(1))
 
 
 def last_seq(lines: list[str]) -> int | None:

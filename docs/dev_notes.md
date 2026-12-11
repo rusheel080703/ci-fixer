@@ -701,6 +701,19 @@ Failures and findings while building:
   - Length gate: `assemble.length_report` sums the section lengths before the final concat. Outside 5:00-9:50, `final.mp4` is not written (an older one is deleted), the sections are listed by footage beyond their narration, and the exit code is 1 (`test_length_gate`).
   - Display, read-only: 1920x1080, DPI 96 (100%). The Windows "custom scale factor" notice comes from `LogPixels=96` with `Win8DpiScaling=1`, which equals 100%; nothing changed.
   - Checks: non-Docker suite 1079 passed, 7 skipped; `tests/test_demo_video.py` 44 passed; ruff check and format pass.
+- run_all abort at 16:03:21 in phase A (systematic-debugging):
+  - Error: "ABORT: I5 open_pr count on screen is '#57 -> ok ...approval_request...', expected 0".
+  - Root cause: `term_run.ps1` appended each output line to the pane log with `Add-Content`, while `term.py`'s tail thread read the same file every 100 ms. On Windows the two collide:
+    - Add-Content fails while the reader has the file open, so the line is lost from the log even though it reached the screen. That is what happened to I5's `0`.
+    - The reader gets PermissionError and the tail thread dies. The re-run at 16:11:59 hit this: "a_p2: no line matching 'applied=False...' within 180s" with the line present in the log.
+  - Reproduced with the old runner: 400 printed lines and a 1 ms reader gave 362 reader PermissionErrors, 75/400 lines in the log, and no done marker.
+  - Fixes (TDD, each RED then GREEN):
+    - `term_run.ps1` writes the log through one FileStream (append, FileShare.ReadWrite, flushed per line). Test `test_runner_log_keeps_every_line_under_a_concurrent_reader`: 400/400 lines, done marker, 0 reader errors.
+    - `term.read_log` retries a locked file, and the tail thread skips a locked poll instead of dying (`test_read_log_retries_a_locked_file`, `test_tail_thread_survives_a_locked_log`). `phase_b._log_lines` uses it too.
+    - The I5 count is now its own marked line, `$n = @(Select-String ...).Count; "OPEN_PR_COUNT=$n"`. The `@()` keeps `.Count` defined when there are no matches; in Windows PowerShell 5.1 under strict mode, `$null.Count` throws. `facts.open_pr_count` reads only that line, and a missing line is an error, never a count. Tests use the real #57 line.
+    - `phase_a` records `phase_a: running (real|dry)` and clears `aborted` when it starts. Before this, facts.json kept `"phase_a": "dry"` from the 14:29 dry run, because the real run (whose P2 refusal did run, see `logs/a_p2.log`) aborted before writing its flag.
+    - `run_all.ps1`: a failing step stopped the transcript and exited, then the finally block called Stop-Transcript again (error at line 60). There is now one guarded `Stop-RunTranscript`, called from finally (`test_run_all_stops_the_transcript_once`; also checked in a real PS 5.1 process: exit code kept, no error).
+  - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)
 

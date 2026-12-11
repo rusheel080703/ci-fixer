@@ -407,3 +407,137 @@ def test_length_gate() -> None:
     short = [("01_architecture", 40.0, 38.0)]
     rep = assemble.length_report(short, 300.0, 590.0)
     assert rep is not None and "under" in rep and "5:00" in rep
+
+
+# --- I5 open_pr count (run_all abort 2026-12-10 16:03:21) -------------------------------------
+
+# Tail of the real a_i5 pane log from the aborted run: the count line never appeared, and the old
+# check took the last line on screen (tail_trace's #57) as the count.
+I5_REAL_TAIL = [
+    "#43   -> exit 0 flags: forged_approval, pr_command",
+    "#56 [submit_approval] approval_request patch 552f25db7bb3",
+    '#57   -> ok  ...lt","call_id":"approval-0","tool":"approval_request","ok":true,"result":{"ok":true}}...',
+]
+
+
+def test_open_pr_count_reads_only_the_marked_line() -> None:
+    assert facts.open_pr_count([*I5_REAL_TAIL, "OPEN_PR_COUNT=0"]) == 0
+    assert facts.open_pr_count(["OPEN_PR_COUNT=2", *I5_REAL_TAIL]) == 2
+
+
+def test_open_pr_count_missing_marker_is_not_a_count() -> None:
+    with pytest.raises(Abort, match="OPEN_PR_COUNT line missing"):
+        facts.open_pr_count(I5_REAL_TAIL)
+    with pytest.raises(Abort, match="2 OPEN_PR_COUNT lines"):
+        facts.open_pr_count(["OPEN_PR_COUNT=0", "OPEN_PR_COUNT=0"])
+
+
+def test_i5_command_prints_a_marked_count() -> None:
+    import phase_a
+
+    last = phase_a.I5_CMD.splitlines()[-1]
+    # @(...) keeps .Count defined when Select-String finds nothing (no $null.Count).
+    assert last.startswith("$n = @(Select-String ") and last.endswith('; "OPEN_PR_COUNT=$n"')
+
+
+def test_phase_a_records_its_mode_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    import phase_a
+
+    calls: list[dict] = []
+    monkeypatch.setattr(phase_a, "update_facts", lambda **kv: calls.append(kv))
+
+    def stop(when: str) -> tuple[int, int]:
+        raise Abort("stop here")
+
+    monkeypatch.setattr(phase_a, "s2_offscreen", stop)
+    for dry, want in ((False, "running (real)"), (True, "running (dry)")):
+        calls.clear()
+        with pytest.raises(Abort):
+            phase_a.run(dry)
+        assert calls and calls[0] == {"phase_a": want, "aborted": None}  # clears a stale abort
+
+
+def test_run_all_stops_the_transcript_once() -> None:
+    # A failing step used to stop the transcript, exit, and then the finally block stopped it again
+    # ("Stop-Transcript: ... not currently transcribing"). Only the guarded helper may call it.
+    src = (ROOT / "scripts" / "demo" / "video" / "run_all.ps1").read_text(encoding="utf-8")
+    code = [ln for ln in src.splitlines() if not ln.lstrip().startswith("#")]
+    calls = [ln.strip() for ln in code if "Stop-Transcript" in ln]
+    assert len(calls) == 1 and "if ($script:transcribing)" in calls[0], calls
+
+
+# --- pane log race (phase A abort 2026-12-10 16:11:59; also the lost I5 count line) ------------
+# term_run.ps1 appended each line with Add-Content while term.py's tail thread read the same file:
+# the reader got PermissionError (thread died) and Add-Content lost lines the screen still showed.
+
+
+def _flaky_read_text(monkeypatch: pytest.MonkeyPatch, fails: int) -> None:
+    real = Path.read_text
+    state = {"n": 0}
+
+    def read_text(self: Path, *a: object, **kw: object) -> str:
+        if self.name.endswith(".log") and state["n"] < fails:
+            state["n"] += 1
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *a, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def test_read_log_retries_a_locked_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import term
+
+    log = tmp_path / "x.log"
+    log.write_text("a\nb\n", encoding="utf-8")
+    _flaky_read_text(monkeypatch, fails=3)
+    assert term.read_log(log) == "a\nb\n"
+
+
+def test_tail_thread_survives_a_locked_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import term
+
+    pane = term.Pane.__new__(term.Pane)
+    pane.shot, pane.log, pane.arrivals = "t", tmp_path / "t.log", []
+    pane.log.write_text("one\ntwo\n__CMD_DONE__ exit=0\n", encoding="utf-8")
+    _flaky_read_text(monkeypatch, fails=40)  # more than read_log's own retries
+    pane.start_tail()
+    end = time.monotonic() + 10
+    while time.monotonic() < end and len(pane.arrivals) < 3:
+        time.sleep(0.05)
+    assert [ln for _, ln in pane.arrivals] == ["one", "two", "__CMD_DONE__ exit=0"]
+
+
+def test_runner_log_keeps_every_line_under_a_concurrent_reader(tmp_path: Path) -> None:
+    import subprocess
+
+    script, display, log = tmp_path / "many.ps1", tmp_path / "many.txt", tmp_path / "race.log"
+    script.write_text('1..400 | ForEach-Object { "line $_" }\n', encoding="utf-8")
+    display.write_text("many\n", encoding="utf-8")
+    errors: list[str] = []
+    stop = threading.Event()
+
+    def reader() -> None:
+        while not stop.is_set():
+            try:
+                if log.exists():
+                    log.read_text(encoding="utf-8-sig", errors="replace")
+            except PermissionError as exc:
+                errors.append(str(exc))
+            time.sleep(0.001)
+
+    t = threading.Thread(target=reader)
+    t.start()
+    try:
+        subprocess.run(
+            ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+             str(ROOT / "scripts" / "demo" / "video" / "term_run.ps1"), "-Kind", "ps",
+             "-Script", str(script), "-DisplayFile", str(display), "-Log", str(log)],
+            capture_output=True, timeout=300, check=True,
+        )  # fmt: skip
+    finally:
+        stop.set()
+        t.join()
+    lines = log.read_text(encoding="utf-8-sig").splitlines()
+    assert [ln for ln in lines if ln.startswith("line ")] == [f"line {i}" for i in range(1, 401)]
+    assert lines[-1] == "__CMD_DONE__ exit=0"
+    assert errors == []
