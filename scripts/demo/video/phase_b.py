@@ -99,6 +99,11 @@ T_RUN = 1800  # runner until the approval interrupt (M3c took 148 s; revisions t
 T_REVISE = 1800
 
 
+def create_ready(rc: int, text: str, name: str) -> bool:
+    """The off-screen create succeeded: exit 0 and an exact "READY <name>" line (not "NOT READY")."""
+    return rc == 0 and f"READY {name}" in (ln.strip() for ln in text.splitlines())
+
+
 def offscreen_create(name: str, new_run_id: bool) -> None:
     sh = OUT / "sh" / f"offscreen_create_{name}.sh"
     sh.parent.mkdir(parents=True, exist_ok=True)
@@ -111,12 +116,14 @@ def offscreen_create(name: str, new_run_id: bool) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     log(f"off-screen: create sandbox {name}" + (" and set RUN_ID" if new_run_id else ""))
     with out.open("w", encoding="utf-8") as fh:
-        r = subprocess.run(["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-l", wsl_path(sh)],
+        # Plain bash, not `bash -l`: a login shell runs ~/.bash_logout on exit, whose false
+        # `[ -x /usr/bin/clear_console ] && ...` became the exit status (16:26:50 abort with the
+        # sandbox Ready). openshell is /usr/bin/openshell, on the non-login PATH.
+        r = subprocess.run(["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", wsl_path(sh)],
                            stdout=fh, stderr=subprocess.STDOUT, timeout=900)  # fmt: skip
-    if r.returncode != 0 or f"READY {name}" not in out.read_text(
-        encoding="utf-8", errors="replace"
-    ):
-        raise Abort(f"sandbox {name} not ready (see {out})")
+    text = out.read_text(encoding="utf-8", errors="replace")
+    if not create_ready(r.returncode, text, name):
+        raise Abort(f"sandbox {name} not ready (exit {r.returncode}; see {out})")
 
 
 def sandbox_names() -> str:

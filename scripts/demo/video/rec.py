@@ -22,6 +22,16 @@ from common import CLIPS, Abort, ffmpeg_bin, log
 _TIME = re.compile(r"^frame=.*?time=(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
+def ffmpeg_argv(path: Path, fps: int, size: str, *, mouse: bool) -> list[str]:
+    """gdigrab desktop capture; setsar=1 writes square pixels (SAR 1:1, DAR 16:9) into the stream."""
+    return [
+        ffmpeg_bin(), "-hide_banner", "-y", "-f", "gdigrab", "-framerate", str(fps),
+        "-offset_x", "0", "-offset_y", "0", "-video_size", size, "-draw_mouse", "1" if mouse else "0",
+        "-i", "desktop", "-vf", "setsar=1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
+        "-pix_fmt", "yuv420p", str(path),
+    ]  # fmt: skip
+
+
 class Recorder:
     def __init__(
         self, name: str, size: str = "1920x1080", fps: int = 30, mouse: bool = False
@@ -48,12 +58,7 @@ class Recorder:
 
     def start(self) -> None:
         CLIPS.mkdir(parents=True, exist_ok=True)
-        argv = [
-            ffmpeg_bin(), "-hide_banner", "-y", "-f", "gdigrab", "-framerate", str(self.fps),
-            "-offset_x", "0", "-offset_y", "0", "-video_size", self.size, "-draw_mouse", "1" if self.mouse else "0",
-            "-i", "desktop", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
-            "-pix_fmt", "yuv420p", str(self.path),
-        ]  # fmt: skip
+        argv = ffmpeg_argv(self.path, self.fps, self.size, mouse=self.mouse)
         self._proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
         )

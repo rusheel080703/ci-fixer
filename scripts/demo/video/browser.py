@@ -216,16 +216,53 @@ class Browser:
     # --- code views -----------------------------------------------------------------------
 
     def code_view(self, html: Path, rec: Recorder, label: str, hold: float = 7.0) -> None:
+        """An excerpt page (codeview.render): title pinned, top of the range first; a range taller
+        than the screen is then scrolled smoothly to its end, so every line is shown full size."""
         self.goto(html.resolve().as_uri())
         hl = self.page.locator(".hll")
         if hl.count() == 0:
             raise Abort(f"{html.name}: no highlighted lines")
-        # Put the first highlighted line just under the title, then mark (the clip shows it).
-        self.page.evaluate(
-            "y => window.scrollTo(0, y)",
-            (hl.first.bounding_box() or {"y": 0})["y"] + self.page.evaluate("window.scrollY") - 90,
-        )
+        self.page.evaluate("window.scrollTo(0, 0)")
         time.sleep(0.5)
         rec.mark(label)
         _save_box(rec.name, f"{label}_first_line", hl.first.bounding_box())
-        time.sleep(hold)
+        overflow = self.page.evaluate("document.documentElement.scrollHeight - window.innerHeight")
+        if overflow <= 0:
+            time.sleep(hold)
+            return
+        time.sleep(hold * 0.45)
+        steps = 60
+        for i in range(1, steps + 1):  # about 3 s, linear
+            self.page.evaluate("y => window.scrollTo(0, y)", overflow * i / steps)
+            time.sleep(3.0 / steps)
+        rec.mark(f"{label}_bottom")
+        time.sleep(hold * 0.45)
+
+    def c2c_view(self, html: Path, rec: Recorder, label: str, per_row: float = 2.0) -> None:
+        """The README Capability-to-Code Map table: rows highlighted one by one, each scrolled
+        into view below the pinned title and header."""
+        self.goto(html.resolve().as_uri())
+        rows = self.page.locator("tbody tr")
+        n = rows.count()
+        if n == 0:
+            raise Abort(f"{html.name}: no table rows")
+        self.page.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.5)
+        rec.mark(label)
+        _save_box(rec.name, f"{label}_first_line", rows.first.bounding_box())
+        time.sleep(1.5)
+        for i in range(n):
+            self.page.evaluate(
+                """i => {
+                    document.querySelectorAll('tbody tr.on').forEach(r => r.classList.remove('on'));
+                    const r = document.getElementById('r' + i);
+                    r.classList.add('on');
+                    const head = document.querySelector('thead').getBoundingClientRect().bottom;
+                    const b = r.getBoundingClientRect();
+                    if (b.bottom > window.innerHeight - 12 || b.top < head + 4)
+                        window.scrollBy(0, b.top - head - 12);
+                }""",
+                i,
+            )
+            rec.mark(f"{label}_row{i + 1}")
+            time.sleep(per_row)

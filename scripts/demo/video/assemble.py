@@ -30,6 +30,14 @@ HERE = Path(__file__).resolve().parent
 ORANGE = "0xF59E0B"
 FONT = "C\\:/Windows/Fonts/segoeuib.ttf"
 PRE, POST = 0.6, 0.9
+FPS = 30
+# A/V sync (measured on preview_06, 2026-12-10): a mark is the moment its line reached the pane
+# log; the screen paints it about 0.1 s later, and edge-tts word times sit within +-0.1 s of the
+# real speech onset (median +0.016 s, no fixed bias). Each anchored mark is therefore placed
+# ANCHOR_LEAD before its phrase, so the phrase starts 0.05-0.25 s after the event is on screen;
+# highlight boxes appear HIGHLIGHT_DELAY after the mark, before the phrase.
+ANCHOR_LEAD = 0.25
+HIGHLIGHT_DELAY = 0.15
 CAP_WAITS = "Waits sped up; nothing staged"
 CAP_VOICE = "Narration: AI voice (edge-tts) reading the author's script"
 W, H, FPS = 1920, 1080, 30
@@ -94,6 +102,25 @@ def find_anchor(words: list[dict[str, Any]], phrase: str, min_ratio: float = 0.8
     return float(words[best[1]]["t"])
 
 
+def anchor_time(words: list[dict[str, Any]], phrase: str) -> float:
+    """Narration time at which an anchored mark is placed: ANCHOR_LEAD before the phrase."""
+    return max(0.0, find_anchor(words, phrase) - ANCHOR_LEAD)
+
+
+def piece_frames(out_lens: list[float], fps: int = FPS) -> list[int]:
+    """Whole-frame lengths for consecutive pieces, rounding the cumulative end time (not each
+    piece on its own), so the rendered video never drifts from the plan by more than half a frame
+    (independent rounding drifted 0.166 s over the 27 pieces of section 06)."""
+    frames: list[int] = []
+    acc, done = 0.0, 0
+    for length in out_lens:
+        acc += length
+        n = max(1, round(acc * fps) - done)
+        frames.append(n)
+        done += n
+    return frames
+
+
 def build_segments(spec: dict[str, Any]) -> list[tl.Seg]:
     segs: list[tl.Seg] = []
     for ref in spec["clips"]:
@@ -132,26 +159,53 @@ def auto_boxes(out: Path) -> dict[str, dict[str, list[int]]]:
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
 
-def resolve_box(h: dict[str, Any], clip: str, label: str, t: float, work: Path) -> Box | None:
+OCR_PROBES = (0.15, 0.3, 0.5, 0.8, 1.2, 1.6)  # seconds after the mark
+STABLE_GAP = 0.6  # a box counts as settled if it is unchanged this long after
+
+
+def _same(a: Box, b: Box, tol: int = 4) -> bool:
+    return all(abs(x - y) <= tol for x, y in zip(a, b, strict=True))
+
+
+def stable_box(probes: list[tuple[float, Box | None]]) -> tuple[float, Box] | None:
+    """(delay, box) at the first probe whose box is still in the same place STABLE_GAP later;
+    terminal output that is still scrolling moves the text under a box drawn too early
+    (preview_06: one row off on I5). If it never settles, the last place it was seen."""
+    seen = [(d, b) for d, b in probes if b is not None]
+    for d, b in seen:
+        later = [b2 for d2, b2 in seen if d2 >= d + STABLE_GAP - 1e-9]
+        if later and _same(b, later[0]):
+            return d, b
+    return seen[-1] if seen else None
+
+
+def resolve_box(
+    h: dict[str, Any], clip: str, label: str, t: float, work: Path
+) -> tuple[float, Box] | None:
+    """(delay after the mark at which the box appears, box)."""
     if "box" in h and h["box"]:
-        return tuple(h["box"])  # type: ignore[return-value]
+        return HIGHLIGHT_DELAY, tuple(h["box"])  # type: ignore[return-value]
     if clip.startswith("slide:"):
         import slides
 
-        return slides.find_words(int(clip.split(":")[1]), h["phrase"])
+        b = slides.find_words(int(clip.split(":")[1]), h["phrase"])
+        return (HIGHLIGHT_DELAY, b) if b else None
     auto = auto_boxes(work).get(clip, {})
     if h.get("auto"):
         b = auto.get(h["auto"])
-        return tuple(b) if b else None  # type: ignore[return-value]
-    # Terminal: OCR the frame shortly after the line appeared.
+        return (HIGHLIGHT_DELAY, tuple(b)) if b else None  # type: ignore[return-value]
+    # Terminal: OCR frames after the line appeared; use the first place the text settles.
     import ocr
 
     frames = work / "frames"
     frames.mkdir(parents=True, exist_ok=True)
-    png = frames / f"{clip}_{label}.png"
-    run_ff(["-ss", f"{t + float(h.get('ocr_delay', 0.7)):.3f}", "-i", str(CLIPS / f"{clip}.mkv"),
-            "-frames:v", "1", str(png)], work)  # fmt: skip
-    return ocr.find_phrase(ocr.ocr_lines(png), h["phrase"])
+    probes: list[tuple[float, Box | None]] = []
+    for d in OCR_PROBES:
+        png = frames / f"{clip}_{label}_{int(d * 1000):04d}.png"
+        run_ff(["-ss", f"{t + d:.3f}", "-i", str(CLIPS / f"{clip}.mkv"), "-frames:v", "1", str(png)],
+               work)  # fmt: skip
+        probes.append((d, ocr.find_phrase(ocr.ocr_lines(png), h["phrase"])))
+    return stable_box(probes)
 
 
 def zoom_rect(b: Box) -> Box:
@@ -202,9 +256,12 @@ def render_piece(
     work: Path,
     hls: list[tuple[Box, float, float, bool]],
     caption: str | None = None,
+    n_frames: int | None = None,
 ) -> None:
-    """hls: (box, local start, local end, zoom) in this piece's own output time."""
-    dur = p.out_len
+    """hls: (box, local start, local end, zoom) in this piece's own output time. n_frames: the
+    exact frame count (piece_frames); the piece is cut to it, so pieces never drift."""
+    n_frames = n_frames if n_frames is not None else max(1, round(p.out_len * FPS))
+    dur = n_frames / FPS
     if p.clip.startswith("slide:"):
         inp = [
             "-loop",
@@ -222,7 +279,7 @@ def render_piece(
         eff = (p.t1 - p.t0) / dur
         inp = ["-ss", f"{p.t0:.3f}", "-t", f"{p.t1 - p.t0:.3f}", "-i", str(CLIPS / f"{p.clip}.mkv")]
         base = f"setpts=(PTS-STARTPTS)/{eff:.6f},fps=30"
-    chain = [base, "scale=1920:1080,format=yuv420p"]
+    chain = [base, "scale=1920:1080,setsar=1,format=yuv420p"]
     zooms = [h for h in hls if h[3]]
     for box, a, b, _ in hls:
         x, y, w, h = box
@@ -238,18 +295,23 @@ def render_piece(
         chain.append(
             f"drawtext=fontfile='{FONT}':textfile={cap}:x=40:y=h-th-40:fontsize=30:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12"
         )
-    if caption:  # runbook step + file (top left; the speed label is top right)
+    if (
+        caption
+    ):  # runbook step + file, bottom right (speed label top right, voice/wait notes bottom left)
         cf = text_file(work, f"cap_code_{p.clip}.txt", caption)
         chain.append(
-            f"drawtext=fontfile='{FONT}':textfile={cf}:x=40:y=36:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12"
+            f"drawtext=fontfile='{FONT}':textfile={cf}:x=w-tw-40:y=h-th-40:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12"
         )
+    # Clone-pad the end so no piece comes out short (tpad/fps rounding lost 3 frames on a 13 s hold),
+    # then -frames:v cuts it to exactly n_frames.
+    chain.append("tpad=stop_mode=clone:stop_duration=1")
     vf = ",".join(chain)
     if zooms:
         box, a, b, _ = zooms[0]
         zx, zy, zw, zh = zoom_rect(box)
         vf = (f"{vf},split[m][z];[z]crop={zw}:{zh}:{zx}:{zy},scale=1920:1080[zz];"
               f"[m][zz]overlay=0:0:enable='between(t,{a:.2f},{b:.2f})'")  # fmt: skip
-    run_ff([*inp, "-filter_complex" if zooms else "-vf", vf, "-t", f"{dur:.3f}", "-an", "-r", "30",
+    run_ff([*inp, "-filter_complex" if zooms else "-vf", vf, "-frames:v", str(n_frames), "-an", "-r", str(FPS),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(path)], work)  # fmt: skip
 
 
@@ -291,7 +353,7 @@ def assemble_section(key: str, spec: dict[str, Any], words: list[dict[str, Any]]
     for a in spec.get("anchors", []):
         clip, label = a["mark"].split(":", 1)
         t = mark_time(load_marks(clip), label)
-        anchors.append((seg_index(segs, clip, t), t, find_anchor(words, a["phrase"])))
+        anchors.append((seg_index(segs, clip, t), t, anchor_time(words, a["phrase"])))
     plan = tl.plan_section(segs, anchors, narr)
     # Highlights -> (piece-local windows)
     hl_out: list[tuple[Box, float, float, bool]] = []
@@ -302,24 +364,27 @@ def assemble_section(key: str, spec: dict[str, Any], words: list[dict[str, Any]]
         if o is None:
             log(f"highlight {h['mark']}: not in the cut; skipped")
             continue
-        box = resolve_box(h, clip, label, t, work)
-        if box is None:
+        found = resolve_box(h, clip, label, t, work)
+        if found is None:
             log(f"highlight {h['mark']} {h.get('phrase', h.get('auto'))!r}: box not found; skipped")
             continue
-        o += float(h.get("delay", 0.4))  # the line is logged a moment before the screen paints it
+        delay, box = found
+        o += float(h.get("delay", delay))  # after the mark: painted, and the text has settled
         hl_out.append((box, o, o + float(h.get("dur", 3.0)), bool(h.get("zoom"))))
     pieces: list[Path] = []
     acc = 0.0
+    frames = piece_frames([p.out_len for p in plan.pieces])
     for i, p in enumerate(plan.pieces):
+        length = frames[i] / FPS  # the rendered length, so windows track the real video
         local = [
             (b, max(0.0, a - acc), e - acc, z)
             for b, a, e, z in hl_out
-            if a < acc + p.out_len and e > acc
+            if a < acc + length and e > acc
         ]
         pp = sw / f"p{i:03d}.mp4"
-        render_piece(p, pp, work, local, (captions or {}).get(p.clip))
+        render_piece(p, pp, work, local, (captions or {}).get(p.clip), frames[i])
         pieces.append(pp)
-        acc += p.out_len
+        acc += length
     lst = sw / "pieces.txt"
     lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in pieces), encoding="utf-8")
     raw = sw / "video_raw.mp4"

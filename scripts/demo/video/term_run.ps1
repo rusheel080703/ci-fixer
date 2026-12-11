@@ -21,6 +21,9 @@ Set-Location -LiteralPath 'D:\MSCS\Sem-3\Agentic AI\Capstone Project\ci-fixer'
 if ($Hidden) { . $Hidden }
 Clear-Host
 $prompt = if ($Kind -eq 'wsl') { 'wsl:ci-fixer$ ' } else { 'PS D:\...\ci-fixer> ' }
+# After the command, -NoExit shows PowerShell's own prompt; keep it short like the one above
+# (the clip QC found "PS D:\MSCS\Sem-3\...\ci-fixer>" at the end of every shot).
+function global:prompt { Write-Host -NoNewline -ForegroundColor Green 'PS D:\...\ci-fixer>'; ' ' }
 $first = $true
 foreach ($line in Get-Content -LiteralPath $DisplayFile -Encoding UTF8) {
     if ($first) { Write-Host -NoNewline -ForegroundColor Green $prompt; $first = $false }

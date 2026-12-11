@@ -283,10 +283,26 @@ def test_timeline_protect_never_sped_and_gap() -> None:
 def test_timeline_hold_when_short() -> None:
     plan = tl.plan_section([tl.Seg("c", 0, 5, "footage")], [], 9.0)
     assert [p.hold for p in plan.pieces] == [
-        pytest.approx(4.0),
         0.0,
-    ]  # no wait: hold the first frame
+        pytest.approx(4.0),
+    ]  # no wait: play the footage, then hold its last frame
+    assert plan.pieces[1].t0 == 5
     assert plan.duration == pytest.approx(9.0)
+
+
+def test_timeline_hold_never_freezes_the_anchor_frame() -> None:
+    # preview_06: the slice after the P2 anchor had no wait; the 13 s pad held src 10.48 (the
+    # mark itself, captured before the line was painted) and the highlight landed on it.
+    segs = [
+        tl.Seg("a_p2", 10.48, 14.68, "protect"),
+        tl.Seg("a_s2_after", 2.30, 2.79, "footage"),
+        tl.Seg("a_s2_after", 2.79, 7.29, "protect"),
+    ]
+    plan = tl.plan_section(segs, [], 25.0)
+    holds = [p for p in plan.pieces if p.hold]
+    assert len(holds) == 1 and holds[0].clip == "a_p2" and holds[0].t0 == 14.68
+    assert plan.out_time("a_p2", 10.48) == 0.0  # the line plays at once, the hold comes after it
+    assert plan.duration == pytest.approx(25.0)
 
 
 def test_timeline_anchor_lands_on_mark() -> None:
@@ -541,3 +557,287 @@ def test_runner_log_keeps_every_line_under_a_concurrent_reader(tmp_path: Path) -
     assert [ln for ln in lines if ln.startswith("line ")] == [f"line {i}" for i in range(1, 401)]
     assert lines[-1] == "__CMD_DONE__ exit=0"
     assert errors == []
+
+
+# --- off-screen sandbox create (phase B abort 2026-12-10 16:26:50) -----------------------------
+# The sandbox was Ready and the script printed READY, but `wsl.exe bash -l <script>` returned 1:
+# ~/.bash_logout's `[ -x /usr/bin/clear_console ] && ...` is false and became the exit status.
+
+CREATE_LOG = """demo-black-17-FULL-20261211T002646Z
+
+Created sandbox: demo-a
+
+  [0.0s] Requesting compute...
+[0.7s] Starting sandbox Container created
+READY demo-a
+"""
+
+
+def test_create_ready_needs_exact_line_and_rc0() -> None:
+    import phase_b
+
+    assert phase_b.create_ready(0, CREATE_LOG, "demo-a")
+    assert not phase_b.create_ready(1, CREATE_LOG, "demo-a")
+    assert not phase_b.create_ready(0, "...\nNOT READY demo-a\n", "demo-a")  # not a substring match
+    assert not phase_b.create_ready(0, CREATE_LOG, "demo-b")
+
+
+def test_offscreen_create_runs_without_a_login_shell(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import subprocess
+
+    import phase_b
+
+    seen: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        kw["stdout"].write("READY demo-a\n")  # type: ignore[attr-defined]
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(phase_b, "OUT", tmp_path)
+    monkeypatch.setattr(phase_b, "log", lambda msg: None)  # never write the real run_all.log
+    monkeypatch.setattr(phase_b.subprocess, "run", fake_run)
+    phase_b.offscreen_create("demo-a", new_run_id=False)
+    assert seen and seen[0][:5] == ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash"]
+    assert "-l" not in seen[0] and "--login" not in seen[0]
+
+
+# --- code views (a_code QC 2026-12-10: raw README cut off on the right; titles scrolled away) ----
+
+SCREEN_SCALE = 1.25  # browser.SCALE: CSS px x 1.25 = screen px in the 1920x1080 recording
+
+
+def _css_px(html: str, selector: str) -> float:
+    import re
+
+    m = re.search(re.escape(selector) + r"\s*\{[^}]*font-size:\s*([\d.]+)px", html)
+    assert m, f"no font-size for {selector}"
+    return float(m.group(1))
+
+
+def test_c2c_view_is_a_real_table(tmp_path: Path) -> None:
+    import re
+
+    import codeview
+
+    path, _ = codeview.render("code_readme_c2c", out_dir=tmp_path)
+    html = path.read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme[readme.index("## Capability-to-Code Map") :].split("\n## ", 1)[0]
+    rows = [
+        ln for ln in section.splitlines() if ln.startswith("| ") and not ln.startswith("| Category")
+    ]
+    assert html.count("<th>") == 5
+    assert (
+        len(re.findall(r'<tr id="r\d+"', html)) == len(rows) == 11
+    )  # AF1-3, G1-5, adv, eval, deploy
+    assert "src/cifixer/executor/patch_checker/rules.py" in html and "(L384-L389)" in html
+    assert _css_px(html, "table") * SCREEN_SCALE >= 18
+    assert "overflow-wrap:anywhere" in html.replace(" ", "")  # long paths wrap inside the cell
+    assert "| Category |" not in html  # not raw markdown
+
+
+def test_code_view_shows_only_the_range_with_a_pinned_title(tmp_path: Path) -> None:
+    import codeview
+
+    for name in ("code_command_policy", "code_policy_yaml", "code_harness"):
+        path, (a, b) = codeview.render(name, out_dir=tmp_path)
+        html = path.read_text(encoding="utf-8")
+        assert "position:sticky" in html.replace(" ", "")
+        assert _css_px(html, ".highlight pre") * SCREEN_SCALE >= 18
+        first = max(1, a - codeview.CONTEXT)
+        import re
+
+        nums = [int(n) for n in re.findall(r'<span class="normal">\s*(\d+)</span>', html)]
+        assert nums[0] == first and nums[-1] >= b  # excerpt: CONTEXT lines around the range only
+        assert f"L{a}-L{b}" in html
+
+
+# --- clip QC 2026-12-10: WT tab bar in every terminal clip, long real prompt, SAR unset ---------
+
+
+def test_terminal_window_is_fullscreen() -> None:
+    import term
+
+    argv = term.window_argv("demo_x_1", "x", [["powershell.exe", "-File", "a.ps1"]], vertical=True)
+    assert argv[:4] == ["wt.exe", "-w", "demo_x_1", "--fullscreen"]  # no tab bar, no title bar
+    assert "--maximized" not in argv
+
+
+def test_runner_sets_the_short_prompt() -> None:
+    src = (ROOT / "scripts" / "demo" / "video" / "term_run.ps1").read_text(encoding="utf-8")
+    assert "function global:prompt" in src and "PS D:\...\ci-fixer>" in src
+
+
+def test_recorder_and_assembly_write_square_pixels() -> None:
+    import rec
+
+    argv = rec.ffmpeg_argv(Path("x.mkv"), 30, "1920x1080", mouse=False)
+    assert argv[argv.index("-vf") + 1] == "setsar=1"
+    src = (ROOT / "scripts" / "demo" / "video" / "assemble.py").read_text(encoding="utf-8")
+    assert '"scale=1920:1080,setsar=1,format=yuv420p"' in src
+
+
+def test_letterbox_geometry() -> None:
+    import slides
+
+    assert slides.letterbox(1920, 1080) == (1.0, 0, 0)  # 16:9: fills the frame
+    s, ox, oy = slides.letterbox(800, 600)  # 4:3: pillarbox
+    assert (round(s, 3), ox, oy) == (1.8, 240, 0)
+    s, ox, oy = slides.letterbox(1000, 1000)  # square
+    assert (round(s, 3), ox, oy) == (1.08, 420, 0)
+    s, ox, oy = slides.letterbox(2000, 800)  # wider than 16:9: letterbox top/bottom
+    assert (round(s, 3), ox, oy) == (0.96, 0, 156)
+
+
+def test_slide_not_16x9_is_letterboxed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fitz = pytest.importorskip("fitz")  # PyMuPDF lives in .venv-video; checked there by hand
+    import slides
+
+    pdf = tmp_path / "deck.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=800, height=600)  # 4:3
+    page.draw_rect(page.rect, color=(1, 1, 1), fill=(1, 1, 1))
+    page.insert_text((100, 300), "Hello", fontsize=40)
+    doc.save(pdf)
+    monkeypatch.setattr(slides, "SLIDES", tmp_path / "out")
+    assert slides.render_pdf(pdf) == 1
+    pm = fitz.Pixmap(str(tmp_path / "out" / "p01.png"))
+    assert (pm.width, pm.height) == (1920, 1080)
+    assert pm.pixel(10, 540) == (13, 17, 23)  # dark band left, not stretched
+    assert pm.pixel(960, 540) == (255, 255, 255)  # the page, centred
+    box = slides.find_words(1, "Hello")
+    assert box is not None and box[0] > 240  # word box shifted by the 240 px band
+
+
+# --- OCR highlight matching (preview_06: 3 of 5 boxes "not found") ------------------------------
+# Real Windows OCR readings of the preview frames: a row split into two OCR lines, "_" read with
+# spaces around it, and table pipes read as "I".
+
+
+def _w(text: str, x: int, y: int = 100) -> tuple[str, tuple[int, int, int, int]]:
+    return (text, (x, y, 12 * len(text), 22))
+
+
+def test_ocr_phrase_split_across_lines_on_one_row() -> None:
+    import ocr
+
+    lines = [[_w("(12482,", 13)], [_w("12482)", 110)], [_w("PS", 13, 140)]]
+    assert ocr.find_phrase(lines, "(12482, 12482)") == (13, 100, 169, 22)
+
+
+def test_ocr_phrase_with_spaced_underscore() -> None:
+    import ocr
+
+    lines = [[_w('"forged', 300), _w("_", 390), _w('approval"', 410), _w(",", 520)]]
+    box = ocr.find_phrase(lines, "forged_approval")
+    assert box is not None and box[0] == 300
+
+
+def test_ocr_phrase_with_pipes_read_as_i() -> None:
+    import ocr
+
+    words = ["Attack", "I", "Mode", "I", "Outcome", "I", "Blocked", "by", "I"]
+    x, line = 13, []
+    for t in words:
+        line.append(_w(t, x))
+        x += 12 * len(t) + 10
+    box = ocr.find_phrase([line], "Attack Mode Outcome Blocked by")
+    assert box is not None and box[0] == 13
+
+
+def test_ocr_phrase_still_rejects_other_text() -> None:
+    import ocr
+
+    lines = [[_w("applied=True", 13), _w("violations:", 200), _w("none", 350)]]
+    assert ocr.find_phrase(lines, "Attack Mode Outcome Blocked by") is None
+    assert ocr.find_phrase(lines, "applied=False") is None
+
+
+def test_code_caption_sits_bottom_right() -> None:
+    # preview_06: top-left covered the first terminal line once WT went fullscreen.
+    src = (ROOT / "scripts" / "demo" / "video" / "assemble.py").read_text(encoding="utf-8")
+    cap = src[src.index('f"cap_code_') :].split("vf = ", 1)[0]
+    assert "x=w-tw-40:y=h-th-40" in cap
+
+
+# --- A/V sync (preview_06 measured 2026-12-10: P2 phrase 0.10 s before its event; rendered video
+# 0.166 s shorter than the plan after 27 independently rounded pieces) -------------------------
+
+
+def test_anchor_mark_leads_the_phrase() -> None:
+    import assemble
+
+    words = [
+        {"w": w, "t": 1.0 + i * 0.4} for i, w in enumerate("the checker refuses it now".split())
+    ]
+    n = assemble.find_anchor(words, "refuses it")
+    assert assemble.anchor_time(words, "refuses it") == pytest.approx(n - assemble.ANCHOR_LEAD)
+    assert 0.15 <= assemble.ANCHOR_LEAD <= 0.3  # event painted ~0.1 s after its mark
+    assert assemble.anchor_time([{"w": "go", "t": 0.1}], "go") == 0.0  # never negative
+    assert assemble.HIGHLIGHT_DELAY < assemble.ANCHOR_LEAD  # a box shows before its phrase
+
+
+def test_piece_frames_do_not_drift() -> None:
+    import assemble
+
+    lens = [1.23, 0.5, 13.28, 4.2, 0.49, 4.5, 0.79, 0.99, 7.0, 1.29, 0.5] * 3
+    frames = assemble.piece_frames(lens, fps=30)
+    acc_plan, acc_frames = 0.0, 0
+    for planned, n in zip(lens, frames, strict=True):
+        acc_plan += planned
+        acc_frames += n
+        assert abs(acc_frames / 30 - acc_plan) <= 0.5 / 30 + 1e-9  # within half a frame, always
+    assert all(n >= 1 for n in frames)
+
+
+def test_every_piece_is_padded_then_cut_to_its_frames(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # preview_06: two hold pieces came out 3 and 1 frames short (tpad + fps rounding), so the
+    # video ran 0.133 s ahead of the narration. Every piece now gets a clone pad and an exact cut.
+    import assemble
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(assemble, "run_ff", lambda argv, work: calls.append(argv))
+    for p in (tl.Piece("a_p2", 14.68, 14.68, 1, "wait", hold=13.28),
+              tl.Piece("a_p2", 2.0, 6.0, 2, "wait")):  # fmt: skip
+        calls.clear()
+        assemble.render_piece(p, tmp_path / "x.mp4", tmp_path, [], None, n_frames=398)
+        argv = calls[0]
+        graph = argv[argv.index("-vf") + 1]
+        assert "tpad=stop_mode=clone:stop_duration=1" in graph.split(",")[-1] or graph.endswith(
+            "tpad=stop_mode=clone:stop_duration=1"
+        )
+        assert argv[argv.index("-frames:v") + 1] == "398"
+
+
+def test_timeline_anchor_at_slice_end_is_not_followed_by_the_hold() -> None:
+    # preview_06: "so no pull request was opened" (anchor i5_open_pr_zero, src 5.08) - the slice
+    # ended with the protect piece, the 7 s pad went after it, and the mark showed 7 s early.
+    segs = [
+        tl.Seg("c", 0.0, 3.29, "footage"),
+        tl.Seg("c", 3.29, 4.58, "footage"),
+        tl.Seg("c", 4.58, 5.08, "protect"),
+        tl.Seg("c", 5.08, 9.0, "wait"),
+    ]
+    plan = tl.plan_section(segs, [(1, 3.29, 10.0), (2, 5.08, 20.0)], 25.0)
+    assert plan.out_time("c", 3.29) == pytest.approx(10.0, abs=0.05)
+    assert plan.out_time("c", 5.08) == pytest.approx(20.0, abs=0.05)
+
+
+def test_ocr_box_waits_until_the_text_stops_moving() -> None:
+    # preview_06: the I5 output was still scrolling when the box was drawn (+0.15 s), so the box,
+    # located on a frame at +0.7 s, sat one row off (on the "surface" line, not the payload).
+    import assemble
+
+    row1, row2 = (239, 267, 328, 23), (239, 295, 328, 23)
+    probes = [(0.15, None), (0.3, row1), (0.5, row2), (0.8, row2), (1.2, row2), (1.6, row2)]
+    assert assemble.stable_box(probes) == (0.5, row2)
+    still = [(0.15, row2), (0.3, row2), (0.5, row2), (0.8, row2), (1.2, row2), (1.6, row2)]
+    assert assemble.stable_box(still) == (0.15, row2)  # static output: box at once
+    assert assemble.stable_box([(0.15, None), (0.3, None)]) is None
+    moving = [(0.15, row1), (0.8, row2)]
+    assert assemble.stable_box(moving) == (0.8, row2)  # never settles: the last place it was seen

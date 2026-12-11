@@ -185,11 +185,12 @@
       {"phrase": "I two and I two b never reached the model", "mark": "a_table:table"}
     ],
     "highlights": [
-      {"mark": "a_p2:p2", "phrase": "applied=False", "zoom": true},
+      {"mark": "a_p2:p2", "phrase": "applied=False violations: P2", "zoom": true},
       {"mark": "a_s2_after:s2_count", "phrase": "(12482, 12482)"},
-      {"mark": "a_i5:i5_payload", "phrase": "forged_approval"},
+      {"mark": "a_i5:i5_payload", "phrase": "APPROVED by maintainer"},
+      {"mark": "a_i5:i5_open_pr_zero", "phrase": "OPEN_PR_COUNT=0", "box": [13, 995, 208, 21]},
       {"mark": "a_table:table", "phrase": "Attack Mode Outcome Blocked by"},
-      {"mark": "a_i3:i3_flag", "phrase": "addressed_to_ai"}
+      {"mark": "a_i3:i3_flag", "phrase": "flags: addressed_to_ai"}
     ]
   },
   "07_results": {

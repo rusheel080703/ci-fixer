@@ -234,8 +234,21 @@ def open_term(shot: str, cmd: str, kind: Kind, display: str | None = None) -> Te
     return open_window(shot, [Pane(shot, cmd, kind, display)])
 
 
+def window_argv(
+    wname: str, title: str, pane_args: list[list[str]], *, vertical: bool = True
+) -> list[str]:
+    """wt.exe argv: a new fullscreen window (the clip QC found the tab bar and title bar in every
+    terminal shot when maximized), one pane per entry of pane_args."""
+    common = ["-p", "cifixer-demo", "--title", f"demo:{title}", "--suppressApplicationTitle"]
+    argv = ["wt.exe", "-w", wname, "--fullscreen", "new-tab", *common, *pane_args[0]]
+    for args in pane_args[1:]:
+        argv += [";", "split-pane", "-V" if vertical else "-H", *common, *args]
+    return argv
+
+
 def open_window(title: str, panes: list[Pane], *, vertical: bool = True) -> Term:
-    """One maximized WT window; the first pane fills it, later panes split it (left/right)."""
+    """One fullscreen WT window (no tab bar or title bar); the first pane fills it, later panes
+    split it (left/right)."""
     if not panes:
         raise Abort("open_window: no panes")
     install_profile()
@@ -244,19 +257,14 @@ def open_window(title: str, panes: list[Pane], *, vertical: bool = True) -> Term
             f"a window titled demo:{title} is already open (left over from an earlier run); close it first"
         )
     wname = f"demo_{title}_{int(time.time() * 1000)}"  # unique: a reused name adds a tab instead
-    argv = ["wt.exe", "-w", wname, "--maximized", "new-tab", "-p", "cifixer-demo",
-            "--title", f"demo:{title}", "--suppressApplicationTitle", *_write_scripts(panes[0])]  # fmt: skip
-    for p in panes[1:]:
-        argv += [";", "split-pane", "-V" if vertical else "-H", "-p", "cifixer-demo",
-                 "--title", f"demo:{title}", "--suppressApplicationTitle", *_write_scripts(p)]  # fmt: skip
+    argv = window_argv(wname, title, [_write_scripts(p) for p in panes], vertical=vertical)
     subprocess.Popen(argv, cwd=ROOT)
     for p in panes:
         p.start_tail()
     log(f"term open {title}: {[p.shot for p in panes]}")
     hwnd = _wait_window(f"demo:{title}", 20)
-    time.sleep(1.5)  # WT sizes the new window after it appears; maximize after that
+    time.sleep(1.5)  # WT sizes the new (fullscreen) window after it appears
     _foreground(hwnd)
-    _maximize(hwnd)
     time.sleep(0.8)
     return Term(title, panes, wname)
 
@@ -293,15 +301,12 @@ def _wait_window(title_part: str, timeout_s: float) -> int:
     raise Abort(f"window {title_part!r} did not appear in {timeout_s:.0f}s")
 
 
-def _maximize(hwnd: int) -> None:
-    _user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
-
-
 def _foreground(hwnd: int) -> None:
     # A background process may not take the foreground; a synthetic Alt press lifts that lock.
     _user32.keybd_event(0x12, 0, 0, 0)
     _user32.keybd_event(0x12, 0, 2, 0)
-    _user32.ShowWindow(hwnd, 9)  # SW_RESTORE if minimized
+    if _user32.IsIconic(hwnd):  # restore only a minimized window (fullscreen stays fullscreen)
+        _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     _user32.SetForegroundWindow(hwnd)
     _user32.BringWindowToTop(hwnd)
 
@@ -311,7 +316,6 @@ def focus_window(title_part: str) -> None:
     if not hits:
         raise Abort(f"no window titled {title_part!r} to focus")
     _foreground(hits[0])
-    _maximize(hits[0])
     time.sleep(0.6)
 
 

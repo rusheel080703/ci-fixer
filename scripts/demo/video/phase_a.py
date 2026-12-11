@@ -79,6 +79,28 @@ def shot_list(dry: bool) -> list[tuple[str, str]]:
     return shots
 
 
+def record_code(b: Browser) -> None:
+    """a_code: the code views, then the README Capability-to-Code Map table row by row."""
+    with Recorder("a_code") as rec:
+        for name in VIEWS:
+            path, _rng = render(name)
+            if name == "code_readme_c2c":
+                b.c2c_view(path, rec, name, per_row=2.0)
+            else:
+                b.code_view(path, rec, name, hold=7.0)
+        backdrop(b)
+        time.sleep(0.5)
+        rec.mark("end")
+
+
+def run_code_only() -> None:
+    """--only-code: re-record a_code alone (read-only: renders repo files, no commands)."""
+    with Browser() as b:
+        backdrop(b)
+        record_code(b)
+        backdrop(b)
+
+
 def run(dry: bool) -> None:
     # Recorded first, so a run that aborts never leaves an older mode (e.g. "dry") in facts.json.
     update_facts(phase_a="running (dry)" if dry else "running (real)", aborted=None)
@@ -149,13 +171,7 @@ def run(dry: bool) -> None:
 
         term_shot("a_results", [Pane("a_results", RESULTS_CMD, "ps")], results_body, tail_s=5.0)
 
-        with Recorder("a_code") as rec:
-            for name in VIEWS:
-                path, rng = render(name)
-                b.code_view(path, rec, name, hold=7.0)
-            backdrop(b)
-            time.sleep(0.5)
-            rec.mark("end")
+        record_code(b)
 
     slides = sorted((ROOT / "docs" / "slides").glob("*.pdf"))
     if len(slides) == 1:
@@ -176,7 +192,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--only-code", action="store_true", help="re-record the a_code clip only")
     a = ap.parse_args()
+    if a.only_code:
+        return main_guard(run_code_only)
     if a.plan:
         for clip, cmd in shot_list(a.dry):
             Pane(clip, cmd, "ps")  # runs the secret guard

@@ -713,6 +713,43 @@ Failures and findings while building:
     - The I5 count is now its own marked line, `$n = @(Select-String ...).Count; "OPEN_PR_COUNT=$n"`. The `@()` keeps `.Count` defined when there are no matches; in Windows PowerShell 5.1 under strict mode, `$null.Count` throws. `facts.open_pr_count` reads only that line, and a missing line is an error, never a count. Tests use the real #57 line.
     - `phase_a` records `phase_a: running (real|dry)` and clears `aborted` when it starts. Before this, facts.json kept `"phase_a": "dry"` from the 14:29 dry run, because the real run (whose P2 refusal did run, see `logs/a_p2.log`) aborted before writing its flag.
     - `run_all.ps1`: a failing step stopped the transcript and exited, then the finally block called Stop-Transcript again (error at line 60). There is now one guarded `Stop-RunTranscript`, called from finally (`test_run_all_stops_the_transcript_once`; also checked in a real PS 5.1 process: exit code kept, no error).
+  - Second round, same evening (author: phase B abort, code views, full clip QC):
+    - Phase B abort, 16:26:50, "sandbox demo-a not ready":
+      - The log has no error and ends with `READY demo-a`. `wsl.exe bash -l <script>` returned 1 because the login shell's `~/.bash_logout` (`[ -x /usr/bin/clear_console ] && ...`, false) set the exit status. Reproduced: `bash -l` returned 1 and `bash` returned 0 on the same script.
+      - Fix: plain `bash` (openshell is /usr/bin/openshell), and `create_ready()` needs rc 0 plus an exact `READY <name>` line (the old substring check would also accept "NOT READY").
+      - Proof off-screen: `offscreen_create("demo-a")` OK in 3.9 s, `exec -- true` rc 0, delete rc 0, "No sandboxes found."
+    - a_code: the README C2C map was raw markdown cut off on the right, and the titles had scrolled away. Now:
+      - the README map is a real HTML table (11 rows, 5 columns, wrapped cells, 16 CSS px = 20 screen px at Edge's 1.25 scale) with rows highlighted one by one;
+      - code views show the range plus 3 context lines at 17 CSS px under a pinned title, and ranges taller than the screen scroll to their end;
+      - `phase_a.py --only-code` re-records the clip.
+    - Clip QC (all 9 clips: ffprobe specs, PNG frames at start, middle, end and every mark, all looked at):
+      - every terminal clip had the Windows Terminal tab bar (rows 0-29 grey (46,46,46), in the file itself) and PowerShell's long real prompt after the command; SAR and DAR were unset.
+      - Fixes: WT `--fullscreen` (`term.window_argv`, no re-maximize), a short `prompt` function in `term_run.ps1`, `-vf setsar=1` in the recorder and `setsar=1` in assembly, and slides letterboxed on #0d1117 if not 16:9 (`slides.letterbox`).
+      - After re-recording phase A: all clips 1920x1080, 30 fps, SAR 1:1, DAR 16:9; no frame with a tab bar or black edge; every expected line visible at its mark.
+    - preview_06 found three assembly bugs:
+      - OCR matching missed a row split into two OCR lines, "forged _ approval", and table pipes read as "I". `ocr.find_phrase` now merges same-row lines and scores a compact form (difflib, no rapidfuzz). Three highlight phrases were made specific so they land on the intended line.
+      - `timeline._fit` held the first frame of a slice with no wait. After the P2 anchor that froze the pre-paint mark frame for 13.3 s, with the zoom on an empty area. It now holds the end of the first protected piece (or the last frame).
+      - The step caption moved to the bottom-right (it covered the first line of fullscreen terminal text).
+    - Result: `data/demo/video/preview_06.mp4`, 1:08 (67.97 s), 1920x1080, 30 fps, SAR 1:1, with AAC audio and all 5 highlight boxes; contact sheet `data/demo/video/contact/preview_06_sheet.png`. Non-Docker suite 1101 passed, 8 skipped; ruff clean; preflight 15/15.
+  - A/V sync (author: "audio and video feel out of sync in preview_06"; systematic-debugging, assemble.py only, no re-recording):
+    - Measured. For each anchor, the phrase's spoken time comes from the edge-tts word timings through the plan's audio items, and the event's on-screen time is the first preview frame (OCR at 10 fps) showing the event text.
+      - Fixed offsets: none. Both streams start at 0.000 s with equal length. edge-tts word times vs speech onsets (silencedetect, 37 words after a pause): median +0.016 s, range -0.10 to +0.14 s, so no bias to correct.
+      - Before the fix: P2 -0.10 s (phrase before its event); i5_payload +0.10, table +0.10.
+    - Causes:
+      - Each mark was placed exactly on its phrase, but a mark is the moment the line reached the pane log, and the screen paints it about 0.1 s later.
+      - Pieces were rounded to whole frames independently: rendered video 0.166 s shorter than the plan over 27 pieces. In addition, two hold pieces came out 3 and 1 frames short (tpad/fps rounding).
+      - `timeline._fit` could put the padding hold after the last piece of a slice that ends at an anchor, so that anchor's mark showed `pad` seconds early (i5_open_pr_zero 7 s before "so no pull request was opened").
+    - Fixes (TDD; each test red first):
+      - `ANCHOR_LEAD = 0.25` s: marks are placed before their phrase (`anchor_time`).
+      - `HIGHLIGHT_DELAY = 0.15` s.
+      - `piece_frames`: cumulative rounding, plus a clone pad and a `-frames:v` cut in `render_piece`. Rendered minus planned is now +0.001 s.
+      - Hold placement: never after the last piece of a slice that ends at an anchor; the hold goes before the anchor's own footage window (`ends_at_anchor`).
+      - OCR boxes use `stable_box`: probes at +0.15 to +1.6 s, and the first box still in place 0.6 s later. The I5 output was still scrolling, so the payload box had sat one row off.
+      - `OPEN_PR_COUNT=0`: Windows OCR never reads that line (full frame, 2x upscale, inverted, cropped strip). Its box is fixed in sections.json (`[13, 995, 208, 21]`, measured from the frame). Known limitation: valid only while the a_i5 layout is unchanged (fullscreen WT, same font, same fixed trace file).
+      - Tests: `test_anchor_mark_leads_the_phrase`, `test_piece_frames_do_not_drift`, `test_every_piece_is_padded_then_cut_to_its_frames`, `test_timeline_anchor_at_slice_end_is_not_followed_by_the_hold`, `test_ocr_box_waits_until_the_text_stops_moving`.
+    - Result, preview_06 (spoken minus shown, 0.1 s sampling): p2 +0.15, i5_payload +0.25, i5_open_pr_zero +0.05, i3_record +0.25, table +0.25 s. All within 0 to +0.3 s, never before. Frames at each anchored word: `data/demo/video/contact/sync_06/`.
+    - Also fixed: `test_offscreen_create_runs_without_a_login_shell` had written "off-screen: create sandbox demo-a" lines into the real run_all.log (16:57-17:27; run_all was not running). It now patches `log`.
+    - Checks: non-Docker suite 1106 passed, 8 skipped; ruff check and format pass.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)

@@ -3,8 +3,8 @@
     .venv-video\\Scripts\\python.exe scripts\\demo\\video\\slides.py docs\\slides\\<deck>.pdf
 
 Writes data/demo/video/slides/pNN.png and pNN.words.json ([{"w", "x", "y", "w_", "h"}] in output
-pixels), so a highlight can target an exact word on a slide. A page that is not 16:9 (within 1%)
-aborts rather than being stretched."""
+pixels), so a highlight can target an exact word on a slide. A page that is not 16:9 is scaled to
+fit and centred on the dark background (letterbox/pillarbox), never stretched; word boxes follow."""
 
 from __future__ import annotations
 
@@ -12,10 +12,17 @@ import json
 import sys
 from pathlib import Path
 
-from common import OUT, Abort
+from common import OUT
 
 SLIDES = OUT / "slides"
 W, H = 1920, 1080
+BACKGROUND = (13, 17, 23)  # #0d1117, the code views' background
+
+
+def letterbox(page_w: float, page_h: float) -> tuple[float, int, int]:
+    """(scale, x offset, y offset) that fits a page into W x H without stretching, centred."""
+    s = min(W / page_w, H / page_h)
+    return s, round((W - page_w * s) / 2), round((H - page_h * s) / 2)
 
 
 def render_pdf(pdf: Path) -> int:
@@ -25,13 +32,18 @@ def render_pdf(pdf: Path) -> int:
     doc = fitz.open(pdf)
     for i, page in enumerate(doc, 1):
         r = page.rect
-        if abs((r.width / r.height) / (W / H) - 1) > 0.01:
-            raise Abort(f"{pdf.name} page {i}: {r.width:.0f}x{r.height:.0f} is not 16:9")
-        sx, sy = W / r.width, H / r.height
-        page.get_pixmap(matrix=fitz.Matrix(sx, sy), alpha=False).save(SLIDES / f"p{i:02d}.png")
+        s, ox, oy = letterbox(r.width, r.height)
+        pix = page.get_pixmap(matrix=fitz.Matrix(s, s), alpha=False)
+        if (pix.width, pix.height) != (W, H):
+            frame = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, W, H), False)
+            frame.set_rect(frame.irect, BACKGROUND)
+            pix.set_origin(ox, oy)
+            frame.copy(pix, pix.irect)
+            pix = frame
+        pix.save(SLIDES / f"p{i:02d}.png")
         words = [
-            {"w": w[4], "x": round(w[0] * sx), "y": round(w[1] * sy),
-             "w_": round((w[2] - w[0]) * sx), "h": round((w[3] - w[1]) * sy)}
+            {"w": w[4], "x": round(w[0] * s) + ox, "y": round(w[1] * s) + oy,
+             "w_": round((w[2] - w[0]) * s), "h": round((w[3] - w[1]) * s)}
             for w in page.get_text("words")
         ]  # fmt: skip
         (SLIDES / f"p{i:02d}.words.json").write_text(json.dumps(words), encoding="utf-8")

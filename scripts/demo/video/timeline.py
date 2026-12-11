@@ -91,8 +91,10 @@ def classify(clip: str, start: float, end: float, marks: list[dict]) -> list[Seg
     return segs
 
 
-def _fit(segs: list[Seg], target: float) -> tuple[list[Piece], float]:
-    """Pieces for segs fitting `target` seconds; returns (pieces, overflow seconds)."""
+def _fit(segs: list[Seg], target: float, ends_at_anchor: bool = False) -> tuple[list[Piece], float]:
+    """Pieces for segs fitting `target` seconds; returns (pieces, overflow seconds).
+    ends_at_anchor: the slice's last source time is an anchored mark, so the padding hold must
+    not come after the last piece (the mark would show `pad` seconds before its phrase)."""
     best: tuple[list[Piece], float] | None = None
     for sf in FOOTAGE_SPEEDS:
         for sw in WAIT_SPEEDS:
@@ -104,12 +106,29 @@ def _fit(segs: list[Seg], target: float) -> tuple[list[Piece], float]:
             if total <= target + 1e-6:
                 pad = target - total
                 if pad > 1e-3 and pieces:
-                    # Hold inside the last wait (so footage plays straight into the anchor);
-                    # with no wait, hold the first frame.
+                    # Hold inside the last wait (so footage plays straight into the anchor).
+                    # With no wait, hold the end of the first protected piece (its key line is
+                    # fully on screen), else the last frame; never the first frame, which is the
+                    # anchor's own frame, captured before the line was painted (preview_06).
                     waits = [k for k, p in enumerate(pieces) if p.kind == "wait"]
-                    k = waits[-1] + 1 if waits else 0
-                    at = pieces[k - 1].t1 if k else pieces[0].t0
-                    ref = pieces[k - 1] if k else pieces[0]
+                    protects = [k for k, p in enumerate(pieces) if p.kind == "protect"]
+                    if waits:
+                        k = waits[-1] + 1
+                    elif protects:
+                        k = protects[0] + 1
+                    else:
+                        k = len(pieces)
+                    if ends_at_anchor and k >= len(pieces):
+                        # Before the anchor's own footage window (the last piece), holding the
+                        # frame where it starts, so the mark still lands on its phrase
+                        # (preview_06: i5_open_pr_zero showed 7 s early).
+                        k = len(pieces) - 1
+                    if k == 0:
+                        ref = pieces[0]
+                        at = ref.t0
+                    else:
+                        ref = pieces[k - 1]
+                        at = ref.t1
                     pieces.insert(k, Piece(ref.clip, at, at, 1, "wait", hold=pad))
                 return pieces, 0.0
             best = (pieces, total - target)
@@ -152,9 +171,10 @@ def plan_section(
     if segs:
         points.append((len(segs) - 1, segs[-1].t1, narration))
     plan = Plan()
-    for (i0, t0, n0), (i1, t1, n1) in zip(points, points[1:], strict=False):
+    last = len(points) - 2
+    for j, ((i0, t0, n0), (i1, t1, n1)) in enumerate(zip(points, points[1:], strict=False)):
         part = _slice(segs, i0, t0, i1, t1)
-        pieces, overflow = _fit(part, n1 - n0)
+        pieces, overflow = _fit(part, n1 - n0, ends_at_anchor=j < last)
         plan.pieces += pieces
         if n1 > n0:
             plan.audio.append(("say", n0, n1))
