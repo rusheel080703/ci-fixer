@@ -144,3 +144,14 @@ def test_no_llm_import_in_approval() -> None:
     for p in (REPO / "src" / "cifixer" / "approval").rglob("*.py"):
         src = p.read_text(encoding="utf-8")
         assert not re.search(r"^\s*(from|import)\s+(cifixer\.agent|openai)\b", src, re.M), p
+
+
+def test_run_page_referrer_policy_keeps_the_form_origin(client: TestClient) -> None:
+    # Demo prep, 2026-12-10: `no-referrer` made Edge/Chromium send `Origin: null` on the form POST,
+    # which this service refuses (test_form_post_foreign_origin_403), so every web-form decision
+    # failed in the browser with a raw 403 JSON page. `same-origin` sends the real origin to this
+    # service and still no referrer to other sites (the PR link keeps rel="noreferrer").
+    for path in ("/runs/r1", "/approvals/r1"):
+        html = client.get(path).text
+        assert '<meta name="referrer" content="same-origin">' in html
+        assert 'content="no-referrer"' not in html

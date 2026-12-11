@@ -785,6 +785,16 @@ Failures and findings while building:
       - Ctrl+C: `main_guard` records `aborted: "interrupted (Ctrl+C)"`. `phase_b.run_with_cleanup` runs `cleanup_after_abort` on any abort, crash or Ctrl+C: pkill this run's resume/runner in WSL, delete demo-a/demo-b, stop the Windows followers. The approvals row and checkpoint are kept.
       - Tests: `test_cut_marks_remove_a_span_from_the_footage`, `test_cue_is_a_wav_alarm_and_a_banner`, `test_tour_blocks_clicks_and_opens_sections_by_script`, `test_wait_human_cuts_banner_and_returns_to_the_run_page`, `test_main_guard_records_ctrl_c`, `test_phase_b_cleans_up_after_any_abort`.
     - Checks: non-Docker suite 1117 passed, 8 skipped; ruff check and format pass.
+  - Bug found during demo prep: web-form decisions failed in Edge (author chose fix A).
+    - Cause: `src/cifixer/approval/templates/run_page.html` set `<meta name="referrer" content="no-referrer">`. Chromium (Edge) then sends `Origin: null` on the form POST, and the service, which accepts only its own origin (M4 D11), refused it with 403 `{"detail":"cross-origin form post refused"}`, shown as raw JSON. The unit tests posted without an Origin header, so they never saw it.
+    - Fix: `same-origin`. The real origin is sent to the service; other sites still get no referrer, and the PR link keeps rel="noreferrer". The server-side origin check is unchanged (`Origin: null` is still refused, `test_form_post_foreign_origin_403`).
+    - Test: `test_run_page_referrer_policy_keeps_the_form_origin` (RED then GREEN).
+    - End-to-end check: `scripts/demo/video/check_form_e2e.py` runs an isolated second approval service on :8799 (temporary SQLite with two fake requests, throwaway HMAC key, no Telegram poller, no trace, no executor) and clicks in headless Edge:
+      - Before the fix: Origin 'null', both POSTs 403, raw JSON page, rows still pending (FAIL).
+      - After the fix: Origin 'http://127.0.0.1:8799', both POSTs 200 with "Recorded: reject/approve for ...", rows `reject` via web with the note and `approve` via web (PASS).
+      - The real host DB and the running :8701 service were not touched.
+    - C2C map: `scripts/c2c_lines.py` output matches the README (12 rows, 0 differences), so no update.
+    - Checks: non-Docker suite 1118 passed, 8 skipped; ruff check and format pass.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)
