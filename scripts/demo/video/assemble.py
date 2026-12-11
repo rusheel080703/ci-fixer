@@ -40,6 +40,7 @@ ANCHOR_LEAD = 0.25
 # A cut (human decision) starts this long before its mark: the banner is painted a few frames
 # after the mark is stamped (12 banner frames survived in final.mp4, 2026-12-10).
 CUT_LEAD = 0.5
+PROTECT_SPANS: list[dict[str, Any]] = []  # from sections.json "_protect" (set in main)
 HIGHLIGHT_DELAY = 0.15
 CAP_WAITS = "Waits sped up; nothing staged"
 CAP_VOICE = "Narration: AI voice (edge-tts) reading the author's script"
@@ -131,6 +132,13 @@ def anchor_mark_time(clip: str, label: str) -> float:
     return tl.visible_time(m["marks"], mark_time(m, label))
 
 
+def anchor_source_time(a: dict[str, Any]) -> float:
+    """Source time an anchor lands on: its mark (when visible) plus an optional "offset" in seconds,
+    for an event that comes a known time after its mark (the Telegram window: +14.3 s)."""
+    clip, label = a["mark"].split(":", 1)
+    return anchor_mark_time(clip, label) + float(a.get("offset", 0.0))
+
+
 def build_segments(spec: dict[str, Any]) -> list[tl.Seg]:
     segs: list[tl.Seg] = []
     for ref in spec["clips"]:
@@ -151,8 +159,12 @@ def build_segments(spec: dict[str, Any]) -> list[tl.Seg]:
         if b <= a:
             raise Abort(f"clip {ref['clip']}: empty range {ref}")
         cuts = [(c0 - CUT_LEAD, c1) for c0, c1 in tl.cut_ranges(m["marks"])]
+        # "_protect" spans (sections.json): measured source spans with no mark of their own that
+        # must play at 1x, e.g. the Telegram window; classify protects (t - 0.5, t + hold).
+        extra = [{"label": "_protect", "t": p["t0"] + 0.5, "protect": True, "hold": p["t1"] - p["t0"] - 0.5}
+                 for p in PROTECT_SPANS if p["clip"] == ref["clip"]]  # fmt: skip
         for x, y in tl.split_range(a, b, cuts):  # cut spans never play
-            segs += tl.classify(ref["clip"], x, y, m["marks"])
+            segs += tl.classify(ref["clip"], x, y, m["marks"] + extra)
     return segs
 
 
@@ -385,8 +397,8 @@ def assemble_section(key: str, spec: dict[str, Any], words: list[dict[str, Any]]
     narr = probe_duration(mp3)
     anchors = []
     for a in spec.get("anchors", []):
-        clip, label = a["mark"].split(":", 1)
-        t = anchor_mark_time(clip, label)
+        clip = a["mark"].split(":", 1)[0]
+        t = anchor_source_time(a)
         anchors.append((seg_index(segs, clip, t), t, anchor_time(words, a["phrase"])))
     plan = tl.plan_section(segs, anchors, narr)
     # Highlights -> (piece-local windows)
@@ -474,6 +486,7 @@ def main() -> int:
         picked = json.loads((a.out / "picked.json").read_text(encoding="utf-8"))
         words = json.loads((a.out / "words.json").read_text(encoding="utf-8"))
         spec_all = json.loads(a.sections.read_text(encoding="utf-8"))
+        PROTECT_SPANS[:] = spec_all.get("_protect", [])
         outs = []
         for i, (_slot, key) in enumerate(picked):
             if key not in spec_all:

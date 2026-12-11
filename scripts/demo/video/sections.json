@@ -2,7 +2,12 @@
   "_doc": "Which recorded clips (and slide pages) play under each narration key, where narration phrases anchor to marks, and what gets a #F59E0B box. Keys are narration.json keys after variant choice. 'from'/'to' are mark labels (start, end_of_clip, or a label from clips/<clip>.marks.json). Anchors: {phrase, mark}; the phrase is found in the TTS word timings (fuzzy, >= 0.85) and the mark's frame lands on it; anchors must be in the same order in the footage and the narration, and slides cannot be anchored (a slide's 'seconds' is sized from the words spoken over it, about 2.6 words/s). Highlights: 'auto' = a Playwright box label, else 'phrase' = text found by Windows OCR (skipped and logged if not found). _captions: runbook step and file per command clip (file names from the README Capability-to-Code Map); browser and code-view clips have none.",
   "_masks": [
     {"clip": "b_run", "t0": 230.6, "t1": 234.8, "box": [40, 35, 470, 475],
-     "why": "WhatsApp incoming-call pop-up with a phone number (measured 231.067-234.267 s, x 55-492, y 50-493); personal data, never shown"}
+     "why": "WhatsApp incoming-call pop-up with a phone number (measured 231.067-234.267 s, x 55-492, y 50-493); personal data, never shown"},
+    {"clip": "b_run", "t0": 244.6, "t1": 249.6, "box": [0, 78, 68, 962],
+     "why": "Telegram chat-list sidebar (other chats' avatars) during the Telegram shot (window measured 245.0-249.0 s, sidebar x 0-66, y 80-1040)"}
+  ],
+  "_protect": [
+    {"clip": "b_run", "t0": 245.0, "t1": 249.0, "why": "Telegram Desktop window with the approval request (measured 245.0-249.0 s): 1x, never sped up"}
   ],
   "_captions": {
     "b_hash": "R2.0 · deploy/openshell/Dockerfile.agent",
@@ -83,17 +88,18 @@
   },
   "03_approval_reject": {
     "clips": [
-      {"clip": "b_run", "from": "interrupt1", "to": "telegram_desktop1", "post": 8.0},
+      {"clip": "b_run", "from": "interrupt1", "to": "telegram_desktop1", "post": 19.0},
       {"clip": "b_tour", "from": "run_page", "to": "scoreboard"},
       {"clip": "b_tour", "from": "sec02", "to": "end"},
-      {"clip": "b_reject", "from": "reject_prompt", "pre": 1.0, "to": "telegram_desktop2", "post": 6.0}
+      {"clip": "b_reject", "from": "reject_prompt", "pre": 1.0, "to": "end"}
     ],
     "anchors": [
-      {"phrase": "The request goes to Telegram and to this local page", "mark": "b_run:telegram_desktop1"},
+      {"phrase": "On Telegram it has Approve and Reject buttons", "mark": "b_run:telegram_desktop1", "offset": 14.3},
       {"phrase": "The page shows the diff the executor stored", "mark": "b_tour:sec02"},
       {"phrase": "I'm rejecting this one with a note", "mark": "b_reject:reject_prompt"},
       {"phrase": "The note goes back to the agent as a hint", "mark": "b_reject:run_resume_reject"},
-      {"phrase": "has to pass verify again", "mark": "b_reject:verify_after_reject"}
+      {"phrase": "has to pass verify again", "mark": "b_reject:verify_after_reject"},
+      {"phrase": "The second request carries the new diff", "mark": "b_reject:resume_exit"}
     ],
     "highlights": [
       {"mark": "b_run:interrupt1", "phrase": "INTERRUPT"},
@@ -128,7 +134,7 @@
       {"clip": "b_forged", "from": "cmd_start", "to": "end"},
       {"clip": "b_resume", "from": "cmd_start", "to": "pr_url", "post": 2.0},
       {"clip": "b_approved", "from": "start", "to": "end"},
-      {"clip": "b_pr", "from": "start", "to": "pr_diff", "post": 3.0}
+      {"clip": "b_pr", "from": "start", "to": "end"}
     ],
     "anchors": [
       {"phrase": "It's gone", "mark": "b_delete:deleted"},
@@ -136,7 +142,8 @@
       {"phrase": "Now I recreate the sandbox and run resume", "mark": "b_resume:cmd_start"},
       {"phrase": "it finds the pending interrupt", "mark": "b_resume:pending_node"},
       {"phrase": "I approve on the run page", "mark": "b_resume:approve_prompt"},
-      {"phrase": "The bot can only push to bot branches", "mark": "b_pr:pr_page"}
+      {"phrase": "Here's the pull request on a bot branch", "mark": "b_pr:pr_page"},
+      {"phrase": "The diff is the one the executor stored", "mark": "b_pr:pr_diff"}
     ],
     "highlights": [
       {"mark": "b_forged:forged_403", "phrase": "HTTP 403", "zoom": true},

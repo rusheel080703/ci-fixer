@@ -1096,3 +1096,44 @@ def test_sections_mask_the_whatsapp_popup() -> None:
     assert m and m[0]["t0"] <= 231.067 and m[0]["t1"] >= 234.267  # measured span
     x, y, w, h = m[0]["box"]
     assert x <= 55 and y <= 50 and x + w >= 492 and y + h >= 493  # measured pop-up extent
+
+
+def test_anchor_offset_from_its_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The Telegram window comes up 14.3 s after telegram_desktop1 is stamped (the mark is set before
+    # waiting for the message; measured 245.2 s vs 230.9 s in b_run), so a phrase about the window
+    # anchors to mark + offset.
+    import assemble
+
+    marks = {"clip": "b_run", "duration": 253.2,
+             "marks": [{"label": "telegram_desktop1", "t": 230.9, "protect": True}]}  # fmt: skip
+    monkeypatch.setattr(assemble, "load_marks", lambda clip: marks)
+    a = {"phrase": "x", "mark": "b_run:telegram_desktop1", "offset": 14.3}
+    assert assemble.anchor_source_time(a) == pytest.approx(245.2)
+    assert assemble.anchor_source_time({"phrase": "x", "mark": "b_run:telegram_desktop1"}) == 230.9
+
+
+def test_protect_span_plays_the_telegram_window_at_1x(monkeypatch: pytest.MonkeyPatch) -> None:
+    # final.mp4 polish: the Telegram window (b_run 245.0-249.0 s) had no mark of its own, so it fell
+    # in a wait span and played at 4x (about 1 s). A "_protect" span keeps it at 1x.
+    import assemble
+
+    marks = {"clip": "b_run", "duration": 253.2,
+             "marks": [{"label": "interrupt1", "t": 230.7}, {"label": "telegram_desktop1", "t": 230.9, "protect": True},
+                       {"label": "end", "t": 253.0}]}  # fmt: skip
+    monkeypatch.setattr(assemble, "load_marks", lambda clip: marks)
+    monkeypatch.setattr(assemble, "PROTECT_SPANS", [{"clip": "b_run", "t0": 245.0, "t1": 249.0}])
+    segs = assemble.build_segments(
+        {"clips": [{"clip": "b_run", "from": "interrupt1", "to": "end"}]}
+    )
+    covered = [
+        s for s in segs if s.kind == "protect" and s.t0 <= 245.0 + 1e-6 and s.t1 >= 249.0 - 1e-6
+    ]
+    assert covered, [(s.t0, s.t1, s.kind) for s in segs]
+
+
+def test_sections_protect_the_telegram_window() -> None:
+    import json
+
+    spec = json.loads(SECTIONS.read_text(encoding="utf-8"))
+    p = [x for x in spec["_protect"] if x["clip"] == "b_run"]
+    assert p and p[0]["t0"] <= 245.0 and p[0]["t1"] >= 249.0

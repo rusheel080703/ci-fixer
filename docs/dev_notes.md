@@ -812,6 +812,24 @@ Failures and findings while building:
     - final.mp4 (`data/demo/video/final.mp4`): 7:19.9, H.264 1920x1080, 30 fps, SAR 1:1, DAR 16:9, AAC 48 kHz mono.
       - Every measured anchor: spoken minus shown +0.00 to +0.25 s.
       - Page, slide and hash anchors were checked by eye in `contact/qa/`. A 2 s OCR scan found no banner, raw JSON, confirmation page or secret. Contact sheets per section are in `contact/`.
+  - Polish pass (author; assembly only, no recording, no model calls; narration re-synthesized with edge-tts):
+    - Narration additions:
+      - 03_approval_reject: Telegram buttons; the second request with the new diff.
+      - 04: the PR on a bot branch and the stored diff.
+      - 08: what each README row gives.
+      - Checked against the data: the approved diff (patch e2ddf0e7, request "replaced") and PR #1's diff both add `# Handle empty input to avoid IndexError on lines[0]` and `# Handle empty string to avoid IndexError on src_txt[-1]`. That is two comments, so "the comment" became "the comments" in both sentences. The Telegram message has Approve/Reject buttons. The README map has 3 features, 5 guardrails, attacks, harness and deployment, with file, line range and function columns.
+    - Found while placing them:
+      - The Telegram window in b_run is at 245.0-249.0 s, 14.3 s after `telegram_desktop1` (the mark is set before waiting for the message). The previous trim (`telegram_desktop1` + 8 s) had cut it, so the earlier QA statement "both Telegram shots show the message" was wrong; it was checked on the raw clip, not on final.mp4.
+      - The second Telegram window shot was not captured: facts say `telegram_desktop2: shown`, but b_reject shows only Telegram's notification toast in the corner (about 115-122 s) behind the terminal. Open bug for any future recording.
+    - Changes:
+      - Anchors accept `offset` (`assemble.anchor_source_time`): "On Telegram it has Approve and Reject buttons" lands on the window. The second-request sentence is over the end of b_reject (`#131 approval_request patch e2ddf0e70fc6` plus the Telegram toast). The 04 sentences anchor to b_pr pr_page and pr_diff (the diff page shows the comment lines).
+      - `_protect` spans play a measured span at 1x (the Telegram window had played at 4x).
+      - `_masks` now also covers the Telegram chat-list sidebar during the window (x 0-68, y 78-1040).
+      - Tests: `test_anchor_offset_from_its_mark`, `test_protect_span_plays_the_telegram_window_at_1x`, `test_sections_protect_the_telegram_window`.
+    - Result, final.mp4: 7:35.7, H.264 1920x1080, 30 fps, SAR 1:1, DAR 16:9, AAC 48 kHz.
+      - Silence inserted: 46.8 s total (03_verify 1.3, 03_approval 16.2, 04 18.1, 05 7.0, 06 1.1, 08 3.1), was about 58 s.
+      - Every measured anchor +0.00 to +0.25 s.
+      - 0 banner frames (13,672 checked); OCR scan 0 issues. The pop-up/sidebar pixel hits are the zoomed highlight boxes (403, P2, S2), checked by eye.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)
