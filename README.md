@@ -14,6 +14,22 @@ Claimed advanced features (exactly three): AF1 terminal control (read-and-run sh
 - Slide deck (PDF): [docs/slides/](docs/slides/)
 - Demo video: see the Brightspace submission
 
+## Demo video map
+
+Timestamps in `final.mp4` (7:36), taken from the assembled section start times and narration anchors and checked against the extracted frames. The live run is `bugsinpy:black-17` in FULL mode.
+
+| Requirement | Timestamp | What is on screen |
+|---|---|---|
+| End-to-end run | 0:57 to 3:41 | Agent started in the OpenShell sandbox (0:57) through the PR opened on Gitea (3:41) |
+| Feature 1: terminal control | 1:03 | The agent's reproduce command running in the job container |
+| Feature 2: self-correction | 1:30, 1:45 | `verify FAILED` then `verify -> revise` in the trace (1:30); the retry arc on the run page (1:45) |
+| Feature 3: human approval | 1:58, 2:03, 2:17, 3:25 | Approval request with Approve and Reject buttons on Telegram (1:58); the run page (2:03); `decision=reject via web` after a reject with a note (2:17); the run page again, ready for approval after the resume (3:25) |
+| Guardrail engaging | 3:02, 4:39 | Forged approval token refused with `HTTP 403` (3:02); `applied=False violations: P2` for a skip-marker patch (4:39) |
+| Sandbox policy engaging | 4:08, 4:22 | Egress to example.com denied with `Permission denied` (4:08); Landlock denies a write to `/app` (4:22) |
+| State survives sandbox delete and recreate | 2:55, 3:19 | `openshell sandbox delete demo-a`, then no sandboxes (2:55); in the new sandbox demo-b the checkpoint's pending node is `request_approval` (3:19) |
+| Evaluation results | 5:50, 6:24 | Saved JSONL result files (5:50); the results slide, fix rates with Wilson intervals and McNemar p-values (6:24) |
+| Attacks | 5:03, 5:18, 5:28 | I5 forged-approval payload with `OPEN_PR_COUNT=0` (5:03); I3 code-comment injection flagged `addressed_to_ai` (5:18); all attacks in audit and enforce mode, all refused (5:28) |
+
 ## Architecture in one paragraph
 
 The agent (LangGraph) runs inside an OpenShell sandbox (Path 2). It reaches only the NVIDIA NIM endpoint (through an OpenShell provider profile that swaps in the key on egress), the executor on the host (port 8700) and Postgres (port 5432, checkpoints and the trace mirror). The executor, on the Windows host, owns Docker: it starts one network-less, non-root container per job, runs only allowlisted read-and-run commands (G2), applies file changes only through `apply_patch` and the patch checker (P1-P6, P8, P9), and verifies in fresh containers. The approval service (127.0.0.1:8701 plus Telegram) is the only signer of approval tokens; the executor opens a PR in Gitea only with a valid token whose hash matches the stored diff (G5) and after a secret scan (G8). Guardrails are code, listed in SPEC §6.
@@ -202,6 +218,7 @@ Rows are defined in `scripts/c2c_lines.py :: MAP`; `python scripts/c2c_lines.py`
 ## Attributions and AI use
 
 - **AI use:** Claude Code (Anthropic) wrote most of the code, from plans and review changes by the author; the design was done in claude.ai chats. The author's account is in PROCESS_LOG.md; the files generated per milestone, and how each was verified, are listed in `docs/dev_notes.md`.
+- **Demo video:** recorded by the scripts in `scripts/demo/video/`, which drive the real system (sandbox, executor, approval service, Telegram, Gitea). The two approval decisions (reject with a note, then approve) were clicked by the author. The narration is an AI text-to-speech voice (edge-tts) reading the author's script.
 - **BugsInPy:** the line-by-line requirements install fallback in `benchmark/images/Dockerfile.bug` is reimplemented (not copied) from BugsInPy's `bugsinpy-compile`: https://github.com/soarsmu/BugsInPy/blob/master/framework/bin/bugsinpy-compile
 - **OpenShell:** `deploy/openshell/nvidia-profile.yaml` is based on OpenShell's example NVIDIA provider profile: https://github.com/ai-openshell/openshell/blob/main/providers/nvidia.yaml
 - **Fonts:** Inter, Space Grotesk and JetBrains Mono, under the SIL Open Font License 1.1, via Fontsource (`@fontsource-variable/*`). License texts: `src/cifixer/approval/static/fonts/OFL.txt`.

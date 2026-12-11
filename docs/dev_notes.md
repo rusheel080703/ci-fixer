@@ -831,6 +831,11 @@ Failures and findings while building:
       - Every measured anchor +0.00 to +0.25 s.
       - 0 banner frames (13,672 checked); OCR scan 0 issues. The pop-up/sidebar pixel hits are the zoomed highlight boxes (403, P2, S2), checked by eye.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
+  - Final submission pass, 2026-12-10 (author request):
+    - The slides PDF and `docs/plans/demo_video_pipeline.md` were already committed in e06d67f.
+    - README: a "Demo video map" table and a demo-video line in "Attributions and AI use". Times come from the section start times (ffprobe on `sections/*.mp4`: 0.00, 46.87, 88.53, 109.93, 163.37, 237.47, 271.60, 339.70, 425.50 s) plus the anchor times. Each was checked on a frame extracted from final.mp4. Two were moved after the frame check: the reject decision is on screen at 2:17, not 2:14 (at 2:14 the run page is still playing at 8x); the results slide appears at 6:24, while the anchor at 5:50 shows the saved JSONL files.
+    - `scripts/c2c_lines.py` rerun: 12 rows, identical to the README map.
+    - Secret scan over 68e04d3..HEAD (no gitleaks or trufflehog on this machine): no `.env` or `.env.approval` secret value appears in the history. The G8 patterns flag 3 lines, all false positives: `VARIANT_KEY`/`PLAIN_KEY` regex constants, and an 18-character fake `nvapi-` string in a guard test (it does not match the real key). No phone numbers or email addresses on added lines.
 
 ### AI-generated code (Claude Code, Opus 5.5)
 
