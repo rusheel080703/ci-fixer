@@ -15,6 +15,7 @@ import argparse
 import re
 import sys
 import time
+from pathlib import Path
 
 import facts as fx
 import hostdb
@@ -77,6 +78,31 @@ def shot_list(dry: bool) -> list[tuple[str, str]]:
     shots += [("a_i3", I3_CMD), ("a_i5", I5_CMD), ("a_table", TABLE_CMD), ("a_r3f", R3F_CMD),
               ("a_results", RESULTS_CMD)]  # fmt: skip
     return shots
+
+
+PHASE_A_CLIPS = (
+    "a_s2",
+    "a_p2",
+    "a_s2_after",
+    "a_i3",
+    "a_i5",
+    "a_table",
+    "a_r3f",
+    "a_results",
+    "a_code",
+)
+
+
+def phase_a_missing(clips: Path, slides: Path, facts: dict) -> list[str]:
+    """What a finished real phase A must have left; [] means run_all may skip it."""
+    missing = [] if facts.get("phase_a") == "done" else ["facts.phase_a != done"]
+    for c in PHASE_A_CLIPS:
+        for suffix in (".mkv", ".marks.json"):
+            if not (clips / f"{c}{suffix}").exists():
+                missing.append(f"clips/{c}{suffix}")
+    if not any(slides.glob("p*.png")):
+        missing.append("slides/p*.png")
+    return missing
 
 
 def record_code(b: Browser) -> None:
@@ -193,7 +219,15 @@ def main() -> int:
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--only-code", action="store_true", help="re-record the a_code clip only")
+    ap.add_argument("--check-done", action="store_true",
+                    help="exit 0 if phase A's clips and slides are all present (run_all -SkipPhaseA)")  # fmt: skip
     a = ap.parse_args()
+    if a.check_done:
+        from common import CLIPS, OUT, read_facts
+
+        missing = phase_a_missing(CLIPS, OUT / "slides", read_facts())
+        print("phase A complete" if not missing else f"phase A incomplete: {missing}")
+        return 0 if not missing else 1
     if a.only_code:
         return main_guard(run_code_only)
     if a.plan:

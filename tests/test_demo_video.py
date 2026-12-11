@@ -668,7 +668,7 @@ def test_terminal_window_is_fullscreen() -> None:
 
 def test_runner_sets_the_short_prompt() -> None:
     src = (ROOT / "scripts" / "demo" / "video" / "term_run.ps1").read_text(encoding="utf-8")
-    assert "function global:prompt" in src and "PS D:\...\ci-fixer>" in src
+    assert "function global:prompt" in src and r"PS D:\...\ci-fixer>" in src
 
 
 def test_recorder_and_assembly_write_square_pixels() -> None:
@@ -841,3 +841,89 @@ def test_ocr_box_waits_until_the_text_stops_moving() -> None:
     assert assemble.stable_box([(0.15, None), (0.3, None)]) is None
     moving = [(0.15, row1), (0.8, row2)]
     assert assemble.stable_box(moving) == (0.8, row2)  # never settles: the last place it was seen
+
+
+# --- phase B crash 2026-12-10 18:02:09: SetWindowPos failed (error 1400) and killed the live run --
+
+
+def test_tg_window_passes_pointer_sized_handles() -> None:
+    # Without argtypes ctypes passed HWND_TOPMOST (-1) as a 32-bit int: ERROR_INVALID_WINDOW_HANDLE.
+    from ctypes import wintypes
+
+    import tg_window
+
+    assert tg_window._user32.SetWindowPos.argtypes[:2] == [wintypes.HWND, wintypes.HWND]
+    assert tg_window._user32.ShowWindow.argtypes[0] is wintypes.HWND
+
+
+def test_telegram_on_camera_failure_is_only_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    import phase_b
+
+    logged: list[str] = []
+    facts: list[dict] = []
+    monkeypatch.setattr(phase_b, "log", logged.append)
+    monkeypatch.setattr(phase_b, "update_facts", lambda **kv: facts.append(kv))
+    monkeypatch.setattr(phase_b.time, "sleep", lambda s: None)
+    monkeypatch.setattr(phase_b.hostdb, "telegram_ids", lambda run_id: [7])
+    monkeypatch.setattr(phase_b.tg_window, "find", lambda: 18285516)
+
+    def boom(hwnd: int, seconds: float) -> None:
+        raise OSError("SetWindowPos failed for window 18285516")
+
+    monkeypatch.setattr(phase_b.tg_window, "show_on_top", boom)
+
+    class Rec:
+        def mark(self, *a: object, **kw: object) -> None:
+            pass
+
+    phase_b.telegram_on_camera("demo-black-17-FULL-20261211T015722Z", 1, Rec())  # must not raise
+    assert any("WARNING" in m and "Telegram" in m for m in logged)
+    assert facts and "skipped" in str(facts[-1].get("telegram_desktop1"))
+
+
+def test_main_guard_records_any_crash(monkeypatch: pytest.MonkeyPatch) -> None:
+    import common
+
+    facts: list[dict] = []
+    monkeypatch.setattr(common, "update_facts", lambda **kv: facts.append(kv))
+    monkeypatch.setattr(common, "log", lambda msg: None)
+
+    def crash() -> None:
+        raise OSError("SetWindowPos failed for window 18285516")
+
+    with pytest.raises(OSError):
+        common.main_guard(crash)
+    assert facts and facts[-1]["aborted"] == "OSError: SetWindowPos failed for window 18285516"
+
+
+def test_phase_b_clears_a_stale_abort_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    import phase_b
+
+    calls: list[dict] = []
+    monkeypatch.setattr(phase_b, "update_facts", lambda **kv: calls.append(kv))
+
+    def stop() -> None:
+        raise Abort("stop here")
+
+    monkeypatch.setattr(phase_b, "check_i5", stop)
+    with pytest.raises(Abort):
+        phase_b.run()
+    assert calls and calls[0] == {"phase_b": "running", "aborted": None}
+
+
+def test_phase_a_complete_lists_what_is_missing(tmp_path: Path) -> None:
+    import phase_a
+
+    clips, slides = tmp_path / "clips", tmp_path / "slides"
+    clips.mkdir()
+    slides.mkdir()
+    for c in phase_a.PHASE_A_CLIPS:
+        (clips / f"{c}.mkv").write_bytes(b"x")
+        (clips / f"{c}.marks.json").write_text("{}", encoding="utf-8")
+    (slides / "p01.png").write_bytes(b"x")
+    assert phase_a.phase_a_missing(clips, slides, {"phase_a": "done"}) == []
+    (clips / "a_i5.mkv").unlink()
+    assert phase_a.phase_a_missing(clips, slides, {"phase_a": "done"}) == ["clips/a_i5.mkv"]
+    assert "facts.phase_a != done" in phase_a.phase_a_missing(
+        clips, slides, {"phase_a": "running (real)"}
+    )

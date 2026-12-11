@@ -103,13 +103,21 @@ def ffmpeg_bin(name: str = "ffmpeg") -> str:
 
 
 def main_guard(fn: Any) -> int:
-    """Run a phase entry point; an Abort prints its reason and exits 2."""
+    """Run a phase entry point; an Abort prints its reason and exits 2. Any other exception is
+    logged with its traceback and recorded in facts.json ("aborted") before it propagates, so a
+    crash is never reported as a clean stop (2026-12-10 18:02:09: OSError left "aborted": null)."""
     try:
         fn()
     except Abort as exc:
         log(f"ABORT: {exc}")
         update_facts(aborted=str(exc))
         return 2
+    except Exception as exc:
+        import traceback
+
+        log(f"CRASH: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+        update_facts(aborted=f"{type(exc).__name__}: {exc}")
+        raise
     return 0
 
 

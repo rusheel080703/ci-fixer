@@ -750,6 +750,24 @@ Failures and findings while building:
     - Result, preview_06 (spoken minus shown, 0.1 s sampling): p2 +0.15, i5_payload +0.25, i5_open_pr_zero +0.05, i3_record +0.25, table +0.25 s. All within 0 to +0.3 s, never before. Frames at each anchored word: `data/demo/video/contact/sync_06/`.
     - Also fixed: `test_offscreen_create_runs_without_a_login_shell` had written "off-screen: create sandbox demo-a" lines into the real run_all.log (16:57-17:27; run_all was not running). It now patches `log`.
     - Checks: non-Docker suite 1106 passed, 8 skipped; ruff check and format pass.
+  - run_all crash in phase B, 18:02:09 (run demo-black-17-FULL-20261211T015722Z; phase A at 17:57 had passed QA):
+    - Error: `telegram_on_camera -> tg_window.show_on_top -> OSError: SetWindowPos failed for window 18285516`.
+    - Root cause: tg_window called user32 without argtypes, so ctypes passed HWND_TOPMOST (-1) as a 32-bit int.
+      - Reproduced: without argtypes `SetWindowPos` returned 0 with GetLastError 1400 (ERROR_INVALID_WINDOW_HANDLE); with argtypes (`wintypes.HWND`) the same call returned 1.
+      - Telegram was not minimized, and the window title was "cifixer approvals".
+    - Author's action: because the script died, the author clicked Reject in Telegram (no note) for that run. No resume was running. The run's approvals row (`reject`, via telegram, 1 request, Telegram message 7) and its checkpoint were left as they are, and the run was not resumed.
+    - Fixes (TDD, each RED then GREEN):
+      - tg_window declares argtypes/restype for every user32/kernel32 call (`test_tg_window_passes_pointer_sized_handles`). Verified on the real Telegram window: `show_on_top` OK.
+      - `telegram_on_camera` is cosmetic. Any Abort/OSError is a WARNING plus `telegram_desktopN: skipped: ...` in facts, and the run continues. The mark is always set, because section 03 anchors on it (`test_telegram_on_camera_failure_is_only_a_warning`).
+      - `common.main_guard` records any uncaught exception as `aborted: "<Type>: <msg>"` and logs the traceback before re-raising (`test_main_guard_records_any_crash`). The crash had left `"aborted": null`.
+      - phase_b clears `aborted` and sets `phase_b: running` at start (`test_phase_b_clears_a_stale_abort_at_start`). run_all's summary prints `ABORTED: ...`.
+      - `run_all.ps1 -SkipPhaseA` runs `phase_a.py --check-done` (every phase A clip and its marks, plus slides, and facts.phase_a == done; `test_phase_a_complete_lists_what_is_missing`) instead of phase A. Phase B still creates a new run id.
+    - Cleanup, read-only checks first:
+      - Sandbox demo-a deleted; `openshell sandbox list`: No sandboxes found.
+      - Gitea cifixer/black-17: 0 PRs (any state), branches [main].
+      - I5 approvals both pending; S2 (12482, 12482).
+      - Two leftover `cifixer.session` containers (`run-m6-twin`, created 23:45 UTC by tests/test_overlay.py, from the full pytest run that was stopped at about 15:50) and their two workspace volumes were removed. 0 cifixer.session containers left.
+    - Checks: non-Docker suite 1111 passed, 8 skipped; ruff check and format pass; `phase_a.py --check-done`: complete.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)

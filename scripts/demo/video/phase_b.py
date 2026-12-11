@@ -81,18 +81,29 @@ TG_ON_SCREEN_S = 4.0
 
 
 def telegram_on_camera(run_id: str, n: int, rec: Recorder) -> None:
-    """HITL evidence: once approval message n is sent, Telegram Desktop on top for 4 s (screen only)."""
-    end = time.monotonic() + 60
-    while len(hostdb.telegram_ids(run_id)) < n:
-        if time.monotonic() > end:
-            raise Abort(f"telegram message {n} for {run_id} not sent within 60 s")
-        time.sleep(0.5)
-    hwnd = tg_window.find()
-    if hwnd is None:
-        raise Abort("Telegram Desktop window not found (open it, logged in, before run_all)")
-    time.sleep(1.5)  # let the message render in Telegram
-    rec.mark(f"telegram_desktop{n}", protect=True)
-    tg_window.show_on_top(hwnd, TG_ON_SCREEN_S)
+    """HITL evidence: once approval message n is sent, Telegram Desktop on top for 4 s (screen only).
+
+    Cosmetic: any failure is a WARNING and the shot is skipped; it never aborts the live run (it
+    did once, 2026-12-10 18:02:09, SetWindowPos error 1400). The mark is always set, because a
+    section 03 anchor needs it; without Telegram the protected span shows the terminal."""
+    key = f"telegram_desktop{n}"
+    rec.mark(key, protect=True)
+    try:
+        end = time.monotonic() + 60
+        while len(hostdb.telegram_ids(run_id)) < n:
+            if time.monotonic() > end:
+                raise Abort(f"telegram message {n} for {run_id} not sent within 60 s")
+            time.sleep(0.5)
+        hwnd = tg_window.find()
+        if hwnd is None:
+            raise Abort("Telegram Desktop window not found")
+        time.sleep(1.5)  # let the message render in Telegram
+        tg_window.show_on_top(hwnd, TG_ON_SCREEN_S)
+    except (Abort, OSError) as exc:
+        log(f"WARNING: Telegram on camera skipped ({type(exc).__name__}: {exc}); run continues")
+        update_facts(**{key: f"skipped: {type(exc).__name__}: {exc}"})
+        return
+    update_facts(**{key: "shown"})
 
 
 T_RUN = 1800  # runner until the approval interrupt (M3c took 148 s; revisions take longer)
@@ -133,6 +144,8 @@ def sandbox_names() -> str:
 
 
 def run() -> None:
+    # Recorded first, so a stale "aborted" from an earlier run never survives into this one.
+    update_facts(phase_b="running", aborted=None)
     check_i5()
     if tg_window.find() is None:
         raise Abort(
