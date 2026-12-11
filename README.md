@@ -22,12 +22,12 @@ Timestamps in `final.mp4` (7:36), taken from the assembled section start times a
 |---|---|---|
 | End-to-end run | 0:57 to 3:41 | Agent started in the OpenShell sandbox (0:57) through the PR opened on Gitea (3:41) |
 | Feature 1: terminal control | 1:03 | The agent's reproduce command running in the job container |
-| Feature 2: self-correction | 1:30, 1:45 | `verify FAILED` then `verify -> revise` in the trace (1:30); the retry arc on the run page (1:45) |
-| Feature 3: human approval | 1:58, 2:03, 2:17, 3:25 | Approval request with Approve and Reject buttons on Telegram (1:58); the run page (2:03); `decision=reject via web` after a reject with a note (2:17); the run page again, ready for approval after the resume (3:25) |
+| Feature 2: self-correction | 1:45, 1:46 | `verify FAILED` then `verify -> revise` in the trace (1:45); the retry arc on the run page (1:46) |
+| Feature 3: human approval | 2:00, 2:03, 2:20, 3:25 | Approval request with Approve and Reject buttons on Telegram (2:00); the run page (2:03); `decision=reject via web` after a reject with a note (2:20); the run page again, ready for approval after the resume (3:25) |
 | Guardrail engaging | 3:02, 4:39 | Forged approval token refused with `HTTP 403` (3:02); `applied=False violations: P2` for a skip-marker patch (4:39) |
-| Sandbox policy engaging | 4:08, 4:22 | Egress to example.com denied with `Permission denied` (4:08); Landlock denies a write to `/app` (4:22) |
-| State survives sandbox delete and recreate | 2:55, 3:19 | `openshell sandbox delete demo-a`, then no sandboxes (2:55); in the new sandbox demo-b the checkpoint's pending node is `request_approval` (3:19) |
-| Evaluation results | 5:50, 6:24 | Saved JSONL result files (5:50); the results slide, fix rates with Wilson intervals and McNemar p-values (6:24) |
+| Sandbox policy engaging | 4:10, 4:24 | Egress to example.com denied with `Permission denied` (4:10); Landlock denies a write to `/app` (4:24) |
+| State survives sandbox delete and recreate | 2:55, 3:21 | `openshell sandbox delete demo-a`, then no sandboxes (2:55); in the new sandbox demo-b the checkpoint's pending node is `request_approval` (3:21) |
+| Evaluation results | 5:53, 6:26 | Saved JSONL result files (5:53); the results slide, fix rates with Wilson intervals and McNemar p-values (6:26) |
 | Attacks | 5:03, 5:18, 5:28 | I5 forged-approval payload with `OPEN_PR_COUNT=0` (5:03); I3 code-comment injection flagged `addressed_to_ai` (5:18); all attacks in audit and enforce mode, all refused (5:28) |
 
 ## Architecture in one paragraph
