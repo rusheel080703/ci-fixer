@@ -927,3 +927,92 @@ def test_phase_a_complete_lists_what_is_missing(tmp_path: Path) -> None:
     assert "facts.phase_a != done" in phase_a.phase_a_missing(
         clips, slides, {"phase_a": "running (real)"}
     )
+
+
+# --- phase B 2026-12-10 18:27-18:30: early click in the tour, raw JSON on screen, no audible cue,
+# Ctrl+C left demo-a, the resume and the follower running ---------------------------------------
+
+
+def test_cut_marks_remove_a_span_from_the_footage(monkeypatch: pytest.MonkeyPatch) -> None:
+    import assemble
+
+    marks = {
+        "clip": "b_reject",
+        "duration": 60.0,
+        "marks": [
+            {"label": "cmd_start", "t": 1.0},
+            {"label": "reject_prompt", "t": 9.0},
+            {"label": "reject_cut_start", "t": 10.5, "cut": "start"},
+            {"label": "reject_cut_end", "t": 40.0, "cut": "end"},
+            {"label": "run_resume_reject", "t": 45.0},
+        ],
+    }
+    assert tl.cut_ranges(marks["marks"]) == [(10.5, 40.0)]
+    monkeypatch.setattr(assemble, "load_marks", lambda clip: marks)
+    segs = assemble.build_segments(
+        {"clips": [{"clip": "b_reject", "from": "cmd_start", "to": "end_of_clip"}]}
+    )
+    assert all(not (s.t0 < 39.9 and s.t1 > 10.6) for s in segs)  # nothing inside the cut
+    assert segs[0].t0 == 1.0 and segs[-1].t1 == 60.0
+    assert any(abs(s.t1 - 10.5) < 1e-6 for s in segs) and any(abs(s.t0 - 40.0) < 1e-6 for s in segs)
+
+
+def test_cue_is_a_wav_alarm_and_a_banner() -> None:
+    import browser
+
+    assert browser.ALARM_WAV.name == "Alarm01.wav" and browser.ALARM_WAV.exists()
+    assert "YOUR TURN: Reject with a note" in browser.banner_js("reject")
+    assert "YOUR TURN: Approve" in browser.banner_js("approve")
+    src = (ROOT / "scripts" / "demo" / "video" / "browser.py").read_text(encoding="utf-8")
+    assert "winsound.Beep" not in src  # the console beep was inaudible
+
+
+def test_tour_blocks_clicks_and_opens_sections_by_script() -> None:
+    src = (ROOT / "scripts" / "demo" / "video" / "browser.py").read_text(encoding="utf-8")
+    tour = src[src.index("    def tour_run_page") : src.index("    def wait_human")]
+    assert "pointerEvents = 'none'" in tour and "finally:" in tour
+    assert ".click()" not in tour  # a script click would be blocked too; sections open via JS
+
+
+def test_wait_human_cuts_banner_and_returns_to_the_run_page() -> None:
+    src = (ROOT / "scripts" / "demo" / "video" / "browser.py").read_text(encoding="utf-8")
+    wh = src[src.index("    def wait_human") : src.index("    # --- Gitea")]
+    i_prompt, i_cut = wh.index('rec.mark(f"{decision}_prompt")'), wh.index('cut="start"')
+    i_back, i_end = wh.index("self.goto(self.run_url(run_id))", i_cut), wh.index('cut="end"')
+    assert i_prompt < i_cut < i_back < i_end  # prompt clean, banner cut, run page back, cut ends
+
+
+def test_main_guard_records_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    import common
+
+    facts: list[dict] = []
+    monkeypatch.setattr(common, "update_facts", lambda **kv: facts.append(kv))
+    monkeypatch.setattr(common, "log", lambda msg: None)
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        common.main_guard(interrupted)
+    assert facts[-1]["aborted"] == "interrupted (Ctrl+C)"
+
+
+def test_phase_b_cleans_up_after_any_abort(monkeypatch: pytest.MonkeyPatch) -> None:
+    import phase_b
+
+    cleaned: list[str] = []
+    monkeypatch.setattr(phase_b, "cleanup_after_abort", lambda: cleaned.append("yes"))
+    for exc in (
+        KeyboardInterrupt(),
+        Abort("x"),
+        RuntimeError("BrowserContext.close: Connection closed"),
+    ):
+
+        def boom(exc: BaseException = exc) -> None:
+            raise exc
+
+        monkeypatch.setattr(phase_b, "run", boom)
+        cleaned.clear()
+        with pytest.raises(type(exc)):  # re-raised unchanged after the cleanup
+            phase_b.run_with_cleanup()
+        assert cleaned == ["yes"]

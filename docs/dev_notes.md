@@ -768,6 +768,23 @@ Failures and findings while building:
       - I5 approvals both pending; S2 (12482, 12482).
       - Two leftover `cifixer.session` containers (`run-m6-twin`, created 23:45 UTC by tests/test_overlay.py, from the full pytest run that was stopped at about 15:50) and their two workspace volumes were removed. 0 cifixer.session containers left.
     - Checks: non-Docker suite 1111 passed, 8 skipped; ruff check and format pass; `phase_a.py --check-done`: complete.
+  - Phase B, run demo-black-17-FULL-20261211T022231Z, stopped by the author's Ctrl+C at 18:30:56 ("BrowserContext.close: Connection closed"):
+    - Read-only findings:
+      - The approvals row is still `pending` (requested 02:26:21 UTC, Telegram message 8, no note, no decided_at/via, no pr_url).
+      - Audit after the request: telegram_notified, then `form_refused {"reason": "origin"}` at 02:28:35 UTC. That was the author's Approve click; the earlier click during the tour left no event.
+      - The trace ends at #100 run_end (first runner). The resume in demo-a never got a decision and never called open_pr.
+      - Gitea: 0 PRs, branches [main]. I5 approvals both pending; S2 (12482, 12482).
+      - Still running: WSL `openshell sandbox exec -n demo-a ... cifixer.agent.resume` (pid 180258), the Windows follower `tail_trace.py --follow` (9784/37484), and sandbox demo-a.
+    - Cleanup: the follower and the resume client were stopped and demo-a deleted. No sandboxes, no resume/runner/follower processes, 0 cifixer.session containers. The run was not resumed; its approvals row and checkpoint were left as they are.
+    - Why the form showed JSON: run_page.html sets `<meta name="referrer" content="no-referrer">`, so Edge (Chromium) sends `Origin: null` on the form POST. The service accepts only http://127.0.0.1:8701 and http://localhost:8701, so it refuses with 403 `{"detail":"cross-origin form post refused"}`, which Edge pretty-prints. Every web-form decision fails in Chromium for this reason; unit tests post without an Origin header, which is allowed. Not changed (author: do not change or restart the running approval service). Open item for the author.
+    - Fixes (TDD, each RED then GREEN):
+      - Cue: `winsound.Beep` (inaudible) replaced by a looping `C:\Windows\Media\Alarm01.wav` (PlaySound async) plus a bright banner ("YOUR TURN: Reject with a note" / "YOUR TURN: Approve"), from the cue until the decision lands.
+      - `wait_human`: the `{decision}_prompt` mark (clean controls, narration anchor) comes 1.5 s before `{decision}_cut_start`. After the decision lands, the alarm stops, the run page is reloaded (never the form's response page), and `{decision}_cut_end` is marked.
+      - `timeline.cut_ranges`/`split_range`: build_segments drops cut spans, so the banner, clicks and response page never reach the video.
+      - Tour: the page ignores clicks (`body.style.pointerEvents = 'none'`, restored in finally), and sections open by script instead of clicks. Checked in headless Edge: 3 sections open, a click during the tour is blocked, the banner renders.
+      - Ctrl+C: `main_guard` records `aborted: "interrupted (Ctrl+C)"`. `phase_b.run_with_cleanup` runs `cleanup_after_abort` on any abort, crash or Ctrl+C: pkill this run's resume/runner in WSL, delete demo-a/demo-b, stop the Windows followers. The approvals row and checkpoint are kept.
+      - Tests: `test_cut_marks_remove_a_span_from_the_footage`, `test_cue_is_a_wav_alarm_and_a_banner`, `test_tour_blocks_clicks_and_opens_sections_by_script`, `test_wait_human_cuts_banner_and_returns_to_the_run_page`, `test_main_guard_records_ctrl_c`, `test_phase_b_cleans_up_after_any_abort`.
+    - Checks: non-Docker suite 1117 passed, 8 skipped; ruff check and format pass.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)

@@ -140,7 +140,8 @@ def build_segments(spec: dict[str, Any]) -> list[tl.Seg]:
         )
         if b <= a:
             raise Abort(f"clip {ref['clip']}: empty range {ref}")
-        segs += tl.classify(ref["clip"], a, b, m["marks"])
+        for x, y in tl.split_range(a, b, tl.cut_ranges(m["marks"])):  # cut spans never play
+            segs += tl.classify(ref["clip"], x, y, m["marks"])
     return segs
 
 

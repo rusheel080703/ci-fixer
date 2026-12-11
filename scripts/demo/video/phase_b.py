@@ -378,6 +378,50 @@ def run() -> None:
     update_facts(phase_b="done")
 
 
+def cleanup_after_abort() -> None:
+    """Leave nothing running after an abort, Ctrl+C or crash (2026-12-10 18:30: demo-a, the
+    resume and the follower were left behind). Stops this run's resume/runner in WSL, deletes the
+    demo sandboxes and stops the Windows follower. The approvals row and the checkpoint are kept."""
+    import re as _re
+
+    rid = ""
+    try:
+        rid = demo_run_id()
+    except Abort:
+        rid = ""
+    if rid and not _re.fullmatch(r"demo-black-17-FULL-\d{8}T\d{6}Z", rid):
+        rid = ""
+    steps = [
+        ("wsl", f"pkill -f 'cifixer.agent.(resume|runner).*--run-id {rid}' || true" if rid else "true"),
+        ("wsl", "for s in demo-a demo-b; do openshell sandbox delete $s >/dev/null 2>&1 || true; done; openshell sandbox list"),
+    ]  # fmt: skip
+    for _kind, cmd in steps:
+        r = subprocess.run(["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-c", cmd],
+                           capture_output=True, text=True, timeout=300)  # fmt: skip
+        log(f"cleanup: {cmd.split(';')[0][:70]} -> {(r.stdout + r.stderr).strip()[-120:]}")
+    if rid:
+        ps = (
+            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "
+            rf"'tail_trace\.py.*{rid}' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
+        )
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", ps], capture_output=True, timeout=120
+        )
+        log(f"cleanup: stopped Windows followers for {rid}")
+
+
+def run_with_cleanup() -> None:
+    """phase B's entry point: any exit other than success (Abort, Ctrl+C, crash) cleans up first."""
+    try:
+        run()
+    except BaseException:
+        try:
+            cleanup_after_abort()
+        except Exception as exc:  # cleanup must not hide the original error; it is logged
+            log(f"WARNING: cleanup after abort failed: {type(exc).__name__}: {exc}")
+        raise
+
+
 def _log_lines(shot: str) -> list[str]:
     p = OUT / "logs" / f"{shot}.log"
     return read_log(p).splitlines()
@@ -404,7 +448,7 @@ def main() -> int:
                 Pane(shot, cmd, kind)  # type: ignore[arg-type]  # secret guard
             print(f"[{shot}] ({kind})\n  " + cmd.replace("\n", "\n  "))
         return 0
-    return main_guard(run)
+    return main_guard(run_with_cleanup)
 
 
 if __name__ == "__main__":

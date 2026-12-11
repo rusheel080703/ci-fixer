@@ -82,10 +82,40 @@ def set_clipboard(text: str) -> None:
     subprocess.run(["clip.exe"], input=text.encode("utf-16-le"), check=True)
 
 
+# The cue for the two human clicks (author, 2026-12-10: no beep was heard). A looping Windows
+# alarm through the normal audio output, from the moment the banner shows until the decision lands.
+ALARM_WAV = Path(r"C:\Windows\Media\Alarm01.wav")
+
+
+def alarm_start() -> None:
+    winsound.PlaySound(
+        str(ALARM_WAV), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP
+    )
+
+
+def alarm_stop() -> None:
+    winsound.PlaySound(None, winsound.SND_PURGE)
+
+
+BANNER_TEXT = {"reject": "YOUR TURN: Reject with a note", "approve": "YOUR TURN: Approve"}
+
+
+def banner_js(decision: str) -> str:
+    """A bright fixed banner at the top of the run page; shown only while waiting for the click
+    (the clip is cut from banner on to the reloaded run page, so it never reaches the video)."""
+    text = BANNER_TEXT[decision]
+    return (
+        "(() => { const b = document.createElement('div'); b.id = 'cifixer-your-turn';"
+        f" b.textContent = {text!r};"
+        " b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;"
+        "background:#F59E0B;color:#111;font:700 34px Segoe UI,sans-serif;text-align:center;"
+        "padding:18px 0;box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:none';"
+        " document.body.appendChild(b); })()"
+    )
+
+
 def alert(msg: str) -> None:
     log(f">>> {msg}")
-    for f in (880, 1320):
-        winsound.Beep(f, 250)
 
 
 class Browser:
@@ -143,19 +173,26 @@ class Browser:
         return f"{APPROVAL}/runs/{quote(run_id, safe='')}"
 
     def tour_run_page(self, run_id: str, rec: Recorder) -> None:
+        """Scripted tour; the page ignores clicks meanwhile (an early human click during the tour
+        on 2026-12-10 hit the reject controls), and sections are opened by script, not clicks."""
         self.goto(self.run_url(run_id), rec, "run_page")
-        for label, sel, summary, hold in TOUR:
-            if summary is not None:
-                s = self.page.locator(
-                    f"details.acc > summary:has(.acc-title:text-is('{summary}'))"
-                ).first
-                if s.count() == 0:
-                    raise Abort(f"run page: no section {summary!r}")
-                if s.locator("xpath=..").get_attribute("open") is None:
-                    s.click()
+        self.page.evaluate("document.body.style.pointerEvents = 'none'")
+        try:
+            for label, sel, summary, hold in TOUR:
+                if summary is not None:
+                    opened = self.page.evaluate(
+                        """t => { const s = [...document.querySelectorAll('details.acc > summary')]
+                                     .find(x => x.querySelector('.acc-title')?.textContent.trim() === t);
+                                 if (!s) return false; s.parentElement.open = true; return true; }""",
+                        summary,
+                    )
+                    if not opened:
+                        raise Abort(f"run page: no section {summary!r}")
                     time.sleep(0.6)
-            self.show(sel, rec, label, hold)
-        self.page.evaluate("window.scrollTo(0, 0)")
+                self.show(sel, rec, label, hold)
+            self.page.evaluate("window.scrollTo(0, 0)")
+        finally:
+            self.page.evaluate("document.body.style.pointerEvents = ''")
 
     def wait_human(
         self, run_id: str, decision: str, rec: Recorder, expect_requests: int,
@@ -170,7 +207,12 @@ class Browser:
         )  # fmt: skip
         sel = "section.hero" if decision == "approve" else "details.reject"
         _save_box(rec.name, f"{decision}_controls", self.box(sel))
-        rec.mark(f"{decision}_prompt")
+        rec.mark(f"{decision}_prompt")  # the controls, clean, before any cue (narration anchor)
+        time.sleep(1.5)
+        # From here to the reloaded run page is cut from the video: banner, clicks, typing, and the
+        # form's response page (the form answered with raw JSON once, 2026-12-10).
+        rec.mark(f"{decision}_cut_start", cut="start")
+        self.page.evaluate(banner_js(decision))
         if decision == "reject":
             set_clipboard(REJECT_NOTE)
             alert(
@@ -178,15 +220,21 @@ class Browser:
             )
         else:
             alert('Rusheel: click Approve now ("Approve and open PR" on the run page)')
-        end = time.monotonic() + timeout_s
-        while time.monotonic() < end:
-            row = hostdb.approval(run_id)
-            if row is not None and row.status != "pending":
-                rec.mark(f"{decision}_landed", status=row.status, via=row.decided_via)
-                break
-            time.sleep(0.5)
-        else:
-            raise Abort(f"no {decision} decision for {run_id} within {timeout_s:.0f}s")
+        alarm_start()
+        try:
+            end = time.monotonic() + timeout_s
+            while time.monotonic() < end:
+                row = hostdb.approval(run_id)
+                if row is not None and row.status != "pending":
+                    rec.mark(f"{decision}_landed", status=row.status, via=row.decided_via)
+                    break
+                time.sleep(0.5)
+            else:
+                raise Abort(f"no {decision} decision for {run_id} within {timeout_s:.0f}s")
+        finally:
+            alarm_stop()
+        self.goto(self.run_url(run_id))  # never leave the form's response page on screen
+        rec.mark(f"{decision}_cut_end", cut="end")
         check_i5()
         if row.status != decision:  # approvals.status holds the decision: approve | reject
             raise Abort(f"{run_id}: expected {decision}, got {row.status} via {row.decided_via}")

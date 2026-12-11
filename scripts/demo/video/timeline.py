@@ -60,6 +60,34 @@ def label(speed: int) -> str | None:
     return f"{speed}x" if speed >= 4 else None
 
 
+def cut_ranges(marks: list[dict]) -> list[tuple[float, float]]:
+    """(start, end) source spans to drop from the video: marks with "cut": "start" paired with
+    the next "cut": "end" (the human-decision wait: banner, clicks, the form's response page)."""
+    out: list[tuple[float, float]] = []
+    start: float | None = None
+    for m in sorted(marks, key=lambda m: float(m["t"])):
+        if m.get("cut") == "start" and start is None:
+            start = float(m["t"])
+        elif m.get("cut") == "end" and start is not None:
+            out.append((start, float(m["t"])))
+            start = None
+    return out
+
+
+def split_range(a: float, b: float, cuts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """[a, b] minus the cut spans."""
+    parts, x = [], a
+    for c0, c1 in sorted(cuts):
+        if c1 <= x or c0 >= b:
+            continue
+        if c0 > x:
+            parts.append((x, c0))
+        x = max(x, c1)
+    if x < b:
+        parts.append((x, b))
+    return [(p0, p1) for p0, p1 in parts if p1 - p0 > 1e-6]
+
+
 def classify(clip: str, start: float, end: float, marks: list[dict]) -> list[Seg]:
     """Split [start, end] of a clip into spans: protected marks hold PROTECT_HOLD (or the mark's
     `hold`) at 1x; other marks get a footage window; the rest is wait."""

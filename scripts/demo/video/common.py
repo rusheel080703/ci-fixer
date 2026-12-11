@@ -112,6 +112,10 @@ def main_guard(fn: Any) -> int:
         log(f"ABORT: {exc}")
         update_facts(aborted=str(exc))
         return 2
+    except KeyboardInterrupt:
+        log("ABORT: interrupted (Ctrl+C)")
+        update_facts(aborted="interrupted (Ctrl+C)")
+        raise
     except Exception as exc:
         import traceback
 
