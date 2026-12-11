@@ -55,7 +55,7 @@ MAP: tuple[Row, ...] = (
         (Ref("src/cifixer/executor/shell.py", "ShellSession.exec"),
          Ref("src/cifixer/executor/shell.py", "ShellSession._exec"),
          Ref("src/cifixer/agent/tools.py", "run_tool_loop")),
-        "Read-and-run shell session in the job container; the agent chooses its own commands"),
+        "Read-and-run shell session in the job container; the agent chooses its own commands (117 distinct exec sequences in 120 FULL runs, docs/eval_report.md 7.9)"),
     Row("Advanced Feature 2", "Multi-step planning with self-correction",
         (Ref("src/cifixer/agent/graph.py", "build_graph"),
          Ref("src/cifixer/agent/nodes/verify.py", "verify"),

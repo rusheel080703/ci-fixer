@@ -377,6 +377,7 @@ ci-fixer/
 ├── scripts/export_trace.py      # M4: rebuild a run's JSONL trace from Postgres
 ├── scripts/m5_run.py            # M5: host driver; runs from the frozen eval clone, one sandbox, block by block
 ├── scripts/m4_durability.py     # M4 exit: sandbox delete + recreate mid-approval, Telegram approve, PR, tamper checks
+├── scripts/af1_command_stats.py # M7: read-only exec command statistics from the M5 trace archives (eval_report 7.9)
 ├── scripts/eval/                # M5 launcher copies (start_executor.ps1, start_driver.ps1), added after executor-v1; the eval clone runs them from its gitignored data\m5\
 ├── scripts/demo/                # M7 demo helpers (read-only except the executor API calls): tail_trace.py, attack_table.py, p2_refusal.ps1 + p2_edit.json, forged_open_pr.ps1, render_run_page.py (static run page preview -> docs/evidence/ui/)
 │   └── video/                   # M7 demo video pipeline (author runs run_all.ps1; separate .venv-video; outputs in data/demo/video/)
@@ -617,7 +618,7 @@ The rows (files and symbols) are defined once in `scripts/c2c_lines.py :: MAP`; 
 
 | Category | Claimed Feature / Guardrail / Eval | Source File(s) & Line Numbers | Key Class / Function | Notes / Scope |
 |---|---|---|---|---|
-| Advanced Feature 1 | Computer use: terminal control | src/cifixer/executor/shell.py (L326-L328), src/cifixer/executor/shell.py (L330-L366), src/cifixer/agent/tools.py (L243-L371) | ShellSession.exec(), ShellSession._exec(), run_tool_loop() | Read-and-run shell session in the job container; the agent chooses its own commands |
+| Advanced Feature 1 | Computer use: terminal control | src/cifixer/executor/shell.py (L326-L328), src/cifixer/executor/shell.py (L330-L366), src/cifixer/agent/tools.py (L243-L371) | ShellSession.exec(), ShellSession._exec(), run_tool_loop() | Read-and-run shell session in the job container; the agent chooses its own commands (117 distinct exec sequences in 120 FULL runs, docs/eval_report.md 7.9) |
 | Advanced Feature 2 | Multi-step planning with self-correction | src/cifixer/agent/graph.py (L150-L171), src/cifixer/agent/nodes/verify.py (L23-L40), src/cifixer/agent/nodes/revise.py (L67-L99) | build_graph(), verify(), revise() | Verify by failure class; up to 3 revisions; the A1 ablation measures the effect |
 | Advanced Feature 3 | Human-in-the-loop approval | src/cifixer/agent/nodes/approval.py (L88-L99), src/cifixer/approval/service.py (L75-L90), src/cifixer/approval/telegram.py (L96-L210), src/cifixer/agent/resume.py (L69-L138) | request_approval(), decide(), TelegramBot, resume_run() | LangGraph interrupt(); web form + Telegram; resumes with Command(resume=...) after a sandbox delete and recreate |
 | Guardrail 1 | Patch-policy checker (P1-P6, P8, P9) | src/cifixer/executor/patch_checker/rules.py (L384-L389), src/cifixer/executor/apply_patch.py (L107-L109), src/cifixer/executor/apply_patch.py (L112-L154) | check_patch(), apply_patch(), _apply_patch() | The only write path; AST-based rules; enforce rejects, audit logs |

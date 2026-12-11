@@ -215,6 +215,24 @@ Tokens per FULL session (mean): 133704.517 in, 8057.650 out (median 118719.000 i
 | Not reproduced (3 runs per condition) | The provided failing test did not fail with the manifest's failure signature in the reproduce step (`stop_reason` `not_reproducible`) | Reproduction rule on the manifest's failure signature | 3 runs per condition |
 | Provider and executor errors (30 infra attempts) | A model request timed out or kept getting 429, the executor was unreachable, or the driver's 12-hour block timeout cut a run | Infra retries (at most 2 per run), model-alive check before each pass, resume from the Postgres trace mirror | Throttling cost wall time; one 4-hour outage (7.6) |
 
+### 7.9 Terminal control is model-chosen (AF1)
+
+Model-issued `exec` calls per scored run (the harness's own reproduce, verify and context-read commands excluded):
+
+| | FULL (120 runs) | A1 (120 runs) |
+|---|---|---|
+| exec calls per run: mean / median / min / max | 17.4 / 13.5 / 0 / 40 | 8.8 / 10 / 0 / 10 |
+| Distinct programs (argv[0]) | 25 | 15 |
+| Top 8 programs (calls) | cat 802, grep 415, sed 414, python 164, python3 105, find 79, pytest 38, ls 32 | cat 401, sed 228, grep 205, python 74, python3 48, find 37, pytest 30, ls 13 |
+| Distinct argv lists | 1007 | 611 |
+| Distinct exec sequences | 117 of 120 | 118 of 120 |
+| Runs sharing their exact sequence with another run | 5: thefuck-13 x3 (empty: not reproducible, no model command), thefuck-21 x2 | 3: thefuck-13 x3 (empty) |
+| Jobs whose 3 repeats used 3 different sequences | 38 of 39 | 39 of 39 |
+
+The agent picks each command from the previous command's output, within the G2 allowlist (`command_policy.evaluate_command()`). There is no fixed command sequence: across the 117 FULL runs where the model issued a command, only one pair of runs repeated the same sequence.
+
+Source: the scored runs in `evals/results/m5/FULL.jsonl` and `A1.jsonl`, read from the trace archives `evals/traces/m5/block1.tar.xz` to `block4.tar.xz` by `python scripts/af1_command_stats.py`. A call counts as model-issued when its `call_id` has the form `{node}-{n}-{tool call id}`. `reproduce-N`, `verify-N-R` and `patch-ctx-K` are code-issued. Refused calls count. With the code-issued calls included, FULL has 117 distinct sequences and A1 has 118, the same as above.
+
 ## 8. Threat model and guardrails
 
 Trust boundaries (SPEC §3):
