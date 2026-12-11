@@ -9,6 +9,10 @@
   "_protect": [
     {"clip": "b_run", "t0": 245.0, "t1": 249.0, "why": "Telegram Desktop window with the approval request (measured 245.0-249.0 s): 1x, never sped up"}
   ],
+  "_stills": [
+    {"clip": "a_results", "t0": 0.0, "t1": 4.033, "slide": 11,
+     "why": "a_results shows only an empty terminal and cursor until its text appears at 4.033 s (bright-pixel count 0 before, 337 at 4.033); held to fit the narration it was ~10.6 s of black at the start of 07. Slide 11 (Evaluation design) over exactly that span"}
+  ],
   "_captions": {
     "b_hash": "R2.0 · deploy/openshell/Dockerfile.agent",
     "b_run": "R2.2 + R2.3 · executor/shell.py + agent/graph.py",

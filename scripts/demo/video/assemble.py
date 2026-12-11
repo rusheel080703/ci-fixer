@@ -41,6 +41,7 @@ ANCHOR_LEAD = 0.25
 # after the mark is stamped (12 banner frames survived in final.mp4, 2026-12-10).
 CUT_LEAD = 0.5
 PROTECT_SPANS: list[dict[str, Any]] = []  # from sections.json "_protect" (set in main)
+STILLS: list[dict[str, Any]] = []  # from sections.json "_stills" (set in main)
 HIGHLIGHT_DELAY = 0.15
 CAP_WAITS = "Waits sped up; nothing staged"
 CAP_VOICE = "Narration: AI voice (edge-tts) reading the author's script"
@@ -325,6 +326,20 @@ def render_piece(
         chain.append(
             f"drawbox=x={x}:y={y}:w={w}:h={h}:color=0x0c0c0c:t=fill:enable='between(t,{a:.3f},{b:.3f})'"
         )
+    # Stills (sections.json "_stills"): a slide drawn over a clip span that has nothing to show, e.g.
+    # the near-black start of a_results (review 2026-12-10). Overlaid last, over captions and
+    # boxes, on the same frames: timing and length do not change.
+    still: tuple[str, float, float] | None = None
+    for st in STILLS:
+        if st["clip"] != p.clip or p.clip.startswith("slide:"):
+            continue
+        if p.hold:
+            if st["t0"] <= p.t0 < st["t1"]:
+                still = (f"p{int(st['slide']):02d}.png", 0.0, dur)
+        elif st["t0"] < p.t1 and st["t1"] > p.t0:
+            eff = (p.t1 - p.t0) / dur
+            still = (f"p{int(st['slide']):02d}.png", (max(st["t0"], p.t0) - p.t0) / eff,
+                     (min(st["t1"], p.t1) - p.t0) / eff)  # fmt: skip
     zooms = [h for h in hls if h[3]]
     for box, a, b, _ in hls:
         x, y, w, h = box
@@ -356,7 +371,12 @@ def render_piece(
         zx, zy, zw, zh = zoom_rect(box)
         vf = (f"{vf},split[m][z];[z]crop={zw}:{zh}:{zx}:{zy},scale=1920:1080[zz];"
               f"[m][zz]overlay=0:0:enable='between(t,{a:.2f},{b:.2f})'")  # fmt: skip
-    run_ff([*inp, "-filter_complex" if zooms else "-vf", vf, "-frames:v", str(n_frames), "-an", "-r", str(FPS),
+    if still:
+        png, a, b = still
+        inp += ["-loop", "1", "-i", str(OUT / "slides" / png)]
+        vf = (f"[0:v]{vf}[base];[1:v]scale=1920:1080,setsar=1,format=yuv420p[st];"
+              f"[base][st]overlay=0:0:shortest=0:enable='gte(t,{a:.3f})*lt(t,{b:.3f})'")  # fmt: skip
+    run_ff([*inp, "-filter_complex" if zooms or still else "-vf", vf, "-frames:v", str(n_frames), "-an", "-r", str(FPS),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(path)], work)  # fmt: skip
 
 
@@ -487,6 +507,7 @@ def main() -> int:
         words = json.loads((a.out / "words.json").read_text(encoding="utf-8"))
         spec_all = json.loads(a.sections.read_text(encoding="utf-8"))
         PROTECT_SPANS[:] = spec_all.get("_protect", [])
+        STILLS[:] = spec_all.get("_stills", [])
         outs = []
         for i, (_slot, key) in enumerate(picked):
             if key not in spec_all:

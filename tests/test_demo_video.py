@@ -1137,3 +1137,44 @@ def test_sections_protect_the_telegram_window() -> None:
     spec = json.loads(SECTIONS.read_text(encoding="utf-8"))
     p = [x for x in spec["_protect"] if x["clip"] == "b_run"]
     assert p and p[0]["t0"] <= 245.0 and p[0]["t1"] >= 249.0
+
+
+# --- final.mp4 review 2026-12-10: section 07 opened on ~10 s of near-black terminal (a_results
+# before its command line appears, held to fit the narration). A "_stills" entry shows a slide
+# over that clip span instead; frames are only drawn over, so timing and length never change. ---
+
+
+def test_still_replaces_its_clip_span_without_changing_frames(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import assemble
+
+    stills = [{"clip": "a_results", "t0": 0.0, "t1": 3.6, "slide": 11}]
+    monkeypatch.setattr(assemble, "STILLS", stills)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(assemble, "run_ff", lambda argv, work: calls.append(argv))
+    cap = "R7 · evals/report_tables.py"
+    held = tl.Piece("a_results", 3.087, 3.087, 1, "wait", hold=9.0)  # the dark frame, held
+    assemble.render_piece(held, tmp_path / "a.mp4", tmp_path, [], cap, n_frames=270)
+    argv = calls[-1]
+    assert str(Path("slides") / "p11.png") in " ".join(argv)
+    graph = argv[argv.index("-filter_complex") + 1]
+    assert "overlay=0:0" in graph and "gte(t,0.000)*lt(t,9.000)" in graph
+    assert graph.index("overlay=0:0") > graph.index("drawtext")  # the slide covers the caption too
+    assert argv[argv.index("-frames:v") + 1] == "270"  # same frame count: length unchanged
+    part = tl.Piece("a_results", 3.0, 4.5, 1, "footage")  # 1.5 s at 1x; slide until 3.6 s
+    assemble.render_piece(part, tmp_path / "b.mp4", tmp_path, [], None, n_frames=45)
+    assert "gte(t,0.000)*lt(t,0.600)" in calls[-1][calls[-1].index("-filter_complex") + 1]
+    after = tl.Piece("a_results", 3.6, 10.0, 1, "footage")
+    assemble.render_piece(after, tmp_path / "c.mp4", tmp_path, [], None, n_frames=192)
+    assert "p11.png" not in " ".join(calls[-1]) and "-vf" in calls[-1]
+
+
+def test_sections_still_covers_the_dark_start_of_a_results() -> None:
+    import json
+
+    spec = json.loads(SECTIONS.read_text(encoding="utf-8"))
+    s = [x for x in spec["_stills"] if x["clip"] == "a_results"]
+    # measured: a_results shows only an empty terminal until its text appears at 4.033 s (bright-pixel
+    # count 0 before, 337 then). A max-brightness probe said 3.600 s: that was the cursor blinking on.
+    assert s and s[0]["slide"] == 11 and s[0]["t0"] <= 0.0 and s[0]["t1"] == pytest.approx(4.033)
