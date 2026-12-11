@@ -37,6 +37,9 @@ FPS = 30
 # ANCHOR_LEAD before its phrase, so the phrase starts 0.05-0.25 s after the event is on screen;
 # highlight boxes appear HIGHLIGHT_DELAY after the mark, before the phrase.
 ANCHOR_LEAD = 0.25
+# A cut (human decision) starts this long before its mark: the banner is painted a few frames
+# after the mark is stamped (12 banner frames survived in final.mp4, 2026-12-10).
+CUT_LEAD = 0.5
 HIGHLIGHT_DELAY = 0.15
 CAP_WAITS = "Waits sped up; nothing staged"
 CAP_VOICE = "Narration: AI voice (edge-tts) reading the author's script"
@@ -121,6 +124,13 @@ def piece_frames(out_lens: list[float], fps: int = FPS) -> list[int]:
     return frames
 
 
+def anchor_mark_time(clip: str, label: str) -> float:
+    """A mark's time for anchors and highlights: when its event is actually visible (a line that
+    arrived behind the browser counts from back_to_terminal; timeline.visible_time)."""
+    m = load_marks(clip)
+    return tl.visible_time(m["marks"], mark_time(m, label))
+
+
 def build_segments(spec: dict[str, Any]) -> list[tl.Seg]:
     segs: list[tl.Seg] = []
     for ref in spec["clips"]:
@@ -140,7 +150,8 @@ def build_segments(spec: dict[str, Any]) -> list[tl.Seg]:
         )
         if b <= a:
             raise Abort(f"clip {ref['clip']}: empty range {ref}")
-        for x, y in tl.split_range(a, b, tl.cut_ranges(m["marks"])):  # cut spans never play
+        cuts = [(c0 - CUT_LEAD, c1) for c0, c1 in tl.cut_ranges(m["marks"])]
+        for x, y in tl.split_range(a, b, cuts):  # cut spans never play
             segs += tl.classify(ref["clip"], x, y, m["marks"])
     return segs
 
@@ -258,6 +269,7 @@ def render_piece(
     hls: list[tuple[Box, float, float, bool]],
     caption: str | None = None,
     n_frames: int | None = None,
+    masks: list[dict[str, Any]] | None = None,
 ) -> None:
     """hls: (box, local start, local end, zoom) in this piece's own output time. n_frames: the
     exact frame count (piece_frames); the piece is cut to it, so pieces never drift."""
@@ -281,6 +293,26 @@ def render_piece(
         inp = ["-ss", f"{p.t0:.3f}", "-t", f"{p.t1 - p.t0:.3f}", "-i", str(CLIPS / f"{p.clip}.mkv")]
         base = f"setpts=(PTS-STARTPTS)/{eff:.6f},fps=30"
     chain = [base, "scale=1920:1080,setsar=1,format=yuv420p"]
+    # Masks (sections.json "_masks"): a solid box over something that must never be shown, e.g. the
+    # WhatsApp call pop-up with a phone number in b_run (QA 2026-12-10). Drawn on the frame itself,
+    # under highlights and captions.
+    for m in masks or []:
+        if m["clip"] != p.clip:
+            continue
+        if p.hold:
+            if not m["t0"] <= p.t0 <= m["t1"]:
+                continue
+            a, b = 0.0, dur
+        else:
+            if not (m["t0"] < p.t1 and m["t1"] > p.t0):
+                continue
+            eff = (p.t1 - p.t0) / dur
+            a = (max(m["t0"], p.t0) - p.t0) / eff
+            b = (min(m["t1"], p.t1) - p.t0) / eff
+        x, y, w, h = m["box"]
+        chain.append(
+            f"drawbox=x={x}:y={y}:w={w}:h={h}:color=0x0c0c0c:t=fill:enable='between(t,{a:.3f},{b:.3f})'"
+        )
     zooms = [h for h in hls if h[3]]
     for box, a, b, _ in hls:
         x, y, w, h = box
@@ -345,7 +377,8 @@ def build_audio(plan: tl.Plan, mp3: Path, path: Path, work: Path) -> None:
 
 def assemble_section(key: str, spec: dict[str, Any], words: list[dict[str, Any]], mp3: Path,
                      work: Path, first: bool, last: bool,
-                     captions: dict[str, str] | None = None) -> Path:  # fmt: skip
+                     captions: dict[str, str] | None = None,
+                     masks: list[dict[str, Any]] | None = None) -> Path:  # fmt: skip
     sw = work / "work" / key
     sw.mkdir(parents=True, exist_ok=True)
     segs = build_segments(spec)
@@ -353,14 +386,14 @@ def assemble_section(key: str, spec: dict[str, Any], words: list[dict[str, Any]]
     anchors = []
     for a in spec.get("anchors", []):
         clip, label = a["mark"].split(":", 1)
-        t = mark_time(load_marks(clip), label)
+        t = anchor_mark_time(clip, label)
         anchors.append((seg_index(segs, clip, t), t, anchor_time(words, a["phrase"])))
     plan = tl.plan_section(segs, anchors, narr)
     # Highlights -> (piece-local windows)
     hl_out: list[tuple[Box, float, float, bool]] = []
     for h in spec.get("highlights", []):
         clip, label = h["mark"].split(":", 1)
-        t = mark_time(load_marks(clip), label) if not clip.startswith("slide:") else 0.0
+        t = anchor_mark_time(clip, label) if not clip.startswith("slide:") else 0.0
         o = plan.out_time(clip, t)
         if o is None:
             log(f"highlight {h['mark']}: not in the cut; skipped")
@@ -383,7 +416,7 @@ def assemble_section(key: str, spec: dict[str, Any], words: list[dict[str, Any]]
             if a < acc + length and e > acc
         ]
         pp = sw / f"p{i:03d}.mp4"
-        render_piece(p, pp, work, local, (captions or {}).get(p.clip), frames[i])
+        render_piece(p, pp, work, local, (captions or {}).get(p.clip), frames[i], masks)
         pieces.append(pp)
         acc += length
     lst = sw / "pieces.txt"
@@ -447,7 +480,8 @@ def main() -> int:
                 raise Abort(f"sections.json has no entry for narration key {key!r}")
             outs.append(assemble_section(key, spec_all[key], words[key], a.out / "audio" / f"{key}.mp3",
                                          a.out, i == 0, i == len(picked) - 1,
-                                         spec_all.get("_captions", {})))  # fmt: skip
+                                         spec_all.get("_captions", {}),
+                                         spec_all.get("_masks", [])))  # fmt: skip
         final = a.out / "final.mp4"
         final.unlink(missing_ok=True)  # never leave an older final.mp4 behind a failed gate
         lengths = [(key, probe_duration(o), probe_duration(a.out / "audio" / f"{key}.mp3"))

@@ -1,5 +1,9 @@
 {
   "_doc": "Which recorded clips (and slide pages) play under each narration key, where narration phrases anchor to marks, and what gets a #F59E0B box. Keys are narration.json keys after variant choice. 'from'/'to' are mark labels (start, end_of_clip, or a label from clips/<clip>.marks.json). Anchors: {phrase, mark}; the phrase is found in the TTS word timings (fuzzy, >= 0.85) and the mark's frame lands on it; anchors must be in the same order in the footage and the narration, and slides cannot be anchored (a slide's 'seconds' is sized from the words spoken over it, about 2.6 words/s). Highlights: 'auto' = a Playwright box label, else 'phrase' = text found by Windows OCR (skipped and logged if not found). _captions: runbook step and file per command clip (file names from the README Capability-to-Code Map); browser and code-view clips have none.",
+  "_masks": [
+    {"clip": "b_run", "t0": 230.6, "t1": 234.8, "box": [40, 35, 470, 475],
+     "why": "WhatsApp incoming-call pop-up with a phone number (measured 231.067-234.267 s, x 55-492, y 50-493); personal data, never shown"}
+  ],
   "_captions": {
     "b_hash": "R2.0 · deploy/openshell/Dockerfile.agent",
     "b_run": "R2.2 + R2.3 · executor/shell.py + agent/graph.py",
@@ -45,12 +49,11 @@
   },
   "03_verify_failed": {
     "clips": [
-      {"clip": "b_run", "from": "patch1", "to": "interrupt1"},
+      {"clip": "b_run", "from": "first_verify", "pre": 1.0, "to": "interrupt1"},
       {"clip": "b_tour", "from": "retry_arc", "to": "sec02"}
     ],
     "anchors": [
       {"phrase": "Here the first patch didn't pass", "mark": "b_run:first_verify"},
-      {"phrase": "The revise node gets the failure output", "mark": "b_run:revise1"},
       {"phrase": "This is the self-correction loop", "mark": "b_tour:retry_arc"}
     ],
     "highlights": [
@@ -80,12 +83,10 @@
   },
   "03_approval_reject": {
     "clips": [
-      {"clip": "b_run", "from": "interrupt1", "to": "end"},
-      {"clip": "b_telegram1", "from": "cmd_start", "to": "end"},
-      {"clip": "b_tour", "from": "run_page", "to": "retry_arc"},
+      {"clip": "b_run", "from": "interrupt1", "to": "telegram_desktop1", "post": 8.0},
+      {"clip": "b_tour", "from": "run_page", "to": "scoreboard"},
       {"clip": "b_tour", "from": "sec02", "to": "end"},
-      {"clip": "b_reject", "from": "cmd_start", "to": "end"},
-      {"clip": "b_telegram2", "from": "cmd_start", "to": "end"}
+      {"clip": "b_reject", "from": "reject_prompt", "pre": 1.0, "to": "telegram_desktop2", "post": 6.0}
     ],
     "anchors": [
       {"phrase": "The request goes to Telegram and to this local page", "mark": "b_run:telegram_desktop1"},
@@ -96,13 +97,11 @@
     ],
     "highlights": [
       {"mark": "b_run:interrupt1", "phrase": "INTERRUPT"},
-      {"mark": "b_telegram1:telegram1", "phrase": "message_id"},
       {"mark": "b_tour:headline", "auto": "headline"},
       {"mark": "b_tour:sec03", "auto": "sec03"},
       {"mark": "b_reject:reject_prompt", "auto": "reject_controls"},
       {"mark": "b_reject:run_resume_reject", "phrase": "decision=reject"},
-      {"mark": "b_reject:interrupt2", "phrase": "INTERRUPT"},
-      {"mark": "b_telegram2:telegram2", "phrase": "newest"}
+      {"mark": "b_reject:interrupt2", "phrase": "INTERRUPT"}
     ]
   },
   "03_approval_skip": {
@@ -127,9 +126,9 @@
     "clips": [
       {"clip": "b_delete", "from": "cmd_start", "to": "end"},
       {"clip": "b_forged", "from": "cmd_start", "to": "end"},
-      {"clip": "b_resume", "from": "cmd_start", "to": "end"},
+      {"clip": "b_resume", "from": "cmd_start", "to": "pr_url", "post": 2.0},
       {"clip": "b_approved", "from": "start", "to": "end"},
-      {"clip": "b_pr", "from": "start", "to": "end"}
+      {"clip": "b_pr", "from": "start", "to": "pr_diff", "post": 3.0}
     ],
     "anchors": [
       {"phrase": "It's gone", "mark": "b_delete:deleted"},
@@ -153,7 +152,7 @@
       {"clip": "a_code", "from": "code_policy_yaml", "to": "code_harness"},
       {"clip": "c_egress", "from": "cmd_start", "to": "end"},
       {"clip": "c_denied", "from": "cmd_start", "to": "end"},
-      {"clip": "c_landlock", "from": "cmd_start", "to": "end"}
+      {"clip": "c_landlock", "from": "cmd_start", "to": "policy_sections", "post": 2.5}
     ],
     "anchors": [
       {"phrase": "the request fails", "mark": "c_egress:egress_denied"},

@@ -954,7 +954,13 @@ def test_cut_marks_remove_a_span_from_the_footage(monkeypatch: pytest.MonkeyPatc
     )
     assert all(not (s.t0 < 39.9 and s.t1 > 10.6) for s in segs)  # nothing inside the cut
     assert segs[0].t0 == 1.0 and segs[-1].t1 == 60.0
-    assert any(abs(s.t1 - 10.5) < 1e-6 for s in segs) and any(abs(s.t0 - 40.0) < 1e-6 for s in segs)
+    # The cut starts CUT_LEAD early: the banner is painted a few frames after its mark (final.mp4
+    # 2026-12-10 kept 12 banner frames), so no banner frame survives.
+    lead = assemble.CUT_LEAD
+    assert 0.3 <= lead <= 1.0
+    assert any(abs(s.t1 - (10.5 - lead)) < 1e-6 for s in segs) and any(
+        abs(s.t0 - 40.0) < 1e-6 for s in segs
+    )
 
 
 def test_cue_is_a_wav_alarm_and_a_banner() -> None:
@@ -1016,3 +1022,77 @@ def test_phase_b_cleans_up_after_any_abort(monkeypatch: pytest.MonkeyPatch) -> N
         with pytest.raises(type(exc)):  # re-raised unchanged after the cleanup
             phase_b.run_with_cleanup()
         assert cleaned == ["yes"]
+
+
+# --- assembly abort 2026-12-10 19:04:52: "mark b_reject@30.1s is outside this section's clip
+# ranges" - run_resume_reject arrived while the browser was in front, inside the reject cut ------
+
+B_REJECT_MARKS = [  # real marks of run demo-black-17-FULL-20261211T025243Z
+    {"label": "cmd_start", "t": 2.404},
+    {"label": "resume_waiting", "t": 15.169},
+    {"label": "reject_prompt", "t": 17.326},
+    {"label": "reject_cut_start", "t": 18.841, "cut": "start"},
+    {"label": "reject_landed", "t": 28.935},
+    {"label": "reject_cut_end", "t": 30.998, "cut": "end"},
+    {"label": "back_to_terminal", "t": 34.638},
+    {"label": "run_resume_reject", "t": 30.076},
+    {"label": "verify_after_reject", "t": 96.326},
+    {"label": "interrupt2", "t": 96.326},
+    {"label": "end", "t": 122.482},
+]
+
+
+def test_mark_hidden_behind_the_browser_moves_to_back_to_terminal() -> None:
+    # back_to_terminal (34.638) is stamped ~0.8 s after the terminal is back on screen (measured)
+    assert tl.visible_time(B_REJECT_MARKS, 30.076) == pytest.approx(33.838)  # run_resume_reject
+    assert tl.visible_time(B_REJECT_MARKS, 17.326) == 17.326  # reject_prompt: before the cut
+    assert tl.visible_time(B_REJECT_MARKS, 96.326) == 96.326  # after: unchanged
+    no_back = [m for m in B_REJECT_MARKS if m["label"] != "back_to_terminal"]
+    assert tl.visible_time(no_back, 30.076) == 30.998  # else the end of the cut
+
+
+def test_section_03_plans_with_the_real_b_reject_marks(monkeypatch: pytest.MonkeyPatch) -> None:
+    import assemble
+
+    marks = {"clip": "b_reject", "duration": 122.56, "marks": B_REJECT_MARKS}
+    monkeypatch.setattr(assemble, "load_marks", lambda clip: marks)
+    segs = assemble.build_segments(
+        {"clips": [{"clip": "b_reject", "from": "cmd_start", "to": "end"}]}
+    )
+    t = assemble.anchor_mark_time("b_reject", "run_resume_reject")
+    i = assemble.seg_index(segs, "b_reject", t)  # aborted before the fix
+    assert segs[i].t0 <= 33.838 <= segs[i].t1
+
+
+# --- QA of final.mp4 2026-12-10: a WhatsApp incoming-call pop-up (with a phone number) was on
+# screen in b_run 231.07-234.27 s; it is masked, never shown ---------------------------------
+
+
+def test_mask_covers_its_span_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import assemble
+
+    masks = [{"clip": "b_run", "t0": 230.6, "t1": 234.8, "box": [40, 35, 470, 475]}]
+    calls: list[list[str]] = []
+    monkeypatch.setattr(assemble, "run_ff", lambda argv, work: calls.append(argv))
+    inside = tl.Piece("b_run", 229.0, 237.0, 2, "wait")  # overlaps the pop-up
+    assemble.render_piece(inside, tmp_path / "a.mp4", tmp_path, [], None, n_frames=120, masks=masks)
+    graph = calls[-1][calls[-1].index("-vf") + 1]
+    assert "drawbox=x=40:y=35:w=470:h=475:color=0x0c0c0c:t=fill" in graph
+    i_mask, i_scale = graph.index("t=fill"), graph.index("scale=1920:1080")
+    assert i_scale < i_mask  # drawn on the frame itself, under captions and highlight boxes
+    outside = tl.Piece("b_run", 240.0, 245.0, 2, "wait")
+    assemble.render_piece(outside, tmp_path / "b.mp4", tmp_path, [], None, n_frames=75, masks=masks)
+    assert "t=fill" not in calls[-1][calls[-1].index("-vf") + 1]
+    held = tl.Piece("b_run", 232.0, 232.0, 1, "wait", hold=3.0)  # a frozen frame of the pop-up
+    assemble.render_piece(held, tmp_path / "c.mp4", tmp_path, [], None, n_frames=90, masks=masks)
+    assert "t=fill" in calls[-1][calls[-1].index("-vf") + 1]
+
+
+def test_sections_mask_the_whatsapp_popup() -> None:
+    import json
+
+    spec = json.loads(SECTIONS.read_text(encoding="utf-8"))
+    m = [x for x in spec["_masks"] if x["clip"] == "b_run"]
+    assert m and m[0]["t0"] <= 231.067 and m[0]["t1"] >= 234.267  # measured span
+    x, y, w, h = m[0]["box"]
+    assert x <= 55 and y <= 50 and x + w >= 492 and y + h >= 493  # measured pop-up extent

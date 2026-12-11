@@ -795,6 +795,23 @@ Failures and findings while building:
       - The real host DB and the running :8701 service were not touched.
     - C2C map: `scripts/c2c_lines.py` output matches the README (12 rows, 0 differences), so no update.
     - Checks: non-Docker suite 1118 passed, 8 skipped; ruff check and format pass.
+  - Final assembly and QA, run demo-black-17-FULL-20261211T025243Z (phases B and C done, PR #1, S2 unchanged; no re-recording, no model calls):
+    - Abort "mark b_reject@30.1s is outside this section's clip ranges":
+      - `run_resume_reject` (30.076 s) arrived while Edge was in front, inside the reject cut (18.841-30.998 s); the terminal came back at `back_to_terminal` (34.638 s).
+      - Fix: `timeline.visible_time` maps anchor and highlight marks inside a cut to when they are visible, `back_to_terminal - FOCUS_SETTLE`. FOCUS_SETTLE is 0.8 s, measured at 30 fps on final.mp4: focus_window brings the window forward, sleeps 0.6 s, then stamps the mark.
+      - Test with the real b_reject marks.
+    - Leaked banner: 12 YOUR TURN banner frames survived (the banner is painted a few frames after `cut_start` is stamped). Fix: cuts start `CUT_LEAD` 0.5 s early. A check of all 13,196 frames then found 0 banner frames.
+    - Silence: about 106 s of footage played with no narration, because footage before or after an anchor was longer than its narration. Fixed in sections.json without losing evidence:
+      - 03_verify starts 1 s before the failed verify, and its `revise1` anchor is dropped (same source time as first_verify).
+      - 03_approval_reject: the terminal message-id listings (b_telegram1/2) are dropped, since both Telegram Desktop shots showed the message (facts: shown); b_run, b_reject and b_tour are trimmed around their marks.
+      - 04: b_resume ends 2 s after pr_url, b_pr 3 s into the diff. 05: c_landlock ends 2.5 s after the policy sections.
+      - Result: about 58 s of silence left (03_approval 16.3, 04 19.2, 08 12.4, 05 7.0 s), all over protected evidence (403, pending node, approved state, PR page, Telegram shots) or the README map.
+    - Privacy: a WhatsApp incoming-call pop-up with a phone number was in b_run (231.067-234.267 s, x 55-492, y 50-493), in section 03_approval. The OCR scan had not flagged it (no pattern for it); it was found looking at the anchor frames.
+      - Fix: sections.json `_masks` draws a solid box (230.6-234.8 s, [40, 35, 470, 475]) on the frame in `render_piece` (tests `test_mask_covers_its_span_only`, `test_sections_mask_the_whatsapp_popup`).
+      - A 1 fps scan of final.mp4 for pop-up text and the green Accept button found no hits; the only "Notification" hit is Gitea's PR sidebar.
+    - final.mp4 (`data/demo/video/final.mp4`): 7:19.9, H.264 1920x1080, 30 fps, SAR 1:1, DAR 16:9, AAC 48 kHz mono.
+      - Every measured anchor: spoken minus shown +0.00 to +0.25 s.
+      - Page, slide and hash anchors were checked by eye in `contact/qa/`. A 2 s OCR scan found no banner, raw JSON, confirmation page or secret. Contact sheets per section are in `contact/`.
   - Phase A alone (no model calls), 16:14-16:17: every shot done, with `OPEN_PR_COUNT=0` and mark `i5_open_pr_zero`, 19 slides rendered, S2 (12482, 12482) before and after, facts `phase_a: done`. `tests/test_demo_video.py` 52 passed; ruff check and format pass.
 
 ### AI-generated code (Claude Code, Opus 5.5)

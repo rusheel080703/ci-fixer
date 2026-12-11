@@ -74,6 +74,26 @@ def cut_ranges(marks: list[dict]) -> list[tuple[float, float]]:
     return out
 
 
+# term.focus_window brings the window forward, sleeps 0.6 s, then the mark is stamped; measured on
+# final.mp4 (2026-12-10): the terminal is on screen 0.8 s before back_to_terminal.
+FOCUS_SETTLE = 0.8
+
+
+def visible_time(marks: list[dict], t: float) -> float:
+    """When source time t can actually be seen. From a cut start until the following
+    `back_to_terminal` mark the browser covers the terminal, so a terminal line that arrived then
+    (e.g. run_resume_reject, 2026-12-10) first shows at back_to_terminal; without that mark, at the
+    cut's end. Other times are unchanged."""
+    backs = sorted(float(m["t"]) for m in marks if m["label"] == "back_to_terminal")
+    for c0, c1 in cut_ranges(marks):
+        back = next((b for b in backs if b >= c1), None)
+        # back_to_terminal is stamped after term.focus_window's settle; the terminal shows then.
+        end = max(c1, back - FOCUS_SETTLE) if back is not None else c1
+        if c0 <= t < end:
+            return end
+    return t
+
+
 def split_range(a: float, b: float, cuts: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """[a, b] minus the cut spans."""
     parts, x = [], a
